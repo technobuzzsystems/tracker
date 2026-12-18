@@ -1,0 +1,22 @@
+<app-page-header
+  title="Add Designation"
+  icon="badge"
+  [showBackButton]="true"
+  (back)="onCancel()"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Designations', route: '/designations' },
+    { label: 'Add' }
+  ]">
+</app-page-header>
+
+<div class="designation-add-container">
+  <app-designation-form
+    [form]="form"
+    [departments]="departments()"
+    [isLoading]="isSubmitting()"
+    [isEditMode]="false"
+    (formSubmit)="onFormSubmit()"
+    (cancel)="onCancel()">
+  </app-designation-form>
+</div>

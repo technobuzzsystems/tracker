@@ -1,0 +1,44 @@
+.app-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 1.5rem;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+
+  &__content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    text-align: center;
+
+    @media (max-width: 600px) {
+      padding-right: 48px; // leave space so floating chat button doesn't overlap text
+    }
+  }
+
+  &__copyright {
+    font-size: 0.8rem;
+    color: #78909c;
+  }
+
+  &__app {
+    font-size: 0.8rem;
+    color: #90a4ae;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  &__version {
+    font-size: 0.7rem;
+    background-color: rgba(63, 81, 181, 0.08);
+    color: #3f51b5;
+    padding: 0.1rem 0.375rem;
+    border-radius: 4px;
+    font-family: monospace;
+  }
+}

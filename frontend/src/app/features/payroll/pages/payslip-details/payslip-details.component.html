@@ -1,0 +1,204 @@
+<app-page-header 
+  title="Payslip Details"
+  [showBackButton]="true"
+  [showRefreshButton]="true"
+  [loading]="isLoading()"
+  (back)="goBack()"
+  (refresh)="loadDetails()">
+  
+  <div header-actions>
+    <button mat-stroked-button color="primary" (click)="downloadPdf()" [disabled]="isDownloading() || isLoading()">
+      <mat-icon>{{ isDownloading() ? 'hourglass_empty' : 'download' }}</mat-icon>
+      {{ isDownloading() ? 'Downloading...' : 'Download PDF' }}
+    </button>
+  </div>
+</app-page-header>
+
+<div class="payslip-wrapper">
+  <div class="loading-overlay" *ngIf="isLoading()">
+    <mat-spinner diameter="40"></mat-spinner>
+  </div>
+  
+  <div class="payslip-document" *ngIf="details()">
+    <!-- 1. COMPANY HEADER -->
+    <div class="company-header">
+      <h1 class="company-name">{{ details()?.company?.name || 'Company Name' }}</h1>
+      <p class="company-address" *ngIf="details()?.company?.address">{{ details()?.company?.address }}</p>
+      <p class="company-contact" *ngIf="details()?.company?.email || details()?.company?.phone">
+        <span *ngIf="details()?.company?.email">Email: {{ details()?.company?.email }}</span>
+        <span *ngIf="details()?.company?.email && details()?.company?.phone" class="divider">|</span>
+        <span *ngIf="details()?.company?.phone">Phone: {{ details()?.company?.phone }}</span>
+      </p>
+      
+      <div class="payslip-title-bar">
+        <h2>PAYSLIP FOR THE MONTH OF {{ getMonthName(details()?.period?.payMonth) | uppercase }} {{ details()?.period?.payYear }}</h2>
+      </div>
+    </div>
+
+    <!-- 2. EMPLOYEE DETAILS GRID -->
+    <div class="employee-grid">
+      <div class="grid-row">
+        <div class="grid-col"><span class="label">Employee Name:</span> <span class="value">{{ details()?.employee?.fullName }}</span></div>
+        <div class="grid-col"><span class="label">Designation:</span> <span class="value">{{ details()?.employee?.designation || '—' }}</span></div>
+      </div>
+      <div class="grid-row">
+        <div class="grid-col"><span class="label">Employee Code:</span> <span class="value">{{ details()?.employee?.employeeCode }}</span></div>
+        <div class="grid-col"><span class="label">Salary Type:</span> <span class="value">{{ details()?.employee?.salaryType || '—' }}</span></div>
+      </div>
+      <div class="grid-row">
+        <div class="grid-col"><span class="label">Department:</span> <span class="value">{{ details()?.employee?.department || '—' }}</span></div>
+        <div class="grid-col"><span class="label">Payslip Status:</span> <span class="value status-val">{{ details()?.payslip?.status | titlecase }}</span></div>
+      </div>
+    </div>
+
+    <!-- 3. ATTENDANCE SUMMARY BAR -->
+    <div class="attendance-bar">
+      <div class="att-item">
+        <span class="att-label">Working Days:</span>
+        <span class="att-value">{{ details()?.attendance?.workingDays }}</span>
+      </div>
+      <div class="att-item">
+        <span class="att-label">Present:</span>
+        <span class="att-value">{{ details()?.attendance?.presentDays }}</span>
+      </div>
+      <div class="att-item">
+        <span class="att-label">Paid Leave:</span>
+        <span class="att-value">{{ details()?.attendance?.paidLeaveDays }}</span>
+      </div>
+      <div class="att-item">
+        <span class="att-label">Unpaid Leave:</span>
+        <span class="att-value">{{ details()?.attendance?.unpaidLeaveDays }}</span>
+      </div>
+      <div class="att-item">
+        <span class="att-label">Half Day:</span>
+        <span class="att-value">{{ details()?.attendance?.halfDays || 0 }}</span>
+      </div>
+      <div class="att-item">
+        <span class="att-label">Payable:</span>
+        <span class="att-value">{{ details()?.attendance?.payableDays }}</span>
+      </div>
+      <div class="att-item">
+        <span class="att-label">OT Hrs:</span>
+        <span class="att-value">{{ details()?.attendance?.overtimeHours }}</span>
+      </div>
+    </div>
+
+    <!-- 4. EARNINGS & DEDUCTIONS SPLIT TABLE -->
+    <div class="financial-split-table">
+      <!-- Headers -->
+      <div class="table-header earn-head">
+        <span class="th-label">EARNINGS</span>
+        <span class="th-amount">AMOUNT</span>
+      </div>
+      <div class="table-header ded-head">
+        <span class="th-label">DEDUCTIONS</span>
+        <span class="th-amount">AMOUNT</span>
+      </div>
+      
+      <!-- Body -->
+      <div class="table-body">
+        <div class="earn-col">
+          <div class="table-row" *ngIf="details()?.earnings?.basic !== undefined">
+            <span class="td-label">Basic Salary</span>
+            <span class="td-amount">{{ details()?.earnings?.basic | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.earnings?.fixedHra !== undefined">
+            <span class="td-label">House Rent Allowance</span>
+            <span class="td-amount">{{ details()?.earnings?.fixedHra | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.earnings?.fixedAllowances !== undefined">
+            <span class="td-label">Other Allowances</span>
+            <span class="td-amount">{{ details()?.earnings?.fixedAllowances | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.earnings?.fixedMedical !== undefined">
+            <span class="td-label">Medical Allowance</span>
+            <span class="td-amount">{{ details()?.earnings?.fixedMedical | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.earnings?.fixedTravel !== undefined">
+            <span class="td-label">Travel Allowance</span>
+            <span class="td-amount">{{ details()?.earnings?.fixedTravel | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.earnings?.overtimePay !== undefined">
+            <span class="td-label">
+              Overtime Pay
+              <span class="ot-details" *ngIf="(details()?.earnings?.overtimeHours || 0) > 0" style="font-size: 0.85em; color: #6b7a8d; display: block; margin-top: 2px;">
+                ({{ details()?.earnings?.overtimeHours }} hrs &times; {{ details()?.earnings?.overtimeRate | currency:'INR' }}/hr)
+              </span>
+            </span>
+            <span class="td-amount">{{ details()?.earnings?.overtimePay | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngFor="let e of resolvedEarnings()">
+            <span class="td-label">{{ e.name }}</span>
+            <span class="td-amount">{{ e.amount | currency:'INR' }}</span>
+          </div>
+        </div>
+        
+        <div class="ded-col">
+          <div class="table-row" *ngIf="details()?.deductions?.pf !== undefined">
+            <span class="td-label">Provident Fund</span>
+            <span class="td-amount">{{ details()?.deductions?.pf | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.deductions?.esi !== undefined">
+            <span class="td-label">ESI</span>
+            <span class="td-amount">{{ details()?.deductions?.esi | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.deductions?.professionalTax !== undefined">
+            <span class="td-label">Professional Tax</span>
+            <span class="td-amount">{{ details()?.deductions?.professionalTax | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.deductions?.tds !== undefined">
+            <span class="td-label">Tax Deducted at Source (TDS)</span>
+            <span class="td-amount">{{ details()?.deductions?.tds | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngIf="details()?.deductions?.lopDeduction !== undefined">
+            <span class="td-label">Unpaid Leaves Deduction</span>
+            <span class="td-amount">{{ details()?.deductions?.lopDeduction | currency:'INR' }}</span>
+          </div>
+          <div class="table-row" *ngFor="let d of resolvedDeductions()">
+            <span class="td-label">{{ d.name }}</span>
+            <span class="td-amount">{{ d.amount | currency:'INR' }}</span>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Totals -->
+      <div class="table-footer earn-foot" style="flex-direction: column; align-items: stretch; gap: 8px;">
+        <div style="display: flex; justify-content: space-between;">
+          <span class="tf-label" style="font-weight: 500;">Salary Earnings</span>
+          <span class="tf-amount" style="font-weight: 500;">{{ (details()?.earnings?.fixedGross || 0) | currency:'INR' }}</span>
+        </div>
+        <div style="display: flex; justify-content: space-between;">
+          <span class="tf-label" style="font-weight: 500;">Overtime</span>
+          <span class="tf-amount" style="font-weight: 500;">{{ (details()?.earnings?.overtimePay || 0) | currency:'INR' }}</span>
+        </div>
+        <div style="display: flex; justify-content: space-between; border-top: 1px dashed #ccc; padding-top: 8px;">
+          <span class="tf-label">Gross Earnings</span>
+          <span class="tf-amount">{{ ((details()?.earnings?.fixedGross || 0) + (details()?.earnings?.overtimePay || 0)) | currency:'INR' }}</span>
+        </div>
+      </div>
+      <div class="table-footer ded-foot" style="display: flex; align-items: flex-end; padding-bottom: 8px;">
+        <span class="tf-label">Total Deductions</span>
+        <span class="tf-amount">{{ (details()?.deductions?.totalDeductions || 0) | currency:'INR' }}</span>
+      </div>
+    </div>
+
+    <!-- 6. NET PAY HIGHLIGHT -->
+    <div class="net-pay-box">
+      <span class="np-label">NET PAY:</span>
+      <span class="np-amount">{{ details()?.netSalary | currency:'INR' }}</span>
+    </div>
+    
+    <!-- 7. AMOUNT IN WORDS -->
+    <div class="amount-in-words" *ngIf="details()?.amountInWords">
+      <i>Amount in words: {{ details()?.amountInWords }}</i>
+    </div>
+
+    <!-- 8. FOOTER -->
+    <div class="payslip-footer">
+      <hr>
+      <p>This is a computer-generated payslip and does not require a physical signature.</p>
+      <p class="generated-on">Generated On: {{ today | date:'medium' }}</p>
+    </div>
+
+  </div>
+</div>

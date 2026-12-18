@@ -1,0 +1,130 @@
+<div class="login-wrapper">
+  
+  <!-- Left Side: Branding & Info -->
+  <div class="login-left">
+    <div class="bg-abstract bg-circle-1"></div>
+    <div class="bg-abstract bg-circle-2"></div>
+    <div class="bg-abstract bg-dots"></div>
+
+    <div class="left-content">
+      <!-- Logo -->
+      <div class="brand-header">
+        <div class="brand-logo-box">
+          <i class="fas fa-building-columns"></i>
+        </div>
+        <div class="brand-text">
+          <h3>Enterprise HRMS</h3>
+          <p>Payroll & HR Solutions</p>
+        </div>
+      </div>
+
+      <!-- Hero Text -->
+      <div class="hero-section">
+        <h1>Simplify Payroll.<br>Empower <span class="highlight">People.</span></h1>
+        <p class="hero-sub">All-in-one HR & Payroll platform to manage your workforce, automate processes and drive growth.</p>
+      </div>
+
+      <!-- Feature List -->
+      <div class="feature-list">
+        <div class="feature-item">
+          <div class="f-icon-box purple"><i class="fas fa-file-invoice-dollar"></i></div>
+          <div class="f-text">
+            <h4>Automated Payroll</h4>
+            <p>Accurate, fast and reliable payroll processing</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <div class="f-icon-box green"><i class="fas fa-calendar-check"></i></div>
+          <div class="f-text">
+            <h4>Smart Attendance</h4>
+            <p>Real-time tracking and insights</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <div class="f-icon-box orange"><i class="fas fa-user-friends"></i></div>
+          <div class="f-text">
+            <h4>Self-Service Portal</h4>
+            <p>Empower employees, reduce HR workload</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Right Side: Form -->
+  <div class="login-right">
+    <div class="form-container">
+      
+      <!-- Top Graphic -->
+      <div class="login-top-graphic">
+        <div class="dotted-ring ring-1"></div>
+        <div class="dotted-ring ring-2"></div>
+        <div class="center-icon-box">
+          <i class="fas fa-building-columns"></i>
+        </div>
+        <div class="floating-dot dot-green"></div>
+        <div class="floating-dot dot-purple"></div>
+      </div>
+
+      <!-- Welcome Text -->
+      <div class="welcome-text">
+        <h2>Welcome Back! <span class="wave-emoji">&#x1F44B;</span></h2>
+        <p>Sign in to your account to continue</p>
+      </div>
+
+      <!-- Global Error -->
+      <div class="error-banner" *ngIf="errorMessage()">
+        <i class="fas fa-exclamation-circle"></i> {{ errorMessage() }}
+      </div>
+
+      <!-- Form -->
+      <form [formGroup]="loginForm" (ngSubmit)="onSubmit()" class="custom-login-form" novalidate>
+        
+        <div class="login-field-group">
+          <div class="input-wrapper" [class.has-error]="loginForm.controls.email.invalid && loginForm.controls.email.touched">
+            <i class="far fa-envelope left-icon"></i>
+            <input type="email" formControlName="email" placeholder="Email Address*" required autocomplete="email">
+          </div>
+        </div>
+
+        <div class="login-field-group mt-3">
+          <div class="input-wrapper" [class.has-error]="loginForm.controls.password.invalid && loginForm.controls.password.touched">
+            <i class="fas fa-lock left-icon"></i>
+            <input [type]="hidePassword() ? 'password' : 'text'" formControlName="password" placeholder="Password*" required autocomplete="current-password">
+            <button type="button" class="right-icon-btn" (click)="togglePasswordVisibility()">
+              <i class="far" [ngClass]="hidePassword() ? 'fa-eye-slash' : 'fa-eye'"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-options">
+          <label class="custom-checkbox">
+            <input type="checkbox" formControlName="rememberMe">
+            <span class="checkmark"></span>
+            <span class="cb-text">Remember me</span>
+          </label>
+          <a routerLink="/auth/forgot-password" class="forgot-link">Forgot password?</a>
+        </div>
+
+        <button type="submit" class="btn-primary-login" [disabled]="isLoading()">
+          <span *ngIf="!isLoading()">Sign In <i class="fas fa-arrow-right"></i></span>
+          <mat-spinner *ngIf="isLoading()" diameter="20" class="spinner-white" style="margin: 0 auto;"></mat-spinner>
+        </button>
+
+      </form>
+
+      <div style="margin-top: 14px; display: flex; justify-content: center;">
+        <a routerLink="/auth/field-login" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 0.82rem; font-weight: 700; text-decoration: none;">
+          <i class="fas fa-user-check"></i> Employee OTP / Punch-In Login &rarr;
+        </a>
+      </div>
+
+      <div class="footer-copyright">
+        &copy; {{ currentYear }} Siddhivinayak Groups. All rights reserved.
+      </div>
+
+    </div>
+  </div>
+</div>
+

@@ -1,0 +1,22 @@
+.detail-row {
+  margin-bottom: 12px;
+  font-size: 14px;
+  color: #333;
+  line-height: 1.5;
+  
+  strong {
+    font-weight: 500;
+    color: #000;
+    margin-right: 4px;
+  }
+}
+
+.detail-section-title {
+  margin: 20px 0 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: #666;
+  border-bottom: 1px solid #eee;
+  padding-bottom: 4px;
+}

@@ -1,0 +1,314 @@
+<div class="att-import-modal" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+
+  <!-- ── Header ──────────────────────────────────────────────────────────── -->
+  <div class="att-import-modal__header">
+    <div class="att-import-modal__header-content">
+      <mat-icon class="att-import-modal__header-icon" aria-hidden="true">upload_file</mat-icon>
+      <div>
+        <h2 id="import-modal-title" class="att-import-modal__title">Upload Attendance Excel</h2>
+        <p class="att-import-modal__subtitle">
+          Upload an Excel file to validate attendance records before importing them.
+        </p>
+      </div>
+    </div>
+    <button
+      mat-icon-button
+      class="att-import-modal__close-btn"
+      [disabled]="isUploading() || isConfirming()"
+      aria-label="Close dialog"
+      (click)="onClose()">
+      <mat-icon>close</mat-icon>
+    </button>
+  </div>
+
+  <mat-dialog-content class="att-import-modal__body">
+
+
+    <!-- ── File Upload Zone ───────────────────────────────────────────────── -->
+    <div
+      class="att-import-modal__dropzone"
+      [class.att-import-modal__dropzone--active]="isDropActive"
+      [class.att-import-modal__dropzone--has-file]="!!selectedFile()"
+      [class.att-import-modal__dropzone--error]="!!fileError()"
+      role="region"
+      aria-label="File upload area"
+      (dragover)="onDragOver($event)"
+      (dragleave)="onDragLeave($event)"
+      (drop)="onDrop($event)">
+
+      <!-- No file selected -->
+      <ng-container *ngIf="!selectedFile()">
+        <mat-icon class="att-import-modal__dropzone-icon" aria-hidden="true">cloud_upload</mat-icon>
+        <p class="att-import-modal__dropzone-text">
+          Drag &amp; drop your Excel file here, or
+          <label
+            for="att-file-input"
+            class="att-import-modal__browse-link"
+            role="button"
+            tabindex="0"
+            (keydown.enter)="attFileInput.click()"
+            (keydown.space)="attFileInput.click()">
+            browse to select
+          </label>
+        </p>
+        <p class="att-import-modal__dropzone-hint">Accepts .xlsx, .xls &nbsp;·&nbsp; Max 5 MB</p>
+        <input
+          #attFileInput
+          id="att-file-input"
+          type="file"
+          accept=".xlsx,.xls"
+          class="att-import-modal__file-input"
+          aria-label="Select Excel file"
+          (change)="onFileInputChange($event)">
+      </ng-container>
+
+      <!-- File selected -->
+      <ng-container *ngIf="selectedFile()">
+        <div class="att-import-modal__file-info">
+          <mat-icon class="att-import-modal__file-icon" aria-hidden="true">description</mat-icon>
+          <div class="att-import-modal__file-meta">
+            <span class="att-import-modal__file-name" [title]="selectedFile()!.name">
+              {{ selectedFile()!.name }}
+            </span>
+            <span class="att-import-modal__file-size">
+              {{ getFileSize(selectedFile()!.size) }}
+            </span>
+          </div>
+          <button
+            mat-icon-button
+            class="att-import-modal__remove-btn"
+            [disabled]="isUploading() || isConfirming()"
+            aria-label="Remove selected file"
+            matTooltip="Remove file"
+            (click)="onRemoveFile()">
+            <mat-icon>close</mat-icon>
+          </button>
+        </div>
+      </ng-container>
+    </div>
+
+    <!-- File validation error -->
+    <div *ngIf="fileError()" class="att-import-modal__file-error" role="alert">
+      <mat-icon aria-hidden="true">error_outline</mat-icon>
+      {{ fileError() }}
+    </div>
+
+    <!-- ── Preview Button ─────────────────────────────────────────────────── -->
+    <div class="att-import-modal__preview-action">
+      <button
+        mat-flat-button
+        color="primary"
+        class="att-import-modal__preview-btn"
+        [disabled]="!canPreview()"
+        aria-label="Preview attendance import"
+        (click)="onPreviewImport()">
+        <mat-spinner *ngIf="isUploading()" diameter="18" class="btn-spinner"></mat-spinner>
+        <mat-icon *ngIf="!isUploading()" aria-hidden="true">preview</mat-icon>
+        {{ isUploading() ? 'Uploading & Validating…' : 'Preview Import' }}
+      </button>
+    </div>
+
+    <!-- ── Loading Overlay ────────────────────────────────────────────────── -->
+    <div *ngIf="isUploading()" class="att-import-modal__uploading-state" aria-live="polite">
+      <mat-spinner diameter="40" color="primary"></mat-spinner>
+      <p>Validating file, please wait…</p>
+    </div>
+
+    <!-- ── General Error ──────────────────────────────────────────────────── -->
+    <div *ngIf="errorMessage() && modalState() === 'ERROR'" class="att-import-modal__error-banner" role="alert">
+      <mat-icon aria-hidden="true">error</mat-icon>
+      <span>{{ errorMessage() }}</span>
+    </div>
+
+    <!-- ════════════════════════════════════════════════════════════════════ -->
+    <!-- PREVIEW RESULTS                                                     -->
+    <!-- ════════════════════════════════════════════════════════════════════ -->
+    <div *ngIf="previewData() && (modalState() === 'PREVIEW_READY' || modalState() === 'CONFIRMING' || modalState() === 'COMPLETED')"
+         class="att-import-modal__preview">
+
+      <!-- ── Summary Cards ── -->
+      <div class="att-import-modal__summary-cards" role="region" aria-label="Import summary">
+        <div class="att-import-modal__summary-card att-import-modal__summary-card--total">
+          <span class="att-import-modal__summary-num">{{ previewData()!.totalRows }}</span>
+          <span class="att-import-modal__summary-label">Total Rows</span>
+        </div>
+        <div class="att-import-modal__summary-card att-import-modal__summary-card--valid">
+          <span class="att-import-modal__summary-num">{{ previewData()!.validRows }}</span>
+          <span class="att-import-modal__summary-label">Valid Rows</span>
+        </div>
+        <div class="att-import-modal__summary-card att-import-modal__summary-card--invalid">
+          <span class="att-import-modal__summary-num">{{ previewData()!.invalidRows }}</span>
+          <span class="att-import-modal__summary-label">Invalid Rows</span>
+        </div>
+      </div>
+
+      <!-- Serial date warning banner (blocks Confirm) -->
+      <div *ngIf="hasSerialDateInValidRows()" class="att-import-modal__serial-warn" role="alert">
+        <mat-icon aria-hidden="true">warning</mat-icon>
+        <span>
+          One or more rows contain an unrecognized numeric date value (Excel serial).
+          The backend could not normalize the date. <strong>Confirm Import is disabled.</strong>
+          Please re-upload a corrected file or contact your administrator.
+        </span>
+      </div>
+
+      <!-- ── Preview Table ── -->
+      <div class="att-import-modal__table-wrapper" role="region" aria-label="Preview rows">
+        <table class="att-import-modal__table" aria-label="Attendance import preview">
+          <thead>
+            <tr>
+              <th scope="col">Row</th>
+              <th scope="col">Employee Code</th>
+              <th scope="col">Attendance Date</th>
+              <th scope="col">Status</th>
+              <th scope="col">Validation</th>
+              <th scope="col">Errors</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let row of previewData()!.rows; trackBy: trackByRowNumber"
+                [class.att-import-modal__row--invalid]="!row.valid">
+
+              <!-- Row number -->
+              <td class="att-import-modal__cell-row">{{ row.rowNumber }}</td>
+
+              <!-- Employee Code -->
+              <td>{{ row.employeeCode || '—' }}</td>
+
+              <!-- Date — handle all three backend formats safely -->
+              <td class="att-import-modal__cell-date">
+                <ng-container *ngIf="isExcelSerial(row.date); else normalDate">
+                  <span class="att-import-modal__serial-badge" title="Raw Excel serial — date could not be resolved">
+                    <mat-icon class="att-import-modal__serial-icon" aria-hidden="true">warning</mat-icon>
+                    {{ row.date }} <em>(serial)</em>
+                  </span>
+                </ng-container>
+                <ng-template #normalDate>
+                  {{ formatDate(row.date) || '—' }}
+                </ng-template>
+              </td>
+
+              <!-- Status -->
+              <td class="att-import-modal__cell-status">
+                <span *ngIf="row.status" class="att-import-modal__status-chip att-import-modal__status-chip--{{ row.status }}">
+                  {{ row.status | titlecase }}
+                </span>
+                <span *ngIf="!row.status">—</span>
+              </td>
+
+              <!-- Valid / Invalid badge -->
+              <td>
+                <span [class]="getRowValidityClass(row)">
+                  <mat-icon aria-hidden="true">{{ row.valid ? 'check_circle' : 'cancel' }}</mat-icon>
+                  {{ row.valid ? 'Valid' : 'Invalid' }}
+                </span>
+              </td>
+
+              <!-- Backend errors — displayed verbatim, no frontend filtering -->
+              <td class="att-import-modal__cell-errors">
+                <ng-container *ngIf="row.errors && row.errors.length > 0; else noErrors">
+                  <ul class="att-import-modal__error-list" aria-label="Row validation errors">
+                    <li *ngFor="let err of row.errors">{{ err }}</li>
+                  </ul>
+                </ng-container>
+                <ng-template #noErrors>
+                  <span class="att-import-modal__no-errors">—</span>
+                </ng-template>
+              </td>
+
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- ── Action buttons row (Error Report + Confirm) ── -->
+      <div class="att-import-modal__preview-actions">
+
+        <!-- Download Error Report -->
+        <button
+          *ngIf="showErrorReport()"
+          mat-stroked-button
+          color="warn"
+          class="att-import-modal__error-report-btn"
+          [disabled]="isDownloadingErrors() || !importSessionId()"
+          aria-label="Download error report"
+          (click)="onDownloadErrors()">
+          <mat-spinner *ngIf="isDownloadingErrors()" diameter="16" class="btn-spinner"></mat-spinner>
+          <mat-icon *ngIf="!isDownloadingErrors()" aria-hidden="true">download</mat-icon>
+          {{ isDownloadingErrors() ? 'Downloading…' : 'Download Error Report' }}
+        </button>
+
+        <!-- Confirm Import -->
+        <button
+          *ngIf="(previewData()!.validRows ?? 0) > 0"
+          mat-flat-button
+          color="primary"
+          class="att-import-modal__confirm-btn"
+          [disabled]="!canConfirm()"
+          [attr.aria-disabled]="!canConfirm()"
+          [matTooltip]="hasSerialDateInValidRows() ? 'Blocked: one or more rows have an unresolved numeric date' : (canConfirm() ? '' : 'Import conditions not met')"
+          aria-label="Confirm attendance import"
+          (click)="onConfirmImport()">
+          <mat-spinner *ngIf="isConfirming()" diameter="18" class="btn-spinner"></mat-spinner>
+          <mat-icon *ngIf="!isConfirming()" aria-hidden="true">cloud_done</mat-icon>
+          {{ isConfirming() ? 'Importing…' : 'Confirm Import' }}
+        </button>
+
+      </div>
+    </div>
+
+    <!-- ════════════════════════════════════════════════════════════════════ -->
+    <!-- COMPLETED STATE                                                      -->
+    <!-- ════════════════════════════════════════════════════════════════════ -->
+    <div *ngIf="confirmResult() && modalState() === 'COMPLETED'"
+         class="att-import-modal__success"
+         role="status"
+         aria-live="polite">
+
+      <div class="att-import-modal__success-icon-wrap">
+        <mat-icon class="att-import-modal__success-icon" aria-hidden="true">check_circle</mat-icon>
+      </div>
+
+      <h3 class="att-import-modal__success-title">Import Successful</h3>
+      <p class="att-import-modal__success-message">{{ confirmMessage() }}</p>
+
+      <div class="att-import-modal__result-cards">
+        <div class="att-import-modal__result-card att-import-modal__result-card--imported">
+          <span class="att-import-modal__result-num">{{ confirmResult()!.importedRows }}</span>
+          <span class="att-import-modal__result-label">Records Imported</span>
+        </div>
+        <div class="att-import-modal__result-card att-import-modal__result-card--skipped">
+          <span class="att-import-modal__result-num">{{ confirmResult()!.skippedRows }}</span>
+          <span class="att-import-modal__result-label">Records Skipped</span>
+        </div>
+        <div class="att-import-modal__result-card att-import-modal__result-card--invalid">
+          <span class="att-import-modal__result-num">{{ confirmResult()!.failedRows ?? 0 }}</span>
+          <span class="att-import-modal__result-label">Records Failed</span>
+        </div>
+      </div>
+
+    </div>
+
+  </mat-dialog-content>
+
+  <!-- ── Footer Actions ───────────────────────────────────────────────────── -->
+  <mat-dialog-actions class="att-import-modal__footer" align="end">
+    <button
+      *ngIf="modalState() !== 'COMPLETED'"
+      mat-stroked-button
+      [disabled]="isUploading() || isConfirming()"
+      aria-label="Cancel and close dialog"
+      (click)="onClose()">
+      Cancel
+    </button>
+    <button
+      *ngIf="modalState() === 'COMPLETED'"
+      mat-flat-button
+      color="primary"
+      aria-label="Close dialog and refresh attendance table"
+      (click)="onDone()">
+      Done
+    </button>
+  </mat-dialog-actions>
+
+</div>

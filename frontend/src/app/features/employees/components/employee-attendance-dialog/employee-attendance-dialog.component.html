@@ -1,0 +1,107 @@
+<div class="attendance-dialog-container">
+  <div class="dialog-header">
+    <div class="header-info">
+      <h2 class="dialog-title">Attendance - {{ data.employeeName }}</h2>
+      <span class="employee-code">{{ data.employeeCode }}</span>
+    </div>
+    <button mat-icon-button (click)="closeDialog()" class="close-btn">
+      <mat-icon>close</mat-icon>
+    </button>
+  </div>
+
+  <div class="dialog-content">
+    <!-- Month/Year Selector -->
+    <div class="month-year-selector">
+      <mat-form-field appearance="outline" class="month-select">
+        <mat-label>Month</mat-label>
+        <mat-select [value]="selectedMonth()" (selectionChange)="onMonthChange($event.value)">
+          <mat-option *ngFor="let month of months" [value]="month.value">
+            {{ month.label }}
+          </mat-option>
+        </mat-select>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" class="year-select">
+        <mat-label>Year</mat-label>
+        <mat-select [value]="selectedYear()" (selectionChange)="onYearChange($event.value)">
+          <mat-option *ngFor="let year of years()" [value]="year">
+            {{ year }}
+          </mat-option>
+        </mat-select>
+      </mat-form-field>
+    </div>
+
+    <!-- Loading State -->
+    <div class="loading-container" *ngIf="isLoading()">
+      <mat-spinner diameter="40"></mat-spinner>
+      <p>Loading attendance data...</p>
+    </div>
+
+    <!-- Attendance Data -->
+    <div class="attendance-content" *ngIf="!isLoading() && attendanceData()">
+      <!-- Attendance Table -->
+      <div class="attendance-table-container">
+        <h3 class="table-title">Daily Attendance</h3>
+        <div class="table-responsive">
+          <table class="attendance-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Day</th>
+                <th>Status</th>
+                <th>Check In</th>
+                <th>Check Out</th>
+                <th>Work Hours</th>
+                <th>Remarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let record of attendanceData()!.records">
+                <td>{{ formatDate(record.date) }}</td>
+                <td>{{ getDayOfWeek(record.date) }}</td>
+                <td>
+                  <ng-container *ngIf="canEditRecord(record)">
+                    <mat-form-field appearance="outline" class="status-select-field">
+                      <mat-select 
+                        [value]="record.status" 
+                        (selectionChange)="onStatusChange(record, $event.value)"
+                        [disabled]="isSaving()">
+                        <mat-option *ngFor="let opt of statusOptions" [value]="opt.value">
+                          {{ opt.label }}
+                        </mat-option>
+                      </mat-select>
+                    </mat-form-field>
+                  </ng-container>
+                  <ng-container *ngIf="!canEditRecord(record)">
+                    <span class="status-badge" [ngClass]="getStatusBadgeClass(record.status)">
+                      {{ record.status.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase()) }}
+                    </span>
+                  </ng-container>
+                </td>
+                <td>{{ record.check_in || '--' }}</td>
+                <td>{{ record.check_out || '--' }}</td>
+                <td>{{ record.work_hours ? (record.work_hours | number:'1.2') : '--' }}</td>
+                <td>
+                  <span class="remarks-text" [title]="record.remarks || ''">
+                    {{ record.remarks || '--' }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Empty State -->
+    <div class="empty-state" *ngIf="!isLoading() && !attendanceData()">
+      <mat-icon class="empty-icon">event_busy</mat-icon>
+      <h3>No attendance data found</h3>
+      <p>There is no attendance record for this employee in the selected month.</p>
+    </div>
+  </div>
+
+  <div class="dialog-actions">
+    <button mat-button (click)="closeDialog()" [disabled]="isSaving()">Close</button>
+  </div>
+</div>

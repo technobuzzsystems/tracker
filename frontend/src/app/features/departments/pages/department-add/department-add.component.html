@@ -1,0 +1,23 @@
+<app-page-header
+  title="Add Department"
+  icon="domain_add"
+  [showBackButton]="true"
+  (back)="onCancel()"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Departments', route: '/departments' },
+    { label: 'Add' }
+  ]">
+</app-page-header>
+
+<div class="department-add-container">
+  <app-department-form
+    [form]="form"
+    [isLoading]="isSubmitting()"
+    [isEditMode]="false"
+    [isSuperAdmin]="isSuperAdmin()"
+    [companies]="companies()"
+    (formSubmit)="onFormSubmit()"
+    (cancel)="onCancel()">
+  </app-department-form>
+</div>

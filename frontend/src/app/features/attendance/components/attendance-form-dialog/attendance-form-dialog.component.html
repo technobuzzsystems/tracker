@@ -1,0 +1,112 @@
+<mat-dialog-content class="att-form-dialog__content">
+
+  <!-- Dialog Header -->
+  <div class="att-form-dialog__header">
+    <mat-icon class="att-form-dialog__header-icon">
+      {{ isEditMode() ? 'edit_calendar' : 'event_available' }}
+    </mat-icon>
+    <div>
+      <h2 class="att-form-dialog__title">
+        {{ isEditMode() ? 'Edit Attendance' : 'Mark Attendance' }}
+      </h2>
+      <p class="att-form-dialog__subtitle">
+        {{ isEditMode() ? 'Update the attendance record details below.' : 'Fill in the attendance details for the employee.' }}
+      </p>
+    </div>
+  </div>
+
+  <form [formGroup]="form" (ngSubmit)="onSubmit()" class="att-form-dialog__form" novalidate>
+
+    <!-- Employee -->
+    <mat-form-field appearance="outline" class="att-form-dialog__field att-form-dialog__field--full">
+      <mat-label>Employee</mat-label>
+      <mat-select formControlName="employeeId" [placeholder]="employees().length === 0 ? 'Loading employees…' : 'Select Employee'">
+        <mat-option *ngFor="let emp of employees()" [value]="emp.id">
+          {{ emp.employee_code }} — {{ emp.first_name }} {{ emp.last_name }}
+        </mat-option>
+      </mat-select>
+      <mat-icon matSuffix>person</mat-icon>
+      <mat-error *ngIf="form.get('employeeId')?.hasError('required')">Employee is required.</mat-error>
+      <mat-hint *ngIf="isEditMode()">Employee cannot be changed in edit mode.</mat-hint>
+    </mat-form-field>
+
+    <!-- Date & Status row -->
+    <div class="att-form-dialog__row">
+
+      <!-- Attendance Date -->
+      <mat-form-field appearance="outline" class="att-form-dialog__field">
+        <mat-label>Attendance Date</mat-label>
+        <input
+          matInput
+          [matDatepicker]="attendanceDatePicker"
+          formControlName="date"
+          placeholder="YYYY-MM-DD"
+          readonly
+          (click)="openAttendanceDatePicker()"
+          (keydown.enter)="openAttendanceDatePicker()"
+          (keydown.space)="openAttendanceDatePicker(); $event.preventDefault()"
+        />
+        <mat-datepicker-toggle matIconSuffix [for]="attendanceDatePicker" [disabled]="isEditMode()"></mat-datepicker-toggle>
+        <mat-datepicker #attendanceDatePicker></mat-datepicker>
+        <mat-error *ngIf="form.get('date')?.hasError('required')">Attendance Date is required.</mat-error>
+        <mat-hint *ngIf="isEditMode()">Date cannot be changed in edit mode.</mat-hint>
+      </mat-form-field>
+
+      <!-- Status -->
+      <mat-form-field appearance="outline" class="att-form-dialog__field">
+        <mat-label>Status</mat-label>
+        <mat-select formControlName="status">
+          <mat-option *ngFor="let s of statuses" [value]="s.value">{{ s.label }}</mat-option>
+        </mat-select>
+        <mat-icon matSuffix>fact_check</mat-icon>
+        <mat-error *ngIf="form.get('status')?.hasError('required')">Status is required.</mat-error>
+      </mat-form-field>
+
+    </div>
+
+    <!-- Check In / Check Out row (conditionally required) -->
+    <div class="att-form-dialog__row" *ngIf="form.get('status')?.value === 'present' || form.get('status')?.value === 'half_day'">
+
+      <app-attendance-time-picker
+        formControlName="checkIn"
+        label="Check In"
+        [required]="true"
+        class="att-form-dialog__field">
+      </app-attendance-time-picker>
+
+      <app-attendance-time-picker
+        formControlName="checkOut"
+        label="Check Out"
+        [required]="true"
+        class="att-form-dialog__field">
+      </app-attendance-time-picker>
+
+    </div>
+
+    <!-- Remarks -->
+    <mat-form-field appearance="outline" class="att-form-dialog__field att-form-dialog__field--full">
+      <mat-label>Remarks</mat-label>
+      <textarea matInput formControlName="remarks" rows="2" maxlength="500" placeholder="Optional notes…"></textarea>
+      <mat-hint align="end">{{ (form.get('remarks')?.value?.length || 0) }}/500</mat-hint>
+    </mat-form-field>
+
+  </form>
+
+</mat-dialog-content>
+
+<mat-dialog-actions class="att-form-dialog__actions">
+  <button mat-stroked-button type="button" [disabled]="isLoading()" (click)="dialogRef.close(null)">
+    Cancel
+  </button>
+  <button
+    mat-flat-button
+    color="primary"
+    type="submit"
+    [disabled]="form.invalid || isLoading()"
+    (click)="onSubmit()"
+    class="att-form-dialog__submit-btn">
+    <mat-icon *ngIf="isLoading()">hourglass_empty</mat-icon>
+    <span *ngIf="!isLoading()">{{ isEditMode() ? 'Save Changes' : 'Mark Attendance' }}</span>
+    <span *ngIf="isLoading()">{{ isEditMode() ? 'Saving…' : 'Marking…' }}</span>
+  </button>
+</mat-dialog-actions>

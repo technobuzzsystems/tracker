@@ -1,0 +1,240 @@
+<div class="page-container">
+
+  <!-- Header -->
+  <header class="page-header">
+    <div class="header-left">
+      <div class="header-icon bg-orange-soft">
+        <mat-icon class="text-orange">folder</mat-icon>
+      </div>
+      <div class="header-text">
+        <h2>Document Management</h2>
+        <p>Manage, verify, and track all company and employee documents securely.</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <button mat-stroked-button color="primary" class="btn-hr-verification" *ngIf="isHrOrAdmin" routerLink="/dms/employee-documents">
+        <mat-icon>verified_user</mat-icon> HR Verification
+      </button>
+      <button mat-flat-button color="primary" *ngIf="isEmployee" routerLink="/dms/my-documents">
+        My Documents
+      </button>
+    </div>
+  </header>
+
+  <!-- Top Stat Cards -->
+  <div class="top-stats-grid">
+    <div class="stat-card border-red">
+      <div class="stat-icon-wrapper bg-red-soft">
+        <mat-icon class="text-red">description</mat-icon>
+      </div>
+      <div class="stat-content">
+        <h3>{{ stats.pendingVerifications }}</h3>
+        <span class="stat-title">Pending Verifications</span>
+        <span class="stat-subtitle">Documents awaiting verification</span>
+      </div>
+    </div>
+
+    <div class="stat-card border-orange">
+      <div class="stat-icon-wrapper bg-orange-soft">
+        <mat-icon class="text-orange">find_in_page</mat-icon>
+      </div>
+      <div class="stat-content">
+        <h3>{{ stats.missingDocs }}</h3>
+        <span class="stat-title">Missing Mandatory Docs</span>
+        <span class="stat-subtitle">Required documents missing</span>
+      </div>
+    </div>
+
+    <div class="stat-card border-purple">
+      <div class="stat-icon-wrapper bg-purple-soft">
+        <mat-icon class="text-purple">schedule</mat-icon>
+      </div>
+      <div class="stat-content">
+        <h3>{{ stats.expiringDocs }}</h3>
+        <span class="stat-title">Expiring in 30 Days</span>
+        <span class="stat-subtitle">Documents expiring soon</span>
+      </div>
+    </div>
+
+    <div class="stat-card border-green">
+      <div class="stat-icon-wrapper bg-green-soft">
+        <mat-icon class="text-green">verified</mat-icon>
+      </div>
+      <div class="stat-content">
+        <h3>{{ stats.verifiedDocs }}</h3>
+        <span class="stat-title">Verified Documents</span>
+        <span class="stat-subtitle">Successfully verified</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Middle Section -->
+  <div class="middle-grid" *ngIf="isHrOrAdmin">
+    
+    <!-- Document Generation Status -->
+    <div class="generation-card">
+      <div class="card-header">
+        <div class="title-with-icon">
+          <mat-icon class="text-blue">bar_chart</mat-icon>
+          <h3>Document Generation Status</h3>
+        </div>
+        <button mat-stroked-button [matMenuTriggerFor]="monthMenu" class="btn-dropdown">
+          This Month <mat-icon>keyboard_arrow_down</mat-icon>
+        </button>
+        <mat-menu #monthMenu="matMenu">
+          <button mat-menu-item>This Month</button>
+          <button mat-menu-item>Last Month</button>
+          <button mat-menu-item>This Year</button>
+        </mat-menu>
+      </div>
+
+      <div class="generation-content">
+        <div class="donut-chart-container">
+          <!-- CSS Donut Chart -->
+          <div class="donut">
+            <div class="donut-hole">
+              <span class="total-number">{{ totalGenerated }}</span>
+              <span class="total-label">Total</span>
+            </div>
+          </div>
+        </div>
+        
+        <div class="generation-list">
+          <div class="gen-item border-blue-left">
+            <div class="gen-icon bg-blue-soft text-blue"><mat-icon>insert_drive_file</mat-icon></div>
+            <div class="gen-info">
+              <span class="gen-value">{{ stats.todaysGenerated }}</span>
+              <span class="gen-label">Today's Generated</span>
+            </div>
+            <span class="gen-desc">Documents generated today</span>
+          </div>
+
+          <div class="gen-item border-orange-left">
+            <div class="gen-icon bg-orange-soft text-orange"><mat-icon>hourglass_empty</mat-icon></div>
+            <div class="gen-info">
+              <span class="gen-value">{{ stats.pendingRelease }}</span>
+              <span class="gen-label">Pending Release</span>
+            </div>
+            <span class="gen-desc">Documents pending release</span>
+          </div>
+
+          <div class="gen-item border-green-left">
+            <div class="gen-icon bg-green-soft text-green"><mat-icon>check_circle_outline</mat-icon></div>
+            <div class="gen-info">
+              <span class="gen-value">{{ stats.released }}</span>
+              <span class="gen-label">Released</span>
+            </div>
+            <span class="gen-desc">Documents released successfully</span>
+          </div>
+
+          <div class="gen-item border-purple-left">
+            <div class="gen-icon bg-purple-soft text-purple"><mat-icon>download</mat-icon></div>
+            <div class="gen-info">
+              <span class="gen-value">{{ stats.downloaded }}</span>
+              <span class="gen-label">Downloaded</span>
+            </div>
+            <span class="gen-desc">Documents downloaded</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="quick-actions-card">
+      <div class="card-header">
+        <div class="title-with-icon">
+          <mat-icon class="text-blue">bolt</mat-icon>
+          <h3>Quick Actions</h3>
+        </div>
+      </div>
+
+      <div class="actions-list">
+        <a routerLink="/dms/document-templates" class="action-item">
+          <div class="action-icon bg-purple-soft text-purple"><mat-icon>description</mat-icon></div>
+          <div class="action-text">
+            <span class="action-title">Document Templates</span>
+            <span class="action-subtitle">Create and manage document templates</span>
+          </div>
+          <mat-icon class="arrow-icon">chevron_right</mat-icon>
+        </a>
+
+        <a routerLink="/dms/document-types" class="action-item">
+          <div class="action-icon bg-blue-soft text-blue"><mat-icon>settings</mat-icon></div>
+          <div class="action-text">
+            <span class="action-title">Configure Types</span>
+            <span class="action-subtitle">Manage document categories and types</span>
+          </div>
+          <mat-icon class="arrow-icon">chevron_right</mat-icon>
+        </a>
+
+        <a routerLink="/reports" class="action-item">
+          <div class="action-icon bg-green-soft text-green"><mat-icon>pie_chart</mat-icon></div>
+          <div class="action-text">
+            <span class="action-title">MIS Reports</span>
+            <span class="action-subtitle">View and download document reports</span>
+          </div>
+          <mat-icon class="arrow-icon">chevron_right</mat-icon>
+        </a>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Recent Document Activity -->
+  <div class="recent-activity-card">
+    <div class="card-header">
+      <div class="title-with-icon">
+        <mat-icon class="text-blue">description</mat-icon>
+        <h3>Recent Document Activity</h3>
+      </div>
+      <a href="#" class="view-all-link">View All Activity <mat-icon>arrow_forward</mat-icon></a>
+    </div>
+
+    <div class="table-container">
+      <table class="activity-table">
+        <thead>
+          <tr>
+            <th>DOCUMENT NAME</th>
+            <th>EMPLOYEE / DEPARTMENT</th>
+            <th>TYPE</th>
+            <th>STATUS</th>
+            <th>EXPIRY DATE</th>
+            <th>ACTION BY</th>
+            <th>ACTION DATE</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- Empty State -->
+          <tr *ngIf="stats.recentActivity.length === 0">
+            <td colspan="7" class="empty-state">
+              <mat-icon class="empty-icon">inbox</mat-icon>
+              <h4>No document activity found.</h4>
+              <p>Document activities will appear here.</p>
+            </td>
+          </tr>
+          <!-- Rows would go here -->
+          <tr *ngFor="let activity of stats.recentActivity">
+            <td>{{ activity.document_name || '-' }}</td>
+            <td>
+              <ng-container *ngIf="activity.first_name">
+                {{ activity.first_name }} {{ activity.last_name }} <br>
+                <small style="color: #64748b;">{{ activity.department_name }}</small>
+              </ng-container>
+              <span *ngIf="!activity.first_name">-</span>
+            </td>
+            <td>{{ activity.document_type || '-' }}</td>
+            <td>
+              <span class="status-badge" [ngClass]="activity.status | lowercase">
+                {{ activity.status || '-' }}
+              </span>
+            </td>
+            <td>{{ activity.expiry_date ? (activity.expiry_date | date:'mediumDate') : '-' }}</td>
+            <td>{{ activity.action_by || 'System' }}</td>
+            <td>{{ activity.created_at | date:'medium' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>

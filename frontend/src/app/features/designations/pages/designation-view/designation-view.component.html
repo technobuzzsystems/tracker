@@ -1,0 +1,63 @@
+<app-page-header
+  [title]="designationTitle"
+  icon="badge"
+  [showBackButton]="true"
+  (back)="onBack()"
+  [actionButtons]="actionButtons"
+  (action)="onAction($event)"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Designations', route: '/designations' },
+    { label: 'View' }
+  ]">
+</app-page-header>
+
+<div class="designation-view-container">
+  <app-loading-spinner *ngIf="isLoading()" message="Loading designation details..."></app-loading-spinner>
+  
+  <div *ngIf="error()" class="error-message">
+    {{ error() }}
+  </div>
+
+  <ng-container *ngIf="designation() as des">
+    <div class="designation-view__cards">
+      <mat-card class="designation-view__card">
+        <mat-card-header>
+          <mat-card-title>Designation Details</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="designation-view__grid">
+            <div class="designation-view__field">
+              <span class="designation-view__field-label">Title</span>
+              <span class="designation-view__field-value">{{ des.title }}</span>
+            </div>
+            <div class="designation-view__field">
+              <span class="designation-view__field-label">Department</span>
+              <span class="designation-view__field-value">{{ des.department_name || des.department_id }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+      
+      <mat-card class="designation-view__card">
+        <mat-card-header>
+          <mat-card-title>System Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="designation-view__grid">
+            <div class="designation-view__field">
+              <span class="designation-view__field-label">Created At</span>
+              <span class="designation-view__field-value">{{ (des.created_at | date:'medium') || 'N/A' }}</span>
+            </div>
+            <div class="designation-view__field">
+              <span class="designation-view__field-label">Updated At</span>
+              <span class="designation-view__field-value">{{ (des.updated_at | date:'medium') || 'N/A' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+    </div>
+  </ng-container>
+</div>

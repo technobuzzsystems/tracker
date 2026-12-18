@@ -1,0 +1,162 @@
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 100%;
+  width: 100%;
+  max-width: 100vw;
+  box-sizing: border-box;
+  padding: 0 0.75rem;
+  background-color: var(--card-bg);
+  color: var(--text-main);
+  overflow: hidden;
+
+  @media (max-width: 480px) {
+    padding: 0 6px;
+  }
+  
+  &__left, &__center, &__right {
+    display: flex;
+    align-items: center;
+  }
+
+  &__left {
+    gap: 0.35rem;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  &__brand {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding-left: 0.15rem;
+    user-select: none;
+    min-width: 0;
+  }
+
+  &__logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    background-color: rgba(79, 70, 229, 0.1);
+    border-radius: var(--radius-md);
+    color: var(--primary-color);
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    @media (max-width: 420px) {
+      font-size: 0.85rem;
+      max-width: 120px;
+    }
+  }
+
+  &__center {
+    flex-grow: 1;
+    justify-content: center;
+    padding: 0 0.25rem;
+    min-width: 0;
+
+    @media (max-width: 600px) {
+      display: none;
+    }
+  }
+
+  &__right {
+    gap: 2px;
+    flex-shrink: 0;
+
+    @media (min-width: 600px) {
+      gap: 0.5rem;
+    }
+
+    button.mat-mdc-icon-button {
+      width: 38px;
+      height: 38px;
+      padding: 6px;
+    }
+  }
+
+  &__logout-btn {
+    color: var(--danger);
+  }
+
+  &__notification-btn {
+    position: relative;
+  }
+
+  &__profile-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 4px !important;
+    min-width: auto !important;
+    border-radius: var(--radius-pill);
+
+    ::ng-deep .mdc-button__label {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+  }
+
+  &__avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background-color: var(--primary-color);
+    color: white;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  &__user-name {
+    font-weight: 500;
+    font-size: 0.875rem;
+  }
+
+  &__dropdown-icon {
+    margin-left: -4px;
+    color: var(--text-muted);
+  }
+}
+
+// Global styles for the profile menu dropdown
+::ng-deep .profile-menu {
+  &__header {
+    padding: 16px;
+    outline: none;
+  }
+  
+  &__name {
+    margin: 0;
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: var(--text-main);
+  }
+  
+  &__role {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .text-danger span {
+    color: var(--danger);
+  }
+}

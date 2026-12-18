@@ -1,0 +1,241 @@
+<form [formGroup]="form()" (ngSubmit)="onSubmit()" class="employee-form">
+  <div class="employee-form__section premium-card">
+    <div class="section-header">
+      <h3 class="section-title">Personal Information</h3>
+    </div>
+    <div class="employee-form__grid">
+      <mat-form-field appearance="outline">
+        <mat-label>First Name</mat-label>
+        <input matInput formControlName="firstName" placeholder="Enter first name">
+        <mat-error *ngIf="getFieldError('firstName')">{{ getFieldError('firstName') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Last Name</mat-label>
+        <input matInput formControlName="lastName" placeholder="Enter last name">
+        <mat-error *ngIf="getFieldError('lastName')">{{ getFieldError('lastName') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Email Address</mat-label>
+        <input matInput formControlName="email" type="email" placeholder="Enter email address">
+        <mat-error *ngIf="getFieldError('email')">{{ getFieldError('email') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Contact Number</mat-label>
+        <input matInput formControlName="contactNumber" placeholder="Enter contact number">
+        <mat-error *ngIf="getFieldError('contactNumber')">{{ getFieldError('contactNumber') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Date of Birth</mat-label>
+        <input matInput [matDatepicker]="dobPicker" formControlName="dateOfBirth" placeholder="Select date of birth">
+        <mat-datepicker-toggle matIconSuffix [for]="dobPicker"></mat-datepicker-toggle>
+        <mat-datepicker #dobPicker></mat-datepicker>
+        <mat-error *ngIf="getFieldError('dateOfBirth')">{{ getFieldError('dateOfBirth') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Gender</mat-label>
+        <mat-select formControlName="gender">
+          <mat-option *ngFor="let option of constants.GENDER_OPTIONS" [value]="option.value">
+            {{ option.label }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('gender')">{{ getFieldError('gender') }}</mat-error>
+      </mat-form-field>
+      <mat-form-field appearance="outline" class="full-width">
+        <mat-label>Address</mat-label>
+        <textarea matInput formControlName="address" placeholder="Enter complete address" rows="3"></textarea>
+        <mat-error *ngIf="getFieldError('address')">{{ getFieldError('address') }}</mat-error>
+      </mat-form-field>
+    </div>
+  </div>
+
+  <div class="employee-form__section premium-card">
+    <div class="section-header">
+      <h3 class="section-title">Bank Details</h3>
+    </div>
+    <div class="employee-form__grid">
+      <mat-form-field appearance="outline">
+        <mat-label>Bank Name</mat-label>
+        <input matInput formControlName="bankName" placeholder="e.g. HDFC Bank">
+        <mat-error *ngIf="getFieldError('bankName')">{{ getFieldError('bankName') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Account Number</mat-label>
+        <input matInput formControlName="bankAccountNumber" placeholder="Enter account number">
+        <mat-error *ngIf="getFieldError('bankAccountNumber')">{{ getFieldError('bankAccountNumber') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>IFSC Code</mat-label>
+        <input matInput formControlName="bankIfsc" placeholder="e.g. HDFC0001234">
+        <mat-error *ngIf="getFieldError('bankIfsc')">{{ getFieldError('bankIfsc') }}</mat-error>
+      </mat-form-field>
+    </div>
+  </div>
+
+  <div class="employee-form__section premium-card">
+    <div class="section-header">
+      <h3 class="section-title">Statutory Information</h3>
+    </div>
+    <div class="employee-form__grid">
+      <mat-form-field appearance="outline">
+        <mat-label>PAN Number</mat-label>
+        <input matInput formControlName="panNumber" placeholder="e.g. ABCDE1234F">
+        <mat-error *ngIf="getFieldError('panNumber')">{{ getFieldError('panNumber') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Aadhaar Number</mat-label>
+        <input matInput formControlName="aadhaarNumber" placeholder="12 digit Aadhaar">
+        <mat-error *ngIf="getFieldError('aadhaarNumber')">{{ getFieldError('aadhaarNumber') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>PF Number</mat-label>
+        <input matInput formControlName="pfNumber" placeholder="Enter PF Number">
+        <mat-error *ngIf="getFieldError('pfNumber')">{{ getFieldError('pfNumber') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>ESI Number</mat-label>
+        <input matInput formControlName="esiNumber" placeholder="Enter ESI Number">
+        <mat-error *ngIf="getFieldError('esiNumber')">{{ getFieldError('esiNumber') }}</mat-error>
+      </mat-form-field>
+    </div>
+  </div>
+
+  <div class="employee-form__section premium-card">
+    <div class="section-header">
+      <h3 class="section-title">Employment Information</h3>
+    </div>
+    <div class="employee-form__grid">
+      <mat-form-field appearance="outline">
+        <mat-label>Employee Code</mat-label>
+        <input matInput formControlName="employeeCode" placeholder="Enter employee code" [readonly]="!isEditMode()">
+        <mat-error *ngIf="getFieldError('employeeCode')">{{ getFieldError('employeeCode') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Department</mat-label>
+        <mat-select formControlName="departmentId">
+          <mat-option *ngFor="let dept of departments()" [value]="dept.id">
+            {{ dept.name }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('departmentId')">{{ getFieldError('departmentId') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Designation</mat-label>
+        <mat-select formControlName="designationId">
+          <mat-option *ngFor="let desig of designations()" [value]="desig.id">
+            {{ desig.title }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('designationId')">{{ getFieldError('designationId') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Role</mat-label>
+        <mat-select formControlName="roleId">
+          <mat-option *ngFor="let role of roles()" [value]="role.id">
+            {{ role.name }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('roleId')">{{ getFieldError('roleId') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" *ngIf="showCompanyDropdown()">
+        <mat-label>Company</mat-label>
+        <mat-select formControlName="companyId">
+          <mat-option *ngFor="let company of companies()" [value]="company.id">
+            {{ company.name }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('companyId')">{{ getFieldError('companyId') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" *ngIf="showBranchDropdown()">
+        <mat-label>Branch</mat-label>
+        <mat-select formControlName="branchId">
+          <mat-option *ngFor="let branch of branches()" [value]="branch.id">
+            {{ branch.branchName }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('branchId')">{{ getFieldError('branchId') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Reporting Manager</mat-label>
+        <mat-select formControlName="reportingManagerId">
+          <mat-option [value]="null">None</mat-option>
+          <!-- Future integration: managers list goes here -->
+        </mat-select>
+        <mat-error *ngIf="getFieldError('reportingManagerId')">{{ getFieldError('reportingManagerId') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Hire Date</mat-label>
+        <input matInput [matDatepicker]="hirePicker" formControlName="hireDate" placeholder="Select hire date">
+        <mat-datepicker-toggle matIconSuffix [for]="hirePicker"></mat-datepicker-toggle>
+        <mat-datepicker #hirePicker></mat-datepicker>
+        <mat-error *ngIf="getFieldError('hireDate')">{{ getFieldError('hireDate') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Joining Date</mat-label>
+        <input matInput [matDatepicker]="joinPicker" formControlName="joiningDate" placeholder="Select joining date">
+        <mat-datepicker-toggle matIconSuffix [for]="joinPicker"></mat-datepicker-toggle>
+        <mat-datepicker #joinPicker></mat-datepicker>
+        <mat-error *ngIf="getFieldError('joiningDate')">{{ getFieldError('joiningDate') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Employment Type</mat-label>
+        <mat-select formControlName="employmentType">
+          <mat-option *ngFor="let option of constants.EMPLOYMENT_TYPE_OPTIONS" [value]="option.value">
+            {{ option.label }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('employmentType')">{{ getFieldError('employmentType') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Salary Type</mat-label>
+        <mat-select formControlName="salaryType">
+          <mat-option *ngFor="let option of constants.SALARY_TYPE_OPTIONS" [value]="option.value">
+            {{ option.label }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('salaryType')">{{ getFieldError('salaryType') }}</mat-error>
+      </mat-form-field>
+
+
+
+      <mat-form-field appearance="outline">
+        <mat-label>Status</mat-label>
+        <mat-select formControlName="status">
+          <mat-option *ngFor="let option of constants.EMPLOYEE_STATUS_OPTIONS" [value]="option.value">
+            {{ option.label }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('status')">{{ getFieldError('status') }}</mat-error>
+      </mat-form-field>
+    </div>
+  </div>
+
+  <div class="employee-form__actions">
+    <button mat-stroked-button type="button" (click)="onCancel()" [disabled]="isLoading()">
+      Cancel
+    </button>
+    <button mat-flat-button color="primary" type="submit" [disabled]="isLoading()">
+      <span *ngIf="!isLoading()">{{ isEditMode() ? 'Update Employee' : 'Add Employee' }}</span>
+      <mat-spinner *ngIf="isLoading()" diameter="24"></mat-spinner>
+    </button>
+  </div>
+</form>

@@ -1,0 +1,81 @@
+@media (max-width: 768px) {
+  .container-fluid {
+    padding: 12px !important; // Less padding for full screen feel on mobile
+  }
+}
+
+// Attractive Header Styles
+.header-icon-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  background: linear-gradient(135deg, #e3f2fd 0%, #bbdefb 100%);
+  border-radius: 12px;
+  box-shadow: 0 4px 10px rgba(33, 150, 243, 0.15);
+  
+  .material-icons {
+    font-size: 26px;
+    color: #1976d2;
+  }
+}
+
+.header-titles h2 {
+  letter-spacing: -0.5px;
+}
+
+@media (max-width: 768px) {
+
+  // Header adjustments
+  .header-section {
+    flex-direction: row;
+    align-items: center !important;
+    gap: 8px;
+    margin-bottom: 20px !important;
+    
+    .header-titles {
+      flex: 1;
+      
+      h2 {
+        font-size: 1.2rem;
+        line-height: 1.2;
+      }
+      p {
+        font-size: 0.75rem;
+        line-height: 1.2;
+      }
+    }
+    
+    .add-btn {
+      padding: 10px;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      justify-content: center;
+      
+      .btn-text {
+        display: none; // Only show icon on mobile
+      }
+      .material-icons {
+        margin: 0;
+        font-size: 24px !important;
+      }
+    }
+  }
+
+  .table-responsive {
+    width: 100%;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table {
+    width: 100%;
+    min-width: 600px;
+
+    th, td {
+      white-space: nowrap;
+    }
+  }
+}

@@ -1,0 +1,137 @@
+<div class="container-fluid p-4 dashboard-enterprise">
+  <!-- Page Header -->
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="header-titles d-flex align-items-center gap-3">
+      <div>
+        <h2 class="h3 fw-bold text-dark mb-1">Designation Management</h2>
+        <p class="text-muted small mb-0">Manage and organize employee designations</p>
+      </div>
+    </div>
+    <button (click)="onHeaderAction('add')" class="btn btn-primary shadow-sm d-flex align-items-center gap-2 px-4 rounded-3">
+      <span class="material-icons" style="font-size: 20px;">add</span> 
+      <span class="btn-text">Add Designation</span>
+    </button>
+  </div>
+
+  <!-- Metrics Grid -->
+  <div class="row g-4 mb-4">
+    <div class="col-12 col-sm-6 col-xl-4">
+      <div class="premium-card p-3 d-flex align-items-center gap-3 h-100" style="margin-bottom: 0;">
+        <div class="icon-box rounded-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; background: rgba(79, 70, 229, 0.1); color: var(--primary-color);">
+          <span class="material-icons">badge</span>
+        </div>
+        <div>
+          <p class="text-muted small mb-1 fw-medium">Total Designations</p>
+          <h3 class="mb-0 fw-bold">{{ totalRecords() }}</h3>
+          <span class="text-muted" style="font-size: 0.75rem;">Registered roles</span>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-4">
+      <div class="premium-card p-3 d-flex align-items-center gap-3 h-100" style="margin-bottom: 0;">
+        <div class="icon-box rounded-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; background: rgba(16, 185, 129, 0.1); color: var(--success);">
+          <span class="material-icons">work</span>
+        </div>
+        <div>
+          <p class="text-muted small mb-1 fw-medium">Active Roles</p>
+          <h3 class="mb-0 fw-bold">{{ totalRecords() }}</h3>
+          <span class="text-muted" style="font-size: 0.75rem;">Currently in use</span>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-4">
+      <div class="premium-card p-3 d-flex align-items-center gap-3 h-100" style="margin-bottom: 0;">
+        <div class="icon-box rounded-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; background: rgba(14, 165, 233, 0.1); color: var(--secondary-color);">
+          <span class="material-icons">groups</span>
+        </div>
+        <div>
+          <p class="text-muted small mb-1 fw-medium">Assigned Employees</p>
+          <h3 class="mb-0 fw-bold">{{ totalEmployeesCount() }}</h3>
+          <span class="text-muted" style="font-size: 0.75rem;">Across all roles</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="premium-card p-0 overflow-hidden mt-4">
+    <div class="d-flex flex-wrap flex-column flex-md-row justify-content-between align-items-md-center p-4 border-bottom bg-white gap-3">
+      <div class="d-flex align-items-center gap-3">
+        <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 40px; height: 40px; background: rgba(79, 70, 229, 0.1); color: var(--primary-color);">
+          <span class="material-icons">badge</span>
+        </div>
+        <div>
+          <h5 class="mb-0 fw-bold">Designations List</h5>
+          <p class="text-muted small mb-0">View and filter your enterprise designations</p>
+        </div>
+      </div>
+      
+      <div>
+        <app-designation-filters
+          [departments]="departments()"
+          [currentFilters]="filters()"
+          (filtersChange)="onFiltersChange($event)">
+        </app-designation-filters>
+      </div>
+    </div>
+
+    <div class="designation-list__error p-4" *ngIf="error()">
+      {{ error() }}
+    </div>
+
+    <div class="p-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 custom-table mobile-card-table">
+          <thead class="bg-light">
+            <tr>
+              <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Title</th>
+              <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Department</th>
+              <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Created Date</th>
+              <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0 text-center">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngIf="isLoading()">
+              <td colspan="4" class="py-5 text-center text-secondary">
+                <div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading designations...
+              </td>
+            </tr>
+            <tr *ngIf="!isLoading() && designations().length === 0">
+              <td colspan="4" class="py-5 text-center text-secondary">No designations found.</td>
+            </tr>
+            <tr *ngFor="let desig of designations()">
+              <td class="py-3 px-4 text-dark fw-semibold" data-label="Title">{{ desig.title }}</td>
+              <td class="py-3 px-4 text-muted" data-label="Department">{{ desig.department_name }}</td>
+              <td class="py-3 px-4 text-muted" data-label="Created Date">{{ desig.created_at | date:'mediumDate' }}</td>
+              <td class="py-3 px-4 text-center" data-label="Actions">
+                <div class="d-flex justify-content-center gap-2">
+                  <button (click)="onTableAction({ actionId: 'view', row: desig })" class="action-btn btn p-2 rounded-3 d-flex align-items-center justify-content-center border-0 shadow-sm" style="background: rgba(14, 165, 233, 0.08); color: var(--secondary-color);">
+                    <span class="material-icons" style="font-size: 18px;">visibility</span>
+                  </button>
+                  <button (click)="onTableAction({ actionId: 'edit', row: desig })" class="action-btn btn p-2 rounded-3 d-flex align-items-center justify-content-center border-0 shadow-sm" style="background: rgba(79, 70, 229, 0.08); color: var(--primary-color);">
+                    <span class="material-icons" style="font-size: 18px;">edit</span>
+                  </button>
+                  <button (click)="onTableAction({ actionId: 'delete', row: desig })" class="action-btn btn p-2 rounded-3 d-flex align-items-center justify-content-center border-0 shadow-sm" style="background: rgba(239, 68, 68, 0.08); color: var(--danger);">
+                    <span class="material-icons" style="font-size: 18px;">delete</span>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="d-flex flex-wrap justify-content-between align-items-center p-3 border-top bg-light">
+        <app-pagination
+          class="w-100"
+          *ngIf="totalRecords() > 0 || pageIndex() > 0"
+          [pageIndex]="pageIndex()"
+          [pageSize]="pageSize()"
+          [totalRecords]="totalRecords()"
+          [loading]="isLoading()"
+          (pageChange)="onPageChange($event)"
+          (pageSizeChange)="onPageSizeChange($event)">
+        </app-pagination>
+      </div>
+    </div>
+  </div>
+</div>

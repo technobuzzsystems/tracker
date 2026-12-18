@@ -1,0 +1,30 @@
+.payroll-view__grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 24px;
+  min-width: 400px;
+  padding-top: 8px;
+
+  @media (max-width: 600px) {
+    grid-template-columns: 1fr;
+    min-width: unset;
+  }
+}
+
+.payroll-view__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.payroll-view__field-label {
+  font-size: 0.875rem;
+  color: var(--mat-sys-on-surface-variant, #5f6368);
+  font-weight: 500;
+}
+
+.payroll-view__field-value {
+  font-size: 1rem;
+  color: var(--mat-sys-on-surface, #202124);
+  word-break: break-word;
+}

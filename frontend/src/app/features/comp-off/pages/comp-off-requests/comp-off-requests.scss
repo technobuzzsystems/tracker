@@ -1,0 +1,202 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+.page-container {
+  padding: 30px;
+  max-width: 1200px;
+  margin: 0 auto;
+  font-family: 'Inter', sans-serif;
+}
+
+.custom-card {
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.03);
+  border: 1px solid #f1f5f9;
+  position: relative;
+  overflow: hidden;
+}
+
+.card-toolbar {
+  padding: 20px 24px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.filter-box {
+  position: relative;
+  
+  label {
+    position: absolute;
+    top: -8px;
+    left: 12px;
+    background: #ffffff;
+    padding: 0 4px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+    z-index: 1;
+  }
+}
+
+.custom-select {
+  width: 180px;
+  padding: 10px 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 14px;
+  color: #1e293b;
+  font-weight: 500;
+  outline: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px;
+  
+  &:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.1);
+  }
+}
+
+.btn-primary-custom {
+  background: #4f46e5;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+  
+  &:hover {
+    background: #4338ca;
+  }
+  
+  mat-icon {
+    font-size: 20px;
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ui-table {
+  width: 100%;
+  border-collapse: collapse;
+  
+  th.mat-header-cell {
+    background: #f8fafc;
+    color: #475569;
+    font-size: 15px !important;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 16px 24px;
+    border-bottom: none;
+  }
+  
+  td.mat-cell {
+    padding: 16px 24px;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  
+  tr.mat-row:hover td.mat-cell {
+    background: #f8fafc;
+  }
+}
+
+.avatar-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  
+  &.bg-purple { background: #f3e8ff; color: #7e22ce; }
+  &.bg-green { background: #dcfce7; color: #15803d; }
+  &.bg-orange { background: #ffedd5; color: #c2410c; }
+  &.bg-blue { background: #dbeafe; color: #1d4ed8; }
+}
+
+.emp-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.emp-code {
+  font-size: 15px !important;
+  color: #64748b;
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+.cell-text {
+  font-size: 14px;
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.status-badge {
+  padding: 6px 16px;
+  border-radius: 20px;
+  font-size: 15px !important;
+  font-weight: 700;
+  display: inline-block;
+  
+  &.pending { background: #fff7ed; color: #f97316; }
+  &.approved { background: #ecfdf5; color: #10b981; }
+  &.rejected { background: #fef2f2; color: #ef4444; }
+}
+
+.btn-icon {
+  background: transparent;
+  border: none;
+  color: #6366f1;
+  cursor: pointer;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  
+  &:hover {
+    background: #eff6ff;
+  }
+  
+  mat-icon {
+    font-size: 20px;
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.loading-overlay {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(255,255,255,0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+::ng-deep .custom-paginator .mat-mdc-paginator {
+  background: transparent;
+  
+  .mat-mdc-paginator-container {
+    border-top: 1px solid #f1f5f9;
+    padding: 8px 24px;
+  }
+}

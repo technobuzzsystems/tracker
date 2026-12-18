@@ -1,0 +1,219 @@
+<!-- Dialog Header -->
+<div class="dialog-header">
+  <div class="dialog-title-group">
+    <mat-icon class="header-icon">assignment_ind</mat-icon>
+    <div>
+      <h2 class="dialog-title">Attendance Verification</h2>
+      <p class="dialog-subtitle">{{ monthLabel }} {{ data.year }}</p>
+    </div>
+  </div>
+  <button mat-icon-button (click)="close()" class="close-btn" matTooltip="Close">
+    <mat-icon>close</mat-icon>
+  </button>
+</div>
+
+<!-- Employee Info Row -->
+<div class="emp-info-bar">
+  <div class="emp-info-item">
+    <span class="info-label">Employee Code</span>
+    <span class="info-value mono">{{ data.employeeCode }}</span>
+  </div>
+  <div class="emp-info-item">
+    <span class="info-label">Employee Name</span>
+    <span class="info-value">{{ data.employeeName }}</span>
+  </div>
+  <div class="emp-info-item">
+    <span class="info-label">Department</span>
+    <span class="info-value">{{ data.departmentName }}</span>
+  </div>
+  <div class="emp-info-item">
+    <span class="info-label">Attendance Status</span>
+    <span class="att-status-chip" [ngClass]="getVerificationClass()">
+      <mat-icon>{{ getVerificationIcon() }}</mat-icon>
+      {{ getVerificationLabel() }}
+    </span>
+  </div>
+</div>
+
+<div mat-dialog-content class="dialog-body">
+
+  <!-- Loading -->
+  <div class="loading-state" *ngIf="isLoading()">
+    <mat-spinner diameter="40"></mat-spinner>
+    <p>Loading attendance details...</p>
+  </div>
+
+  <ng-container *ngIf="!isLoading() && totals()">
+
+    <!-- Summary Tiles -->
+    <div class="summary-tiles">
+      <div class="tile tile--green">
+        <span class="tile-val">{{ totals()!.present_days }}</span>
+        <span class="tile-lbl">Present</span>
+      </div>
+      <div class="tile tile--red">
+        <span class="tile-val">{{ totals()!.absent_days }}</span>
+        <span class="tile-lbl">Absent</span>
+      </div>
+      <div class="tile tile--amber">
+        <span class="tile-val">{{ totals()!.half_days }}</span>
+        <span class="tile-lbl">Half Day</span>
+      </div>
+      <div class="tile tile--blue">
+        <span class="tile-val">{{ totals()!.on_leave_days }}</span>
+        <span class="tile-lbl">On Leave</span>
+      </div>
+      <div class="tile tile--purple">
+        <span class="tile-val">{{ totals()!.total_work_hours | number:'1.1-1' }}h</span>
+        <span class="tile-lbl">Work Hours</span>
+      </div>
+      <div class="tile tile--indigo">
+        <span class="tile-val">{{ totals()!.total_ot_hours | number:'1.1-1' }}h</span>
+        <span class="tile-lbl">OT Hours</span>
+      </div>
+      <div class="tile tile--orange">
+        <span class="tile-val">{{ totals()!.late_count }}</span>
+        <span class="tile-lbl">Late Arrivals</span>
+      </div>
+      <div class="tile tile--orange">
+        <span class="tile-val">{{ totals()!.early_exit_count }}</span>
+        <span class="tile-lbl">Early Exits</span>
+      </div>
+      <div class="tile tile--red">
+        <span class="tile-val">{{ data.missingDays }}</span>
+        <span class="tile-lbl">Missing Days</span>
+      </div>
+      <div class="tile tile--amber">
+        <span class="tile-val" style="font-size: 1.2rem;">{{ data.accountedWorkingDays }} / {{ data.workingDays }}</span>
+        <span class="tile-lbl">Reconciliation</span>
+      </div>
+    </div>
+
+    <!-- Empty state -->
+    <div class="empty-daily" *ngIf="records().length === 0">
+      <mat-icon>event_busy</mat-icon>
+      <p>No attendance records found for this month.</p>
+    </div>
+
+    <!-- Daily Attendance Table -->
+    <div class="daily-table-wrapper" *ngIf="records().length > 0">
+      <h3 class="section-title">Daily Attendance Log</h3>
+      <table mat-table [dataSource]="dataSource" class="daily-table">
+
+        <!-- Checkbox Column -->
+        <ng-container matColumnDef="select">
+          <th mat-header-cell *matHeaderCellDef class="table-col-select">
+            <mat-checkbox (change)="$event ? masterToggle() : null"
+                          [checked]="selection.hasValue() && isAllMissingSelected()"
+                          [indeterminate]="selection.hasValue() && !isAllMissingSelected()"
+                          [disabled]="!data.missingDays"
+                          color="primary">
+            </mat-checkbox>
+          </th>
+          <td mat-cell *matCellDef="let row" class="table-col-select">
+            <mat-checkbox (click)="$event.stopPropagation()"
+                          (change)="$event ? selection.toggle(row) : null"
+                          [checked]="selection.isSelected(row)"
+                          *ngIf="isMissing(row)"
+                          color="primary">
+            </mat-checkbox>
+          </td>
+        </ng-container>
+
+        <!-- Date Column -->
+        <ng-container matColumnDef="date">
+          <th mat-header-cell *matHeaderCellDef>Date</th>
+          <td mat-cell *matCellDef="let r">{{ r.date | date:'yyyy-MM-dd' }}</td>
+        </ng-container>
+
+        <!-- Day Column -->
+        <ng-container matColumnDef="day">
+          <th mat-header-cell *matHeaderCellDef>Day</th>
+          <td mat-cell *matCellDef="let r" class="day-cell">{{ getDayName(r.date) }}</td>
+        </ng-container>
+
+        <!-- Status Column -->
+        <ng-container matColumnDef="status">
+          <th mat-header-cell *matHeaderCellDef>Status</th>
+          <td mat-cell *matCellDef="let r">
+            <span class="status-badge" [ngClass]="getStatusClass(r.status)">
+              {{ getStatusLabel(r.status) }}
+            </span>
+          </td>
+        </ng-container>
+
+        <!-- Check In -->
+        <ng-container matColumnDef="check_in">
+          <th mat-header-cell *matHeaderCellDef>Check In</th>
+          <td mat-cell *matCellDef="let r" class="time-cell">
+            <ng-container *ngIf="r.status !== 'missing'">{{ r.check_in || '—' }}</ng-container>
+            <ng-container *ngIf="r.status === 'missing'">—</ng-container>
+          </td>
+        </ng-container>
+
+        <!-- Check Out -->
+        <ng-container matColumnDef="check_out">
+          <th mat-header-cell *matHeaderCellDef>Check Out</th>
+          <td mat-cell *matCellDef="let r" class="time-cell">
+            <ng-container *ngIf="r.status !== 'missing'">{{ r.check_out || '—' }}</ng-container>
+            <ng-container *ngIf="r.status === 'missing'">—</ng-container>
+          </td>
+        </ng-container>
+
+        <!-- Work Hours -->
+        <ng-container matColumnDef="work_hours">
+          <th mat-header-cell *matHeaderCellDef>Work Hours</th>
+          <td mat-cell *matCellDef="let r" class="hours-cell">
+            <ng-container *ngIf="r.status !== 'missing'">{{ formatHours(r.work_hours) }}</ng-container>
+            <ng-container *ngIf="r.status === 'missing'">—</ng-container>
+          </td>
+        </ng-container>
+
+        <!-- Overtime Hours -->
+        <ng-container matColumnDef="overtime_hours">
+          <th mat-header-cell *matHeaderCellDef>Overtime</th>
+          <td mat-cell *matCellDef="let r" class="hours-cell">
+            <ng-container *ngIf="r.status !== 'missing'">
+              <span *ngIf="r.overtime_hours > 0" class="ot-badge">{{ formatHours(r.overtime_hours) }}</span>
+              <span *ngIf="!r.overtime_hours || r.overtime_hours === 0">—</span>
+            </ng-container>
+            <ng-container *ngIf="r.status === 'missing'">—</ng-container>
+          </td>
+        </ng-container>
+
+        <!-- Remarks Column -->
+        <ng-container matColumnDef="remarks">
+          <th mat-header-cell *matHeaderCellDef>Remarks</th>
+          <td mat-cell *matCellDef="let r">
+            <span class="remarks-cell" [matTooltip]="r.remarks ?? ''" matTooltipPosition="left" [ngClass]="{'missing-remark': isMissing(r)}">
+              {{ r.remarks ? (r.remarks.length > 30 ? r.remarks.substring(0, 30) + '...' : r.remarks) : '—' }}
+            </span>
+          </td>
+        </ng-container>
+
+        <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
+        <tr mat-row *matRowDef="let row; columns: displayedColumns;" [class.missing-row]="isMissing(row)"></tr>
+      </table>
+    </div>
+
+  </ng-container>
+</div>
+
+<!-- Dialog Footer -->
+<div mat-dialog-actions class="dialog-footer">
+  <div class="footer-actions-left">
+    <button *ngIf="selection.selected.length > 0" mat-flat-button color="warn" class="resolve-btn" (click)="resolveMissing()" [disabled]="isResolving()">
+      <mat-icon *ngIf="!isResolving()">playlist_add_check</mat-icon>
+      <mat-spinner *ngIf="isResolving()" diameter="20" class="btn-spinner"></mat-spinner>
+      Mark Selected as Absent
+    </button>
+
+    <button *ngIf="data.missingDays === 0 && data.attendanceStatus === 'Attendance Needs Review'" 
+            mat-flat-button color="primary" class="resolve-btn" (click)="verifyMonth()" [disabled]="isVerifying()">
+      <mat-icon *ngIf="!isVerifying()">verified</mat-icon>
+      <mat-spinner *ngIf="isVerifying()" diameter="20" class="btn-spinner"></mat-spinner>
+      Mark Month as Verified
+    </button>
+  </div>
+  <button mat-stroked-button (click)="close()">Close</button>
+</div>

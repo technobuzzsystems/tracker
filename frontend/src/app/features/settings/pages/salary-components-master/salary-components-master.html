@@ -1,0 +1,262 @@
+<div class="page-container">
+
+  <!-- Header -->
+  <div class="page-header">
+    <div class="header-left">
+      <div class="header-icon">
+        <mat-icon>currency_rupee</mat-icon>
+      </div>
+      <div class="header-text">
+        <h2>Salary Components</h2>
+        <p>Manage dynamic earnings and deductions for your organization.</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <button mat-flat-button class="btn-new-component">
+        <mat-icon>add</mat-icon> New Component
+      </button>
+    </div>
+  </div>
+
+  <!-- Create Component Card -->
+  <div class="create-card">
+    <div class="create-header">
+      <mat-icon>add_circle_outline</mat-icon>
+      <h4>{{ editingId() ? 'Edit Component' : 'Create New Component' }}</h4>
+    </div>
+    <form [formGroup]="form" (ngSubmit)="onSubmit()" class="create-form">
+      
+      <div class="form-field-group field-name">
+        <label>Component Name</label>
+        <mat-form-field appearance="outline">
+          <input matInput formControlName="name" placeholder="e.g. Travel Allowance">
+        </mat-form-field>
+      </div>
+
+      <div class="form-field-group field-type">
+        <label>Type</label>
+        <mat-form-field appearance="outline">
+          <mat-icon matPrefix class="type-icon" [ngClass]="form.get('type')?.value">
+            {{ form.get('type')?.value === 'earning' ? 'trending_up' : form.get('type')?.value === 'deduction' ? 'trending_down' : 'visibility_off' }}
+          </mat-icon>
+          <mat-select formControlName="type">
+            <mat-option value="earning">Earning</mat-option>
+            <mat-option value="deduction">Deduction</mat-option>
+            <mat-option value="tracking">Company Cost</mat-option>
+          </mat-select>
+        </mat-form-field>
+      </div>
+
+      <div class="form-field-group field-status">
+        <label>Status</label>
+        <div class="status-toggle-wrapper">
+          <mat-slide-toggle formControlName="is_active" color="primary"></mat-slide-toggle>
+          <span class="status-label">{{ form.get('is_active')?.value ? 'Active' : 'Inactive' }}</span>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button *ngIf="editingId()" mat-stroked-button type="button" class="btn-cancel" (click)="resetForm()">Cancel</button>
+        <button mat-flat-button class="btn-submit" type="submit" [disabled]="form.invalid || isLoading()">
+          <mat-icon *ngIf="!isLoading()">{{ editingId() ? 'save' : 'save' }}</mat-icon>
+          <mat-spinner *ngIf="isLoading()" diameter="20"></mat-spinner>
+          {{ editingId() ? 'Update Component' : 'Create Component' }}
+        </button>
+      </div>
+
+    </form>
+  </div>
+
+  <!-- Stat Cards -->
+  <div class="stats-grid">
+    <div class="stat-card earning-stat">
+      <div class="stat-icon"><mat-icon>trending_up</mat-icon></div>
+      <div class="stat-info">
+        <span class="stat-label">Total Earnings</span>
+        <span class="stat-value">{{ activeEarningsCount() }}</span>
+        <span class="stat-sub">Active Components</span>
+      </div>
+      <div class="stat-graph"></div>
+    </div>
+    
+    <div class="stat-card deduction-stat">
+      <div class="stat-icon"><mat-icon>trending_down</mat-icon></div>
+      <div class="stat-info">
+        <span class="stat-label">Total Deductions</span>
+        <span class="stat-value">{{ activeDeductionsCount() }}</span>
+        <span class="stat-sub">Active Components</span>
+      </div>
+      <div class="stat-graph"></div>
+    </div>
+    
+    <div class="stat-card tracking-stat">
+      <div class="stat-icon"><mat-icon>visibility_off</mat-icon></div>
+      <div class="stat-info">
+        <span class="stat-label">Total Tracking</span>
+        <span class="stat-value">{{ activeTrackingCount() }}</span>
+        <span class="stat-sub">Active Components</span>
+      </div>
+      <div class="stat-graph"></div>
+    </div>
+    
+    <div class="stat-card total-stat">
+      <div class="stat-icon"><mat-icon>account_balance_wallet</mat-icon></div>
+      <div class="stat-info">
+        <span class="stat-label">Total Components</span>
+        <span class="stat-value">{{ totalActiveComponents() }}</span>
+        <span class="stat-sub">All Active</span>
+      </div>
+      <div class="stat-graph"></div>
+    </div>
+  </div>
+
+  <!-- Component Lists -->
+  <div class="lists-grid">
+    
+    <!-- Earnings -->
+    <div class="list-card earnings-list">
+      <div class="list-header">
+        <div class="list-title">
+          <mat-icon>trending_up</mat-icon> Earnings
+        </div>
+        <span class="list-count">{{ earnings().length }}</span>
+      </div>
+      <div class="list-body">
+        <div class="empty-state" *ngIf="earnings().length === 0">No earnings configured.</div>
+        <div class="list-item" *ngFor="let c of earnings()">
+          <div class="item-info">
+            <div class="dot"></div>
+            <span class="item-name">{{ c.name }}</span>
+            <span class="item-badge" [class.inactive]="!c.is_active">{{ c.is_active ? 'Active' : 'Inactive' }}</span>
+          </div>
+          <div class="item-actions">
+            <button mat-icon-button (click)="editComponent(c)"><mat-icon>edit</mat-icon></button>
+            <button mat-icon-button (click)="deleteComponent(c)"><mat-icon>delete</mat-icon></button>
+          </div>
+        </div>
+      </div>
+      <div class="list-footer">
+        View All Earnings <mat-icon>arrow_forward</mat-icon>
+      </div>
+    </div>
+
+    <!-- Deductions -->
+    <div class="list-card deductions-list">
+      <div class="list-header">
+        <div class="list-title">
+          <mat-icon>trending_down</mat-icon> Deductions
+        </div>
+        <span class="list-count">{{ deductions().length }}</span>
+      </div>
+      <div class="list-body">
+        <div class="empty-state" *ngIf="deductions().length === 0">No deductions configured.</div>
+        <div class="list-item" *ngFor="let c of deductions()">
+          <div class="item-info">
+            <div class="dot"></div>
+            <span class="item-name">{{ c.name }}</span>
+            <span class="item-badge" [class.inactive]="!c.is_active">{{ c.is_active ? 'Active' : 'Inactive' }}</span>
+          </div>
+          <div class="item-actions">
+            <button mat-icon-button (click)="editComponent(c)"><mat-icon>edit</mat-icon></button>
+            <button mat-icon-button (click)="deleteComponent(c)"><mat-icon>delete</mat-icon></button>
+          </div>
+        </div>
+      </div>
+      <div class="list-footer">
+        View All Deductions <mat-icon>arrow_forward</mat-icon>
+      </div>
+    </div>
+
+    <!-- Tracking -->
+    <div class="list-card tracking-list">
+      <div class="list-header">
+        <div class="list-title">
+          <mat-icon>visibility</mat-icon> Tracking
+        </div>
+        <span class="list-count">{{ tracking().length }}</span>
+      </div>
+      <div class="list-body">
+        <div class="empty-state" *ngIf="tracking().length === 0">No tracking configured.</div>
+        <div class="list-item" *ngFor="let c of tracking()">
+          <div class="item-info">
+            <div class="dot"></div>
+            <span class="item-name">{{ c.name }}</span>
+            <span class="item-badge" [class.inactive]="!c.is_active">{{ c.is_active ? 'Active' : 'Inactive' }}</span>
+          </div>
+          <div class="item-actions">
+            <button mat-icon-button (click)="editComponent(c)"><mat-icon>edit</mat-icon></button>
+            <button mat-icon-button (click)="deleteComponent(c)"><mat-icon>delete</mat-icon></button>
+          </div>
+        </div>
+      </div>
+      <div class="list-footer">
+        View All Tracking <mat-icon>arrow_forward</mat-icon>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Payslip Visibility Settings -->
+  <div class="payslip-settings">
+    <div class="settings-header">
+      <mat-icon>visibility</mat-icon>
+      <div class="settings-title">
+        <h3>Payslip Visibility Settings</h3>
+        <p>Toggle which standard components are visible on employee payslips.</p>
+      </div>
+    </div>
+
+    <form [formGroup]="payslipSettingsForm" (ngSubmit)="savePayslipSettings()" class="settings-form">
+      <div class="settings-grid">
+        
+        <!-- Earnings Visibility -->
+        <div class="settings-column">
+          <h4>Earnings Visibility</h4>
+          <div class="checkbox-list">
+            <mat-checkbox color="primary" formControlName="show_basic">Basic Salary</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_hra">House Rent Allowance (HRA)</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_medical">Medical Allowance</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_travel">Travel Allowance</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_other_allowances">Other Allowances</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_overtime">Overtime</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_gross">Gross Earnings</mat-checkbox>
+
+            <ng-container *ngIf="earnings().length > 0">
+              <div class="divider"></div>
+              <mat-checkbox color="primary" *ngFor="let c of earnings()" [formControlName]="c.id">
+                {{ c.name }}
+              </mat-checkbox>
+            </ng-container>
+          </div>
+        </div>
+
+        <!-- Deductions Visibility -->
+        <div class="settings-column">
+          <h4>Deductions Visibility</h4>
+          <div class="checkbox-list">
+            <mat-checkbox color="primary" formControlName="show_pf">Provident Fund (PF)</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_esi">ESI</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_professional_tax">Professional Tax</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_unpaid_leaves">Unpaid Leaves Deduction</mat-checkbox>
+            <mat-checkbox color="primary" formControlName="show_total_deductions">Total Deductions</mat-checkbox>
+
+            <ng-container *ngIf="deductions().length > 0">
+              <div class="divider"></div>
+              <mat-checkbox color="primary" *ngFor="let c of deductions()" [formControlName]="c.id">
+                {{ c.name }}
+              </mat-checkbox>
+            </ng-container>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-actions">
+        <button mat-flat-button class="btn-save-settings" type="submit" [disabled]="isSavingSettings()">
+          <mat-icon>save</mat-icon>
+          {{ isSavingSettings() ? 'Saving...' : 'Save Settings' }}
+        </button>
+      </div>
+    </form>
+  </div>
+
+</div>

@@ -1,0 +1,100 @@
+<div class="page-container">
+  <div class="toast-notification" *ngIf="toastMessage" [class.show]="toastMessage">
+    {{ toastMessage }}
+  </div>
+
+  <div class="page-header">
+    <div class="header-left">
+      <button class="btn btn-outline" routerLink="/dms"><i class="fas fa-arrow-left"></i> Back</button>
+      <h2>HR Document Verification</h2>
+    </div>
+  </div>
+
+  <div class="documents-grid">
+    <div class="glass-panel">
+      <h3>Pending Verifications</h3>
+      <div class="empty-state" *ngIf="pendingVerifications.length === 0">
+        <i class="fas fa-check-circle"></i>
+        <p>All caught up! No pending documents to verify.</p>
+      </div>
+
+      <div class="table-responsive" *ngIf="pendingVerifications.length > 0">
+        <table class="documents-table">
+          <thead>
+            <tr>
+              <th>Employee</th>
+              <th>Document Name</th>
+              <th>Category</th>
+              <th>Uploaded On</th>
+              <th class="actions-col">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let doc of pendingVerifications">
+              <td>
+                <div class="emp-details">
+                  <strong>{{ doc.first_name }} {{ doc.last_name }}</strong>
+                  <span class="emp-code">{{ doc.employee_code }}</span>
+                </div>
+              </td>
+              <td>
+                <div class="doc-name">
+                  <i class="fas fa-file-pdf text-danger" *ngIf="doc.file_path.endsWith('.pdf')"></i>
+                  <i class="fas fa-image text-primary" *ngIf="!doc.file_path.endsWith('.pdf')"></i>
+                  {{ doc.type_name }}
+                </div>
+              </td>
+              <td><span class="category-badge">{{ doc.category }}</span></td>
+              <td>{{ doc.created_at | date:'mediumDate' }}</td>
+              <td class="actions-col">
+                <button class="btn btn-sm btn-primary action-btn" (click)="openVerifyModal(doc)">
+                  <i class="fas fa-search"></i> Review
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Verification Modal -->
+  <div class="modal-overlay" *ngIf="showModal">
+    <div class="modal-content verify-modal">
+    <div class="modal-header">
+      <h3>Review Document: {{ selectedDoc?.type_name }}</h3>
+      <button class="close-btn" (click)="closeModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="doc-info">
+        <p><strong>Employee:</strong> {{ selectedDoc?.first_name }} {{ selectedDoc?.last_name }} ({{ selectedDoc?.employee_code }})</p>
+        <p><strong>Uploaded On:</strong> {{ selectedDoc?.created_at | date:'medium' }}</p>
+      </div>
+      
+      <div class="doc-preview">
+        <div class="preview-placeholder">
+          <i class="fas fa-file-alt"></i>
+          <p>Document preview placeholder</p>
+          <a [href]="getDocumentUrl(selectedDoc?.file_path)" target="_blank" class="view-link">View Full Document</a>
+        </div>
+      </div>
+
+      <div class="form-group mt-3">
+        <label>Verification Remarks</label>
+        <textarea class="form-control" [(ngModel)]="verificationRemarks" rows="3" placeholder="Enter any remarks or reason for rejection..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer split-footer">
+      <button class="btn btn-outline" (click)="closeModal()">Cancel</button>
+      <div class="action-buttons">
+        <button class="btn btn-danger" (click)="submitVerification('Rejected')" [disabled]="isSubmitting">
+          <i class="fas fa-times"></i> Reject
+        </button>
+        <button class="btn btn-success" (click)="submitVerification('Verified')" [disabled]="isSubmitting">
+          <i class="fas fa-check"></i> Approve
+        </button>
+      </div>
+    </div>
+    </div>
+  </div>
+</div>

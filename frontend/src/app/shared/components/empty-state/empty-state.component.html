@@ -1,0 +1,106 @@
+<div
+  class="empty-state"
+  [class.empty-state--small]="size === 'small'"
+  [class.empty-state--medium]="size === 'medium'"
+  [class.empty-state--large]="size === 'large'"
+  [class.empty-state--animated]="showAnimation"
+  role="status"
+  aria-live="polite">
+
+  <!-- Illustration: custom image takes priority over icon -->
+  <div class="empty-state__visual">
+    <img
+      *ngIf="imageSrc; else iconBlock"
+      [src]="imageSrc"
+      [alt]="imageAlt"
+      class="empty-state__image" />
+
+    <ng-template #iconBlock>
+      <div class="empty-state__icon-wrapper">
+        <mat-icon class="empty-state__icon">{{ icon }}</mat-icon>
+      </div>
+    </ng-template>
+  </div>
+
+  <!-- Text content -->
+  <div class="empty-state__body">
+    <h3 class="empty-state__title">{{ title }}</h3>
+    <p *ngIf="description" class="empty-state__description">{{ description }}</p>
+  </div>
+
+  <!-- Action buttons -->
+  <div
+    *ngIf="primaryActionLabel || secondaryActionLabel"
+    class="empty-state__actions">
+
+    <!-- Primary action -->
+    <ng-container *ngIf="primaryActionLabel">
+      <button
+        *ngIf="primaryButtonVariant === 'flat'"
+        mat-flat-button
+        [color]="primaryButtonColor"
+        (click)="onPrimaryClick()">
+        {{ primaryActionLabel }}
+      </button>
+      <button
+        *ngIf="primaryButtonVariant === 'stroked'"
+        mat-stroked-button
+        [color]="primaryButtonColor"
+        (click)="onPrimaryClick()">
+        {{ primaryActionLabel }}
+      </button>
+      <button
+        *ngIf="primaryButtonVariant === 'raised'"
+        mat-raised-button
+        [color]="primaryButtonColor"
+        (click)="onPrimaryClick()">
+        {{ primaryActionLabel }}
+      </button>
+      <button
+        *ngIf="primaryButtonVariant === 'icon'"
+        mat-icon-button
+        [color]="primaryButtonColor"
+        (click)="onPrimaryClick()">
+        <mat-icon>{{ primaryActionLabel }}</mat-icon>
+      </button>
+    </ng-container>
+
+    <!-- Secondary action -->
+    <ng-container *ngIf="secondaryActionLabel">
+      <button
+        *ngIf="secondaryButtonVariant === 'flat'"
+        mat-flat-button
+        [color]="secondaryButtonColor"
+        (click)="onSecondaryClick()">
+        {{ secondaryActionLabel }}
+      </button>
+      <button
+        *ngIf="secondaryButtonVariant === 'stroked'"
+        mat-stroked-button
+        [color]="secondaryButtonColor"
+        (click)="onSecondaryClick()">
+        {{ secondaryActionLabel }}
+      </button>
+      <button
+        *ngIf="secondaryButtonVariant === 'raised'"
+        mat-raised-button
+        [color]="secondaryButtonColor"
+        (click)="onSecondaryClick()">
+        {{ secondaryActionLabel }}
+      </button>
+      <button
+        *ngIf="secondaryButtonVariant === 'icon'"
+        mat-icon-button
+        [color]="secondaryButtonColor"
+        (click)="onSecondaryClick()">
+        <mat-icon>{{ secondaryActionLabel }}</mat-icon>
+      </button>
+    </ng-container>
+  </div>
+
+  <!-- ng-content slot for optional feature-specific projected content -->
+  <div class="empty-state__extra">
+    <ng-content></ng-content>
+  </div>
+
+</div>

@@ -1,0 +1,14 @@
+.designation-list-container {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.designation-list__error {
+  color: var(--mat-sys-error);
+  padding: 16px;
+  text-align: center;
+  background: var(--mat-sys-error-container);
+  border-radius: 8px;
+}

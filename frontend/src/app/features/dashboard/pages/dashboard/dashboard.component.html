@@ -1,0 +1,402 @@
+@if (isEmployee()) {
+  <app-ess-dashboard></app-ess-dashboard>
+} @else {
+  <div class="dashboard-enterprise">
+  <div class="dashboard-enterprise__header">
+    <div>
+      <h1 class="dashboard-enterprise__title">HRMS Dashboard</h1>
+      <p class="dashboard-enterprise__subtitle">Overview of your enterprise payroll pipeline</p>
+    </div>
+    
+    <div class="header-actions">
+      @if (summary()) {
+        <div class="company-info">
+          <span class="info-label">Payroll Month:</span>
+          <span class="info-value">{{ summary()!.info.payrollMonth }}</span>
+          <span class="info-divider">|</span>
+          <span class="info-label">Last Updated:</span>
+          <span class="info-value">{{ summary()!.info.lastUpdated | date:'shortTime' }}</span>
+        </div>
+      }
+      <button mat-flat-button color="primary" (click)="loadDashboardData()" [disabled]="isLoading()">
+        <mat-icon>refresh</mat-icon> Refresh
+      </button>
+    </div>
+  </div>
+
+  @if (isLoading()) {
+    <div class="dashboard-enterprise__loading">
+      <mat-spinner diameter="48"></mat-spinner>
+      <p>Loading enterprise metrics...</p>
+    </div>
+  } @else if (error()) {
+    <div class="dashboard-enterprise__error">
+      <mat-icon color="warn">error</mat-icon>
+      <p>{{ error() }}</p>
+      <button mat-stroked-button color="warn" (click)="loadDashboardData()">Try Again</button>
+    </div>
+  } @else if (summary()) {
+    <div class="dashboard-enterprise__content">
+      
+      <!-- Section 1: Pipeline Alerts (Blockers) -->
+      @if (summary()!.alerts.missingSalaryStructure > 0 || summary()!.alerts.pendingLeaveRequests > 0) {
+        <section class="dashboard-enterprise__alerts">
+          <div class="alerts-grid">
+            @if (summary()!.alerts.missingSalaryStructure > 0) {
+              <div class="alert-card alert-card--critical">
+                <mat-icon>warning</mat-icon>
+                <div class="alert-content">
+                  <span class="alert-value">{{ summary()!.alerts.missingSalaryStructure }}</span>
+                  <span class="alert-label">Employees missing Salary Structure</span>
+                </div>
+                <button mat-stroked-button color="warn" routerLink="/employees">Resolve Now</button>
+              </div>
+            }
+            @if (summary()!.alerts.pendingLeaveRequests > 0) {
+              <div class="alert-card alert-card--info">
+                <mat-icon>event_available</mat-icon>
+                <div class="alert-content">
+                  <span class="alert-value">{{ summary()!.alerts.pendingLeaveRequests }}</span>
+                  <span class="alert-label">Leave requests pending approval</span>
+                </div>
+                <button mat-stroked-button color="primary" routerLink="/leave">Review Now</button>
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Section 2: Enterprise KPIs (6 Cards with Mini Charts) -->
+      <section class="dashboard-enterprise__kpis">
+        <div class="kpi-grid">
+          <!-- Active Employees -->
+          <mat-card class="kpi-card">
+            <div class="kpi-card-header">
+              <div class="kpi-icon-wrapper kpi-icon--primary"><mat-icon>groups</mat-icon></div>
+              <div class="kpi-data">
+                <span class="kpi-label">Active Employees</span>
+                <span class="kpi-value">{{ summary()!.kpis.totalEmployees }}</span>
+              </div>
+            </div>
+            <div class="kpi-card-footer">
+              <span class="kpi-subtitle">Total Active</span>
+              <div class="mini-chart mini-chart--primary">
+                <svg viewBox="0 0 100 30"><path d="M0 20 L20 15 L40 25 L60 10 L80 15 L100 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              </div>
+            </div>
+          </mat-card>
+          
+          <!-- Present Today -->
+          <mat-card class="kpi-card">
+            <div class="kpi-card-header">
+              <div class="kpi-icon-wrapper kpi-icon--success"><mat-icon>how_to_reg</mat-icon></div>
+              <div class="kpi-data">
+                <span class="kpi-label">Present Today</span>
+                <span class="kpi-value">{{ summary()!.kpis.presentToday }}</span>
+              </div>
+            </div>
+            <div class="kpi-card-footer">
+              <span class="kpi-subtitle">{{ summary()!.attendanceSummary.percentage }}% of total</span>
+              <div class="mini-chart mini-chart--success">
+                <svg viewBox="0 0 100 30"><path d="M0 25 L20 20 L40 22 L60 15 L80 5 L100 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              </div>
+            </div>
+          </mat-card>
+          
+          <!-- On Leave Today -->
+          <mat-card class="kpi-card">
+            <div class="kpi-card-header">
+              <div class="kpi-icon-wrapper kpi-icon--warning"><mat-icon>flight_takeoff</mat-icon></div>
+              <div class="kpi-data">
+                <span class="kpi-label">On Leave Today</span>
+                <span class="kpi-value">{{ summary()!.kpis.employeesOnLeave }}</span>
+              </div>
+            </div>
+            <div class="kpi-card-footer">
+              <span class="kpi-subtitle">0% of total</span>
+              <div class="mini-chart mini-chart--warning">
+                <svg viewBox="0 0 100 30"><path d="M0 20 L50 20 L100 20" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              </div>
+            </div>
+          </mat-card>
+
+          <!-- Payroll Runs -->
+          <mat-card class="kpi-card">
+            <div class="kpi-card-header">
+              <div class="kpi-icon-wrapper kpi-icon--info"><mat-icon>account_balance</mat-icon></div>
+              <div class="kpi-data">
+                <span class="kpi-label">Payroll Runs</span>
+                <span class="kpi-value">{{ summary()!.kpis.payrollRuns }}</span>
+              </div>
+            </div>
+            <div class="kpi-card-footer">
+              <span class="kpi-subtitle">This Month</span>
+              <div class="mini-chart mini-chart--info">
+                <svg viewBox="0 0 100 30"><path d="M0 25 L25 15 L50 20 L75 5 L100 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              </div>
+            </div>
+          </mat-card>
+
+          <!-- Payslips Generated -->
+          <mat-card class="kpi-card">
+            <div class="kpi-card-header">
+              <div class="kpi-icon-wrapper kpi-icon--info"><mat-icon>receipt_long</mat-icon></div>
+              <div class="kpi-data">
+                <span class="kpi-label">Payslips Generated</span>
+                <span class="kpi-value">{{ summary()!.kpis.payslipsGenerated }}</span>
+              </div>
+            </div>
+            <div class="kpi-card-footer">
+              <span class="kpi-subtitle">This Month</span>
+              <div class="mini-chart mini-chart--info">
+                <svg viewBox="0 0 100 30"><path d="M0 25 L25 15 L50 20 L75 5 L100 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              </div>
+            </div>
+          </mat-card>
+
+          <!-- Monthly Payroll Cost -->
+          <mat-card class="kpi-card">
+            <div class="kpi-card-header">
+              <div class="kpi-icon-wrapper kpi-icon--primary"><mat-icon>payments</mat-icon></div>
+              <div class="kpi-data">
+                <span class="kpi-label">Monthly Payroll Cost</span>
+                <span class="kpi-value">₹{{ summary()!.kpis.totalPayrollCost | number:'1.0-0' }}</span>
+              </div>
+            </div>
+            <div class="kpi-card-footer">
+              <span class="kpi-subtitle">This Month</span>
+              <div class="mini-chart mini-chart--primary">
+                <svg viewBox="0 0 100 30"><path d="M0 20 L20 15 L40 25 L60 10 L80 15 L100 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              </div>
+            </div>
+          </mat-card>
+        </div>
+      </section>
+
+      <!-- Section 3: Monthly Payroll Pipeline -->
+      <section class="dashboard-enterprise__workflow">
+        <h2 class="section-title">Monthly Payroll Pipeline</h2>
+        <div class="workflow-steps">
+          
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.employeeRecords" routerLink="/employees">
+            <div class="step-icon"><mat-icon>manage_accounts</mat-icon></div>
+            <span class="step-label">1<br>Employees</span>
+          </div>
+          <div class="step-divider"></div>
+          
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.attendanceImport" routerLink="/attendance">
+            <div class="step-icon"><mat-icon>file_upload</mat-icon></div>
+            <span class="step-label">2<br>Import Att.</span>
+          </div>
+          <div class="step-divider"></div>
+          
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.attendanceVerification" routerLink="/attendance">
+            <div class="step-icon"><mat-icon>fact_check</mat-icon></div>
+            <span class="step-label">3<br>Verify Att.</span>
+          </div>
+          <div class="step-divider"></div>
+          
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.leaveApproval" routerLink="/leave">
+            <div class="step-icon"><mat-icon>event_available</mat-icon></div>
+            <span class="step-label">4<br>Approve Leave</span>
+          </div>
+          <div class="step-divider"></div>
+          
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.salaryStructure" routerLink="/employees">
+            <div class="step-icon"><mat-icon>account_tree</mat-icon></div>
+            <span class="step-label">5<br>Structures</span>
+          </div>
+          <div class="step-divider"></div>
+          
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.payrollProcessing" routerLink="/payroll">
+            <div class="step-icon"><mat-icon>account_balance</mat-icon></div>
+            <span class="step-label">6<br>Process</span>
+          </div>
+          <div class="step-divider"></div>
+
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.payrollResults" routerLink="/payroll">
+            <div class="step-icon"><mat-icon>grading</mat-icon></div>
+            <span class="step-label">7<br>Results</span>
+          </div>
+          <div class="step-divider"></div>
+          
+          <div class="workflow-step" [ngClass]="'status-' + summary()!.workflow.payslipGeneration" routerLink="/payroll">
+            <div class="step-icon"><mat-icon>receipt_long</mat-icon></div>
+            <span class="step-label">8<br>Payslips</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: 3-Column Main Grid -->
+      <div class="dashboard-enterprise__main-grid">
+        
+        <!-- Column 1: Quick Actions & Detailed Summaries -->
+        <div class="main-column main-column--left">
+          
+          <section class="dashboard-enterprise__quick-actions">
+            <h2 class="section-title">Quick Actions</h2>
+            <mat-card class="actions-card">
+              <button mat-button class="action-btn" routerLink="/attendance">
+                <div class="btn-content">
+                  <div class="icon-bg primary"><mat-icon>cloud_upload</mat-icon></div>
+                  <div class="text-group">
+                    <span class="btn-title">Upload Attendance</span>
+                    <span class="btn-desc">Upload employee attendance</span>
+                  </div>
+                </div>
+                <mat-icon class="chevron">chevron_right</mat-icon>
+              </button>
+              <button mat-button class="action-btn" routerLink="/payroll">
+                <div class="btn-content">
+                  <div class="icon-bg success"><mat-icon>play_circle</mat-icon></div>
+                  <div class="text-group">
+                    <span class="btn-title">Process Payroll</span>
+                    <span class="btn-desc">Run payroll for this month</span>
+                  </div>
+                </div>
+                <mat-icon class="chevron">chevron_right</mat-icon>
+              </button>
+              <button mat-button class="action-btn" routerLink="/payroll">
+                <div class="btn-content">
+                  <div class="icon-bg info"><mat-icon>visibility</mat-icon></div>
+                  <div class="text-group">
+                    <span class="btn-title">View Payslips</span>
+                    <span class="btn-desc">View all employee payslips</span>
+                  </div>
+                </div>
+                <mat-icon class="chevron">chevron_right</mat-icon>
+              </button>
+              <button mat-button class="action-btn" routerLink="/work-location">
+                <div class="btn-content">
+                  <div class="icon-bg primary"><mat-icon>add_a_photo</mat-icon></div>
+                  <div class="text-group">
+                    <span class="btn-title">Work Location Photos</span>
+                    <span class="btn-desc">Before & After Photos + Live GPS & IST</span>
+                  </div>
+                </div>
+                <mat-icon class="chevron">chevron_right</mat-icon>
+              </button>
+            </mat-card>
+          </section>
+
+          <section class="dashboard-enterprise__detailed-summaries mt-24">
+            <h2 class="section-title">Detailed Summaries</h2>
+            <mat-card class="summary-card">
+              <mat-card-header>
+                <mat-card-title>Attendance Breakdown</mat-card-title>
+              </mat-card-header>
+              <mat-card-content>
+                <ul class="summary-list">
+                  <li><span>Present</span> <span class="val success">{{ summary()!.attendanceSummary.present }}</span></li>
+                  <li><span>Absent</span> <span class="val warn">{{ summary()!.attendanceSummary.absent }}</span></li>
+                  <li><span>Leave</span> <span class="val accent">{{ summary()!.attendanceSummary.leave }}</span></li>
+                  <li><span>Half Day</span> <span class="val accent">{{ summary()!.attendanceSummary.halfDay }}</span></li>
+                  <li class="summary-total"><span>Overall %</span> <span class="val primary">{{ summary()!.attendanceSummary.percentage }}%</span></li>
+                </ul>
+              </mat-card-content>
+            </mat-card>
+          </section>
+
+        </div>
+
+        <!-- Column 2: Analytics -->
+        <div class="main-column main-column--middle">
+          <section class="dashboard-enterprise__charts">
+            <div class="d-flex justify-content-between align-items-center mb-16">
+              <h2 class="section-title m-0">Analytics</h2>
+            </div>
+            
+            <div class="charts-top-row">
+              <!-- Dept Chart -->
+              <mat-card class="chart-card">
+                <mat-card-header>
+                  <mat-card-title>Employees by Department</mat-card-title>
+                </mat-card-header>
+                <mat-card-content>
+                  @if (departmentChartData()) {
+                    <div class="chart-container doughnut-container">
+                      <canvas baseChart [data]="departmentChartData()!" [options]="doughnutChartOptions" [type]="'doughnut'"></canvas>
+                    </div>
+                  } @else {
+                    <div class="chart-empty"><mat-icon>pie_chart</mat-icon><p>No department data</p></div>
+                  }
+                </mat-card-content>
+              </mat-card>
+
+              <!-- Attendance Chart -->
+              <mat-card class="chart-card">
+                <mat-card-header>
+                  <mat-card-title>Today's Attendance</mat-card-title>
+                </mat-card-header>
+                <mat-card-content>
+                  @if (attendanceChartData()) {
+                    <div class="chart-container doughnut-container">
+                      <canvas baseChart [data]="attendanceChartData()!" [options]="doughnutChartOptions" [type]="'doughnut'"></canvas>
+                    </div>
+                  } @else {
+                    <div class="chart-empty"><mat-icon>pie_chart</mat-icon><p>No attendance data</p></div>
+                  }
+                </mat-card-content>
+              </mat-card>
+            </div>
+            
+            <!-- Payroll Chart -->
+            <mat-card class="chart-card full-width-chart mt-24">
+              <mat-card-header>
+                <mat-card-title>Monthly Payroll Cost Trend</mat-card-title>
+              </mat-card-header>
+              <mat-card-content>
+                @if (payrollChartData()) {
+                  <div class="chart-container">
+                    <canvas baseChart [data]="payrollChartData()!" [options]="payrollChartOptions" [type]="'bar'"></canvas>
+                  </div>
+                } @else {
+                  <div class="chart-empty"><mat-icon>bar_chart</mat-icon><p>No payroll data</p></div>
+                }
+              </mat-card-content>
+            </mat-card>
+          </section>
+        </div>
+
+        <!-- Column 3: Recent Activities -->
+        <div class="main-column main-column--right">
+          <section class="dashboard-enterprise__activities">
+            <h2 class="section-title">Recent System Activities</h2>
+            <mat-card class="activities-card">
+              <mat-card-content>
+                @if (activities().length > 0) {
+                  <div class="activity-timeline">
+                    @for (activity of activities(); track activity.id) {
+                      <div class="timeline-item">
+                        <div class="timeline-icon" [ngClass]="'icon-' + activity.color">
+                          <mat-icon>{{ activity.icon }}</mat-icon>
+                        </div>
+                        <div class="timeline-content">
+                          <h4 class="timeline-title">{{ activity.title }}</h4>
+                          <p class="timeline-desc">{{ activity.description }}</p>
+                          <span class="timeline-time">{{ activity.timestamp | date:'short' }}</span>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                  <div class="view-all">
+                    <button mat-stroked-button color="primary" class="w-100" routerLink="/audit/list">View All Logs <mat-icon>arrow_forward</mat-icon></button>
+                  </div>
+                } @else {
+                  <div class="activities-empty">
+                    <mat-icon>history</mat-icon>
+                    <p>No recent activities found.</p>
+                  </div>
+                }
+              </mat-card-content>
+            </mat-card>
+          </section>
+        </div>
+
+      </div>
+    </div>
+  }
+</div>
+}
+
+

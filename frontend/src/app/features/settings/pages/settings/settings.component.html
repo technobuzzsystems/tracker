@@ -1,0 +1,311 @@
+<div class="page-container">
+  <div class="page-header">
+    <h1 class="page-title"><mat-icon class="title-icon" style="vertical-align: middle; margin-right: 8px;">settings</mat-icon>Settings</h1>
+    <p class="page-subtitle">Manage company configuration and your account security</p>
+  </div>
+
+  <div *ngIf="isLoading()" class="loading-state">
+    <mat-spinner diameter="40"></mat-spinner>
+    <p>Loading settings...</p>
+  </div>
+
+  <mat-card class="settings-card" *ngIf="!isLoading()">
+    <mat-tab-group animationDuration="200ms" color="primary" [selectedIndex]="activeTabIndex()">
+      
+      <!-- Company Settings Tab -->
+      <mat-tab *ngIf="!isSuperAdmin()">
+        <ng-template mat-tab-label>
+          <mat-icon class="tab-icon">business</mat-icon>
+          Company Profile
+        </ng-template>
+
+        <div class="tab-content">
+          <form [formGroup]="companyForm" (ngSubmit)="saveCompanySettings()" class="settings-form">
+            
+            <div class="form-row">
+              <div class="logo-upload-container">
+                <div class="logo-preview-box" (click)="logoInput.click()">
+                  <img *ngIf="logoPreviewUrl()" [src]="logoPreviewUrl()" class="logo-preview-img" alt="Company Logo" />
+                  <div *ngIf="!logoPreviewUrl()" class="logo-placeholder">
+                    <mat-icon>add_photo_alternate</mat-icon>
+                    <span>Upload Logo</span>
+                  </div>
+                </div>
+                <div class="logo-instructions">
+                  <h4>Company Logo</h4>
+                  <p>Recommended size: 300x100 pixels. Format: JPG or PNG. Max size: 5MB. This logo will appear on all generated PDFs.</p>
+                  <button type="button" mat-stroked-button color="primary" (click)="logoInput.click()">
+                    <mat-icon>upload</mat-icon> Choose Image
+                  </button>
+                  <input #logoInput type="file" style="display: none" accept="image/png, image/jpeg" (change)="onLogoSelected($event)" />
+                </div>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <mat-form-field appearance="outline" class="form-field full-width">
+                <mat-label>Company Name</mat-label>
+                <input matInput formControlName="company_name" placeholder="Enter company name">
+                <mat-error *ngIf="companyForm.get('company_name')?.hasError('required')">Company Name is required</mat-error>
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="form-field full-width" style="margin-left: 20px;">
+                <mat-label>Company PAN</mat-label>
+                <input matInput formControlName="company_pan" placeholder="ABCDE1234F">
+              </mat-form-field>
+            </div>
+
+            <div class="form-row">
+              <mat-form-field appearance="outline" class="form-field full-width">
+                <mat-label>Company Address</mat-label>
+                <textarea matInput formControlName="company_address" rows="3" placeholder="Enter full company address"></textarea>
+              </mat-form-field>
+            </div>
+
+            <div class="form-row split-row">
+              <mat-form-field appearance="outline" class="form-field half-width">
+                <mat-label>Email Address</mat-label>
+                <input matInput formControlName="company_email" type="email" placeholder="contact@company.com">
+                <mat-error *ngIf="companyForm.get('company_email')?.hasError('required')">Email is required</mat-error>
+                <mat-error *ngIf="companyForm.get('company_email')?.hasError('email')">Enter a valid email</mat-error>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="form-field half-width">
+                <mat-label>Phone Number</mat-label>
+                <input matInput formControlName="company_phone" placeholder="+1 234 567 8900">
+              </mat-form-field>
+            </div>
+
+            <div class="form-row split-row">
+              <mat-form-field appearance="outline" class="form-field third-width">
+                <mat-label>Currency</mat-label>
+                <input matInput formControlName="currency" placeholder="INR">
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="form-field third-width">
+                <mat-label>Timezone</mat-label>
+                <input matInput formControlName="timezone" placeholder="Asia/Kolkata">
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="form-field third-width">
+                <mat-label>Payroll Cycle</mat-label>
+                <input matInput formControlName="payroll_cycle" placeholder="Monthly">
+              </mat-form-field>
+            </div>
+
+            <div class="form-actions">
+              <button mat-flat-button color="primary" type="submit" [disabled]="companyForm.invalid || isSavingCompany()">
+                <mat-icon *ngIf="!isSavingCompany()">save</mat-icon>
+                <mat-spinner diameter="20" *ngIf="isSavingCompany()"></mat-spinner>
+                {{ isSavingCompany() ? 'Saving...' : 'Save Changes' }}
+              </button>
+            </div>
+
+          </form>
+        </div>
+      </mat-tab>
+
+      <!-- Security Tab -->
+      <mat-tab>
+        <ng-template mat-tab-label>
+          <mat-icon class="tab-icon" style="color: #4f46e5; margin-right: 8px;">security</mat-icon>
+          <span style="font-weight: 600; color: #4f46e5;">Security</span>
+        </ng-template>
+
+        <div class="tab-content premium-security-tab">
+          <div class="security-intro-premium">
+            <div class="icon-circle"><mat-icon>lock</mat-icon></div>
+            <div class="text-block">
+              <h3>Update Password</h3>
+              <p>Ensure your account is using a strong, random password to stay secure.</p>
+            </div>
+          </div>
+
+          <form [formGroup]="passwordForm" (ngSubmit)="updatePassword()" class="premium-password-form">
+            <div class="password-fields-row">
+              <div class="field-card">
+                <label>Current Password <span class="text-red">*</span></label>
+                <div class="input-wrap">
+                  <input formControlName="currentPassword" [type]="hideCurrent() ? 'password' : 'text'" placeholder="Enter current password">
+                  <button type="button" class="btn-icon" (click)="hideCurrent.set(!hideCurrent())">
+                    <mat-icon>{{hideCurrent() ? 'visibility_off' : 'visibility'}}</mat-icon>
+                  </button>
+                </div>
+              </div>
+
+              <div class="field-card">
+                <label>New Password <span class="text-red">*</span></label>
+                <div class="input-wrap">
+                  <input formControlName="newPassword" [type]="hideNew() ? 'password' : 'text'" placeholder="Enter new password">
+                  <button type="button" class="btn-icon" (click)="hideNew.set(!hideNew())">
+                    <mat-icon>{{hideNew() ? 'visibility_off' : 'visibility'}}</mat-icon>
+                  </button>
+                </div>
+              </div>
+
+              <div class="field-card">
+                <label>Confirm New Password <span class="text-red">*</span></label>
+                <div class="input-wrap">
+                  <input formControlName="confirmPassword" [type]="hideConfirm() ? 'password' : 'text'" placeholder="Confirm new password">
+                  <button type="button" class="btn-icon" (click)="hideConfirm.set(!hideConfirm())">
+                    <mat-icon>{{hideConfirm() ? 'visibility_off' : 'visibility'}}</mat-icon>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="password-requirements-alert">
+              <mat-icon>info</mat-icon>
+              <span>Password must be at least 8 characters long and include a combination of letters, numbers & symbols.</span>
+            </div>
+  
+            <div class="form-actions-premium">
+              <button class="btn-primary-purple" type="submit" [disabled]="passwordForm.invalid || isSavingPassword()">
+                <mat-icon *ngIf="!isSavingPassword()">lock</mat-icon>
+                <mat-spinner diameter="18" *ngIf="isSavingPassword()"></mat-spinner>
+                {{ isSavingPassword() ? 'Updating...' : 'Update Password' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </mat-tab>
+
+      <!-- Notifications Tab -->
+      <mat-tab>
+        <ng-template mat-tab-label>
+          <mat-icon class="tab-icon">notifications</mat-icon>
+          Notifications
+        </ng-template>
+
+        <div class="tab-content">
+          <div class="security-intro">
+            <h3>Notification Preferences</h3>
+            <p>Manage how you receive alerts and updates from the system.</p>
+          </div>
+
+          <form [formGroup]="notificationForm" (ngSubmit)="saveNotificationSettings()" class="settings-form">
+            <div class="form-row" style="display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee;">
+              <div>
+                <strong>Email Notifications</strong>
+                <p style="margin:0; font-size: 0.9em; color: gray;">Receive important updates via Email</p>
+              </div>
+              <mat-slide-toggle formControlName="email_enabled" color="primary"></mat-slide-toggle>
+            </div>
+
+            <div class="form-row" style="display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee;">
+              <div>
+                <strong>SMS Notifications</strong>
+                <p style="margin:0; font-size: 0.9em; color: gray;">Receive OTPs and critical alerts via SMS</p>
+              </div>
+              <mat-slide-toggle formControlName="sms_enabled" color="primary"></mat-slide-toggle>
+            </div>
+
+            <div class="form-row" style="display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee;">
+              <div>
+                <strong>In-App Notifications</strong>
+                <p style="margin:0; font-size: 0.9em; color: gray;">Receive all notifications inside the application</p>
+              </div>
+              <mat-slide-toggle formControlName="in_app_enabled" color="primary"></mat-slide-toggle>
+            </div>
+
+            <div class="form-actions" style="margin-top: 20px;">
+              <button mat-flat-button color="primary" type="submit" [disabled]="isSavingNotifications()">
+                <mat-icon *ngIf="!isSavingNotifications()">save</mat-icon>
+                <mat-spinner diameter="20" *ngIf="isSavingNotifications()"></mat-spinner>
+                {{ isSavingNotifications() ? 'Saving...' : 'Save Settings' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </mat-tab>
+
+      <!-- Notification Templates Tab (Admin Only) -->
+      <mat-tab *ngIf="isAdmin()">
+        <ng-template mat-tab-label>
+          <mat-icon class="tab-icon">message</mat-icon>
+          Notification Templates
+        </ng-template>
+
+        <div class="tab-content">
+          <div class="security-intro" style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <h3>Notification Templates</h3>
+              <p>Customize the content of the alerts sent by the system.</p>
+            </div>
+            <button mat-flat-button color="primary" (click)="openTemplateDialog()">
+              <mat-icon>add</mat-icon> Add Template
+            </button>
+          </div>
+          
+          <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
+            <div *ngFor="let t of templates()" style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; width: 100%; max-width: 400px; background: #f8fafc; position: relative;">
+              <div style="position: absolute; right: 8px; top: 8px;">
+                <button mat-icon-button color="primary" (click)="openTemplateDialog(t)"><mat-icon>edit</mat-icon></button>
+                <button mat-icon-button color="warn" (click)="deleteTemplate(t.id)"><mat-icon>delete</mat-icon></button>
+              </div>
+              <h4 style="margin: 0 0 8px 0; color: #0f172a; padding-right: 60px;">{{t.title}}</h4>
+              <span style="background: #e2e8f0; color: #475569; padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: bold;">{{t.module}}</span>
+              <p style="color: #475569; font-size: 0.9rem; margin-top: 12px; white-space: pre-wrap;">{{t.message}}</p>
+            </div>
+            
+            <div *ngIf="templates().length === 0" style="padding: 20px; text-align: center; color: gray; width: 100%;">
+              No custom templates found. System will use default notification formats.
+            </div>
+          </div>
+        </div>
+      </mat-tab>
+
+      <!-- Send Announcements Tab -->
+      <mat-tab *ngIf="isAdmin() || isBranchAdmin()">
+        <ng-template mat-tab-label>
+          <mat-icon class="tab-icon">campaign</mat-icon>
+          Send Announcements
+        </ng-template>
+
+        <div class="tab-content">
+          <div class="security-intro">
+            <h3>Broadcast Announcements</h3>
+            <p>Send a notification directly to specific roles within your organization.</p>
+          </div>
+
+          <form [formGroup]="broadcastForm" (ngSubmit)="sendBroadcast()" class="settings-form">
+            <div class="form-row">
+              <mat-form-field appearance="outline" class="form-field full-width">
+                <mat-label>Announcement Title</mat-label>
+                <input matInput formControlName="title" placeholder="E.g. System Maintenance">
+                <mat-error *ngIf="broadcastForm.get('title')?.hasError('required')">Title is required</mat-error>
+              </mat-form-field>
+            </div>
+            
+            <div class="form-row">
+              <mat-form-field appearance="outline" class="form-field full-width">
+                <mat-label>Target Audience</mat-label>
+                <select matNativeControl formControlName="targetRoles" multiple>
+                  <option *ngFor="let option of broadcastTargetOptions" [value]="option.value">{{option.label}}</option>
+                </select>
+                <mat-hint>Hold Ctrl (or Cmd) to select multiple roles.</mat-hint>
+                <mat-error *ngIf="broadcastForm.get('targetRoles')?.hasError('required')">Select at least one audience</mat-error>
+              </mat-form-field>
+            </div>
+
+            <div class="form-row">
+              <mat-form-field appearance="outline" class="form-field full-width">
+                <mat-label>Message</mat-label>
+                <textarea matInput formControlName="message" rows="4" placeholder="Enter your announcement here..."></textarea>
+                <mat-error *ngIf="broadcastForm.get('message')?.hasError('required')">Message is required</mat-error>
+              </mat-form-field>
+            </div>
+
+            <div class="form-actions" style="margin-top: 20px;">
+              <button mat-flat-button color="primary" type="submit" [disabled]="broadcastForm.invalid || isSendingBroadcast()">
+                <mat-icon *ngIf="!isSendingBroadcast()">send</mat-icon>
+                <mat-spinner diameter="20" *ngIf="isSendingBroadcast()"></mat-spinner>
+                {{ isSendingBroadcast() ? 'Sending...' : 'Send Announcement' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </mat-tab>
+
+    </mat-tab-group>
+  </mat-card>
+</div>

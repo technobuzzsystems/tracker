@@ -1,0 +1,145 @@
+<header
+  class="page-header"
+  [class.page-header--sticky]="sticky"
+  [class.page-header--no-divider]="!showDivider"
+  role="banner">
+
+  <!-- ── Top Row: Back button + Title area + Toolbar ── -->
+  <div class="page-header__top">
+
+    <!-- Left: Back button + Title block -->
+    <div class="page-header__left">
+
+      <!-- Back button -->
+      <button
+        *ngIf="showBackButton"
+        mat-icon-button
+        class="page-header__back-btn"
+        aria-label="Go back to previous page"
+        matTooltip="Go Back"
+        (click)="onBack()">
+        <mat-icon>arrow_back</mat-icon>
+      </button>
+
+      <!-- Title + Icon + Status Chip -->
+      <div class="page-header__title-block">
+        <div class="page-header__title-row">
+          <mat-icon *ngIf="icon" class="page-header__icon" aria-hidden="true">{{ icon }}</mat-icon>
+
+          <h1 class="page-header__title">{{ title }}</h1>
+
+          <!-- Status Chip -->
+          <span
+            *ngIf="statusChip"
+            [class]="getChipClass(statusChip.type)"
+            role="status"
+            [attr.aria-label]="'Status: ' + statusChip.label">
+            {{ statusChip.label }}
+          </span>
+        </div>
+
+        <!-- Subtitle -->
+        <p *ngIf="subtitle" class="page-header__subtitle">{{ subtitle }}</p>
+
+        <!-- Breadcrumbs -->
+        <nav
+          *ngIf="breadcrumbs.length > 0"
+          class="page-header__breadcrumbs"
+          aria-label="Breadcrumb navigation">
+          <ol class="breadcrumb-list">
+            <li
+              *ngFor="let crumb of breadcrumbs; let i = index; let last = last"
+              class="breadcrumb-item"
+              [class.breadcrumb-item--active]="last">
+
+              <!-- Clickable crumb (not last) -->
+              <ng-container *ngIf="isLinkCrumb(i); else plainCrumb">
+                <a
+                  [routerLink]="crumb.route"
+                  class="breadcrumb-item__link"
+                  [attr.aria-label]="crumb.label">
+                  <mat-icon *ngIf="crumb.icon" class="breadcrumb-item__icon" aria-hidden="true">{{ crumb.icon }}</mat-icon>
+                  <span>{{ crumb.label }}</span>
+                </a>
+                <!-- Chevron separator -->
+                <mat-icon class="breadcrumb-item__separator" aria-hidden="true">chevron_right</mat-icon>
+              </ng-container>
+
+              <!-- Plain crumb (last = current page) -->
+              <ng-template #plainCrumb>
+                <span class="breadcrumb-item__current" aria-current="page">
+                  <mat-icon *ngIf="crumb.icon" class="breadcrumb-item__icon" aria-hidden="true">{{ crumb.icon }}</mat-icon>
+                  <span>{{ crumb.label }}</span>
+                </span>
+              </ng-template>
+
+            </li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+
+    <!-- Right: Refresh + Action Buttons toolbar -->
+    <div class="page-header__toolbar" role="toolbar" aria-label="Page actions">
+
+      <!-- Refresh icon button -->
+      <button
+        *ngIf="showRefreshButton"
+        mat-icon-button
+        class="page-header__refresh-btn"
+        [disabled]="loading"
+        aria-label="Refresh page data"
+        matTooltip="Refresh"
+        (click)="onRefresh()">
+        <mat-icon>refresh</mat-icon>
+      </button>
+
+      <!-- Dynamic action buttons -->
+      <ng-container *ngFor="let btn of actionButtons">
+        <button
+          *ngIf="btn.variant === 'flat' || !btn.variant"
+          mat-flat-button
+          [color]="btn.color || 'primary'"
+          [disabled]="loading || !!btn.disabled"
+          class="page-header__action-btn"
+          [attr.aria-label]="btn.label"
+          (click)="onActionClick(btn.id)">
+          <mat-icon *ngIf="btn.icon" aria-hidden="true">{{ btn.icon }}</mat-icon>
+          {{ btn.label }}
+        </button>
+
+        <button
+          *ngIf="btn.variant === 'stroked'"
+          mat-stroked-button
+          [color]="btn.color || 'primary'"
+          [disabled]="loading || !!btn.disabled"
+          class="page-header__action-btn"
+          [attr.aria-label]="btn.label"
+          (click)="onActionClick(btn.id)">
+          <mat-icon *ngIf="btn.icon" aria-hidden="true">{{ btn.icon }}</mat-icon>
+          {{ btn.label }}
+        </button>
+
+        <button
+          *ngIf="btn.variant === 'raised'"
+          mat-raised-button
+          [color]="btn.color || 'primary'"
+          [disabled]="loading || !!btn.disabled"
+          class="page-header__action-btn"
+          [attr.aria-label]="btn.label"
+          (click)="onActionClick(btn.id)">
+          <mat-icon *ngIf="btn.icon" aria-hidden="true">{{ btn.icon }}</mat-icon>
+          {{ btn.label }}
+        </button>
+      </ng-container>
+
+      <!-- ng-content projection: custom actions (filters, date pickers, extra buttons) -->
+      <ng-content select="[header-actions]"></ng-content>
+
+    </div>
+  </div>
+
+  <!-- Divider -->
+  <mat-divider *ngIf="showDivider" class="page-header__divider"></mat-divider>
+
+</header>

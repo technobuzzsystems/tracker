@@ -1,0 +1,503 @@
+.attendance-dialog-container {
+  background: #fff;
+  border-radius: 12px;
+  overflow: hidden;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px 24px;
+  border-bottom: 1px solid #e5e7eb;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+.header-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.employee-code {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 500;
+}
+
+.close-btn {
+  color: #fff;
+  transition: background-color 0.2s;
+
+  &:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+}
+
+.dialog-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+}
+
+.month-year-selector {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 24px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+
+  .month-select,
+  .year-select {
+    flex: 0 0 auto;
+    min-width: 100px;
+    max-width: 130px;
+
+    ::ng-deep .mat-mdc-form-field-wrapper {
+      padding-bottom: 0;
+    }
+
+    ::ng-deep .mat-mdc-form-field-flex {
+      min-height: 40px;
+    }
+
+    ::ng-deep .mat-mdc-form-field-infix {
+      padding: 8px 0;
+      min-height: 24px;
+    }
+
+    ::ng-deep .mat-mdc-select-trigger {
+      min-height: 24px;
+    }
+
+    ::ng-deep .mat-mdc-form-field-label {
+      top: -0.75em;
+      font-size: 12px;
+    }
+  }
+}
+
+.loading-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  gap: 16px;
+
+  p {
+    margin: 0;
+    color: #6b7280;
+    font-size: 14px;
+  }
+}
+
+.attendance-content {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.summary-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 16px;
+}
+
+.summary-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  transition: transform 0.2s, box-shadow 0.2s;
+
+  &:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  }
+
+  .card-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    font-size: 20px;
+
+    mat-icon {
+      font-size: 24px;
+      width: 24px;
+      height: 24px;
+    }
+  }
+
+  .card-content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .card-value {
+    font-size: 20px;
+    font-weight: 700;
+    color: #1f2937;
+  }
+
+  .card-label {
+    font-size: 12px;
+    color: #6b7280;
+    font-weight: 500;
+  }
+
+  &.present-card .card-icon {
+    background: #d1fae5;
+    color: #059669;
+  }
+
+  &.absent-card .card-icon {
+    background: #fee2e2;
+    color: #dc2626;
+  }
+
+  &.half-day-card .card-icon {
+    background: #fef3c7;
+    color: #d97706;
+  }
+
+  &.leave-card .card-icon {
+    background: #dbeafe;
+    color: #2563eb;
+  }
+
+  &.hours-card .card-icon {
+    background: #f3e8ff;
+    color: #7c3aed;
+  }
+}
+
+.attendance-table-container {
+  background: #fff;
+  border-radius: 10px;
+  border: 1px solid #e5e7eb;
+  overflow: hidden;
+}
+
+.table-title {
+  margin: 0 0 16px 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.table-responsive {
+  overflow-x: auto;
+}
+
+.attendance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+
+  thead {
+    background: #f9fafb;
+    border-bottom: 2px solid #e5e7eb;
+
+    th {
+      padding: 12px 16px;
+      text-align: left;
+      font-weight: 600;
+      color: #374151;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+    }
+  }
+
+  tbody {
+    tr {
+      border-bottom: 1px solid #e5e7eb;
+      transition: background-color 0.15s;
+
+      &:hover {
+        background: #f9fafb;
+      }
+
+      &:last-child {
+        border-bottom: none;
+      }
+
+      td {
+        padding: 12px 16px;
+        color: #4b5563;
+        vertical-align: middle;
+      }
+    }
+  }
+
+  .status-select-field {
+    width: 150px;
+    margin: 0;
+
+    ::ng-deep .mat-mdc-form-field-wrapper {
+      padding-bottom: 0;
+    }
+
+    ::ng-deep .mat-mdc-text-field-wrapper {
+      padding: 6px 10px;
+      box-shadow: none;
+    }
+
+    ::ng-deep .mat-mdc-form-field-subscript-wrapper {
+      display: none;
+    }
+
+    ::ng-deep .mat-mdc-form-field-infix {
+      padding: 6px 0;
+      min-height: 24px;
+    }
+
+    ::ng-deep .mat-mdc-select-trigger {
+      min-height: 24px;
+    }
+
+    ::ng-deep .mat-mdc-form-field-label {
+      font-size: 12px;
+    }
+  }
+
+  .status-badge {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+
+    &.status-present {
+      background: #d1fae5;
+      color: #059669;
+    }
+
+    &.status-absent {
+      background: #fee2e2;
+      color: #dc2626;
+    }
+
+    &.status-half-day {
+      background: #fef3c7;
+      color: #d97706;
+    }
+
+    &.status-on-leave,
+    &.status-paid-leave {
+      background: #dbeafe;
+      color: #2563eb;
+    }
+
+    &.status-unpaid-leave {
+      background: #fce7f3;
+      color: #db2777;
+    }
+
+    &.status-holiday {
+      background: #e0e7ff;
+      color: #4f46e5;
+    }
+
+    &.status-weekly-off {
+      background: #ecfdf5;
+      color: #047857;
+    }
+
+    &.status-missing {
+      background: #f3f4f6;
+      color: #6b7280;
+    }
+
+    &.status-default {
+      background: #f3f4f6;
+      color: #6b7280;
+    }
+  }
+
+  .remarks-text {
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: block;
+  }
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  gap: 16px;
+  text-align: center;
+
+  .empty-icon {
+    font-size: 64px;
+    width: 64px;
+    height: 64px;
+    color: #d1d5db;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: #374151;
+  }
+
+  p {
+    margin: 0;
+    color: #6b7280;
+    font-size: 14px;
+  }
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 16px 24px;
+  border-top: 1px solid #e5e7eb;
+  background: #f9fafb;
+}
+
+/* Mobile Responsiveness */
+@media (max-width: 768px) {
+  .attendance-dialog-container {
+    max-height: 100vh;
+    border-radius: 0;
+  }
+
+  .dialog-header {
+    padding: 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .header-info {
+    width: 100%;
+  }
+
+  .close-btn {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+  }
+
+  .dialog-content {
+    padding: 16px;
+  }
+
+  .month-year-selector {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+
+    .month-select,
+    .year-select {
+      max-width: 100%;
+      min-width: 100%;
+    }
+  }
+
+  .summary-cards {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+
+  .summary-card {
+    padding: 12px;
+    flex-direction: column;
+    text-align: center;
+    gap: 8px;
+
+    .card-icon {
+      width: 32px;
+      height: 32px;
+
+      mat-icon {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+      }
+    }
+
+    .card-value {
+      font-size: 18px;
+    }
+
+    .card-label {
+      font-size: 11px;
+    }
+  }
+
+  .attendance-table-container {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .attendance-table {
+    min-width: 600px;
+    font-size: 12px;
+  }
+
+  .attendance-table thead th,
+  .attendance-table tbody td {
+    padding: 10px 12px;
+  }
+
+  .status-select-field {
+    width: 130px;
+
+    ::ng-deep .mat-mdc-text-field-wrapper {
+      box-shadow: none;
+    }
+  }
+
+  .remarks-text {
+    max-width: 100px;
+  }
+
+  .dialog-actions {
+    padding: 12px 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .summary-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .dialog-title {
+    font-size: 18px;
+  }
+
+  .employee-code {
+    font-size: 12px;
+  }
+}

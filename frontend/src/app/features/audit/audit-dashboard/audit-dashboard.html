@@ -1,0 +1,147 @@
+<div class="audit-dashboard-premium">
+  <app-page-header
+    title="Security & Audit Dashboard"
+    subtitle="Monitor system activities, compliance, and track enterprise-wide operations in real-time."
+    icon="security"
+    [breadcrumbs]="[{ label: 'Home', route: '/', icon: 'home' }, { label: 'Audit Logs', route: '/audit/list' }, { label: 'Dashboard' }]">
+    <div header-actions>
+      <button class="btn-primary-purple" routerLink="/audit/list">
+        <span class="material-icons">list_alt</span> View All Logs
+      </button>
+    </div>
+  </app-page-header>
+
+  <!-- Metrics Grid -->
+  <div class="metrics-grid">
+    <div class="metric-card border-blue">
+      <div class="card-content">
+        <div class="icon-box bg-blue">
+          <span class="material-icons text-white">timeline</span>
+        </div>
+        <div class="data-box">
+          <span class="label">TOTAL ACTIVITIES</span>
+          <h3>{{metrics.totalActivities}}</h3>
+          <span class="trend text-blue"><span class="material-icons">trending_up</span> Lifetime</span>
+        </div>
+      </div>
+      <div class="card-bg-graph graph-blue"></div>
+    </div>
+
+    <div class="metric-card border-green">
+      <div class="card-content">
+        <div class="icon-box bg-green">
+          <span class="material-icons text-white">today</span>
+        </div>
+        <div class="data-box">
+          <span class="label">TODAY'S ACTIVITIES</span>
+          <h3>{{metrics.todaysActivities}}</h3>
+          <span class="trend text-green"><span class="material-icons">schedule</span> Last 24 Hours</span>
+        </div>
+      </div>
+      <div class="card-bg-graph graph-green"></div>
+    </div>
+
+    <div class="metric-card border-red">
+      <div class="card-content">
+        <div class="icon-box bg-red">
+          <span class="material-icons text-white">warning_amber</span>
+        </div>
+        <div class="data-box">
+          <span class="label">FAILED ACTIONS</span>
+          <h3>{{metrics.failedActions}}</h3>
+          <span class="trend text-red"><span class="material-icons">error_outline</span> Security Alerts</span>
+        </div>
+      </div>
+      <div class="card-bg-graph graph-red"></div>
+    </div>
+  </div>
+
+  <!-- Explore Modules -->
+  <div class="explore-modules">
+    <h2 class="section-title">Explore Modules</h2>
+    <div class="modules-grid">
+      <div class="module-card">
+        <div class="icon-header bg-purple-soft text-purple"><span class="material-icons">groups</span></div>
+        <div class="module-body">
+          <h3>Employee Updates</h3>
+          <p>Track and review all employee information changes.</p>
+        </div>
+        <a routerLink="/audit/list" [queryParams]="{module: 'Employee'}" class="module-link text-purple">View Updates <span class="material-icons">arrow_forward</span></a>
+      </div>
+
+      <div class="module-card">
+        <div class="icon-header bg-blue-soft text-blue"><span class="material-icons">account_balance_wallet</span></div>
+        <div class="module-body">
+          <h3>Payroll Actions</h3>
+          <p>Monitor payroll processing and related actions.</p>
+        </div>
+        <a routerLink="/audit/list" [queryParams]="{module: 'Payroll'}" class="module-link text-blue">View Payroll Actions <span class="material-icons">arrow_forward</span></a>
+      </div>
+
+      <div class="module-card">
+        <div class="icon-header bg-orange-soft text-orange"><span class="material-icons">event_available</span></div>
+        <div class="module-body">
+          <h3>Leave Approvals</h3>
+          <p>Review leave approvals and related audit logs.</p>
+        </div>
+        <a routerLink="/audit/list" [queryParams]="{module: 'Leave'}" class="module-link text-orange">View Approvals <span class="material-icons">arrow_forward</span></a>
+      </div>
+
+      <div class="module-card">
+        <div class="icon-header bg-red-soft text-red"><span class="material-icons">gpp_maybe</span></div>
+        <div class="module-body">
+          <h3>Security Events</h3>
+          <p>Monitor security events and system alerts.</p>
+        </div>
+        <a routerLink="/audit/list" [queryParams]="{status: 'Failed'}" class="module-link text-red">View Security Events <span class="material-icons">arrow_forward</span></a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recent Audit Activities -->
+  <div class="recent-activities-card">
+    <div class="card-header">
+      <div class="title-wrap">
+        <span class="material-icons text-purple">receipt_long</span>
+        <h3>Recent Audit Activities</h3>
+      </div>
+      <a routerLink="/audit/list" class="view-all-link">View All Activity <span class="material-icons">arrow_forward</span></a>
+    </div>
+
+    <div class="table-container">
+      <table class="audit-table">
+        <thead>
+          <tr>
+            <th>TIME</th>
+            <th>USER</th>
+            <th>MODULE</th>
+            <th>ACTION</th>
+            <th>DETAILS</th>
+            <th>STATUS</th>
+            <th>IP ADDRESS</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let act of recentActivities">
+            <td>{{act.time}}</td>
+            <td>
+              <div class="user-cell">
+                <div class="avatar" [style.background]="act.color">{{act.userInitials}}</div>
+                <span>{{act.user}}</span>
+              </div>
+            </td>
+            <td>{{act.module}}</td>
+            <td>{{act.action}}</td>
+            <td>{{act.details}}</td>
+            <td>
+              <div class="status-badge" [ngClass]="act.status === 'Success' ? 'badge-success' : 'badge-danger'">
+                <span class="material-icons">{{ act.status === 'Success' ? 'check_circle' : 'cancel' }}</span> {{act.status}}
+              </div>
+            </td>
+            <td>{{act.ip}}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

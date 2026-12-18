@@ -1,0 +1,139 @@
+<div class="page-container">
+  <div class="toast-notification" *ngIf="toastMessage" [class.show]="toastMessage">
+    {{ toastMessage }}
+  </div>
+
+  <div class="page-header">
+    <div class="header-left">
+      <h2>My Documents</h2>
+    </div>
+    <button class="btn btn-primary" (click)="openUploadModal()"><i class="fas fa-upload"></i> Upload Document</button>
+  </div>
+
+  <div class="documents-grid">
+    <!-- Left Column: System Generated Documents -->
+    <div class="glass-panel">
+      <h3>System Generated Documents</h3>
+      <div class="list-group mt-3">
+        <div class="list-group-item d-flex justify-content-between align-items-center p-3" style="border-bottom: 1px solid #eee;" *ngFor="let doc of systemDocuments">
+          <div>
+            <i class="fas fa-file-invoice-dollar text-primary me-2" style="font-size: 1.2rem; width: 25px;"></i>
+            <span style="font-weight: 500;">{{ doc.name }}</span>
+          </div>
+          <button class="btn btn-sm btn-outline-primary" (click)="openSystemDocModal(doc)">
+            <i class="fas fa-download"></i> Download
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Uploaded Documents -->
+    <div class="glass-panel">
+      <h3>Uploaded Documents</h3>
+      
+      <div class="empty-state" *ngIf="documents.length === 0">
+        <i class="fas fa-folder-open"></i>
+        <p>No documents uploaded yet.</p>
+      </div>
+
+      <div class="table-responsive" *ngIf="documents.length > 0">
+        <table class="documents-table">
+          <thead>
+            <tr>
+              <th>Document Name</th>
+              <th>Category</th>
+              <th>Status</th>
+              <th>Uploaded On</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let doc of documents">
+              <td>
+                <i class="fas fa-file-pdf text-danger" *ngIf="doc.file_path && doc.file_path.endsWith('.pdf')"></i>
+                <i class="fas fa-image text-primary" *ngIf="doc.file_path && !doc.file_path.endsWith('.pdf')"></i>
+                {{ doc.type_name || 'Document' }}
+              </td>
+              <td>{{ doc.category || 'Official' }}</td>
+              <td>
+                <span class="badge" [ngClass]="{
+                  'badge-warning': doc.status === 'Pending',
+                  'badge-success': doc.status === 'Verified',
+                  'badge-danger': doc.status === 'Rejected'
+                }">{{ doc.status }}</span>
+              </td>
+              <td>{{ doc.created_at | date }}</td>
+              <td>
+                <button class="btn btn-sm btn-outline-primary" (click)="downloadDocument(doc.id, doc.type_name + '.pdf')">
+                  <i class="fas fa-download"></i> Download
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Upload Modal -->
+  <div class="modal-overlay" *ngIf="showUploadModal" (click)="closeUploadModal()">
+    <div class="modal-content glass-panel" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <h3>Upload Document</h3>
+        <button class="close-btn" (click)="closeUploadModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-danger" *ngIf="uploadError">{{ uploadError }}</div>
+        <div class="alert alert-success" *ngIf="uploadSuccess">{{ uploadSuccess }}</div>
+        
+        <div class="form-group">
+          <label>Document Type</label>
+          <select class="form-control" [(ngModel)]="selectedTypeId">
+            <option value="">Select a document type...</option>
+            <option *ngFor="let type of documentTypes" [value]="type.id">
+              {{ type.name }} {{ type.is_mandatory ? '*' : '' }}
+            </option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label>File</label>
+          <input type="file" class="form-control" (change)="onFileSelected($event)" accept=".pdf,.png,.jpg,.jpeg">
+          <small class="form-text text-muted">Max file size: 5MB</small>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" (click)="closeUploadModal()">Cancel</button>
+        <button class="btn btn-primary" (click)="uploadDocument()" [disabled]="isUploading">
+          <i class="fas fa-spinner fa-spin" *ngIf="isUploading"></i> 
+          {{ isUploading ? 'Uploading...' : 'Upload' }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- System Document Year Selection Modal -->
+  <div class="modal-overlay" *ngIf="showSystemDocModal" (click)="closeSystemDocModal()">
+    <div class="modal-content glass-panel" (click)="$event.stopPropagation()" style="max-width: 400px;">
+      <div class="modal-header">
+        <h3>Download {{ selectedSystemDoc?.name }}</h3>
+        <button class="close-btn" (click)="closeSystemDocModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p>Please select the Financial Year for this document:</p>
+        <div class="form-group">
+          <label>Financial Year</label>
+          <select class="form-control" [(ngModel)]="selectedYear">
+            <option *ngFor="let yr of years" [ngValue]="yr">{{ yr }} - {{ yr + 1 }}</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer mt-4 text-right">
+        <button class="btn btn-outline mr-2" (click)="closeSystemDocModal()">Cancel</button>
+        <button class="btn btn-primary" (click)="downloadSystemDoc()">
+          <i class="fas fa-download"></i> Download PDF
+        </button>
+      </div>
+    </div>
+  </div>
+</div>

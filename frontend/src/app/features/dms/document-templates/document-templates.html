@@ -1,0 +1,74 @@
+<div class="template-manager">
+  <div class="page-header">
+    <div class="header-left">
+      <div style="display: flex; align-items: center; gap: 16px;">
+        <button class="icon-btn" routerLink="/dms" style="width: 40px; height: 40px; border-radius: 8px; border: 1px solid #e2e8f0; background: white; cursor: pointer; color: #475569; display: flex; align-items: center; justify-content: center;">
+          <i class="fas fa-arrow-left"></i>
+        </button>
+        <div>
+          <h1 style="margin: 0; font-size: 24px;">Document Templates</h1>
+          <p style="margin: 0;">Create and manage official company document templates.</p>
+        </div>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="btn-primary" (click)="openCreateModal()">
+        <i class="fas fa-plus"></i> Create Template
+      </button>
+    </div>
+  </div>
+
+  <div class="templates-grid">
+    <div class="template-card glass-panel" *ngFor="let template of templates">
+      <div class="card-header">
+        <span class="category-badge" [ngClass]="template.category.toLowerCase()">{{ template.category }}</span>
+        <div class="actions">
+          <button class="icon-btn edit" (click)="editTemplate(template)"><i class="fas fa-edit"></i></button>
+          <button class="icon-btn toggle" [class.active]="template.is_active"><i class="fas fa-power-off"></i></button>
+        </div>
+      </div>
+      <div class="card-body">
+        <h3>{{ template.name }}</h3>
+        <p>Last updated: {{ template.updated_at | date:'mediumDate' }}</p>
+      </div>
+      <div class="card-footer">
+        <button class="btn-outline-primary" routerLink="/dms/generate-document" [queryParams]="{template: template.id}">
+          <i class="fas fa-magic"></i> Generate Letter
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Template Modal -->
+  <div class="modal-overlay" *ngIf="showModal">
+    <div class="modal-content glass-panel">
+      <div class="modal-header">
+        <h2>Create New Template</h2>
+        <button class="close-btn" (click)="closeModal()"><i class="fas fa-times"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Template Name</label>
+          <input type="text" class="form-control" [(ngModel)]="newTemplate.name" placeholder="e.g. Internship Letter">
+        </div>
+        <div class="form-group">
+          <label>Category</label>
+          <select class="form-control" [(ngModel)]="newTemplate.category">
+            <option value="Recruitment">Recruitment</option>
+            <option value="Employment">Employment</option>
+            <option value="Payroll">Payroll</option>
+            <option value="Exit">Exit</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>HTML Content</label>
+          <textarea class="form-control editor" [(ngModel)]="newTemplate.html_content" placeholder="<h1>Hello</h1>..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-outline-primary" (click)="closeModal()">Cancel</button>
+        <button class="btn-primary" (click)="saveTemplate()">Save Template</button>
+      </div>
+    </div>
+  </div>
+</div>

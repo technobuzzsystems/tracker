@@ -1,0 +1,208 @@
+// ============================================================
+// Empty State Component Styles
+// ============================================================
+
+// ─── Fade-in animation keyframe ───────────────────────────────
+@keyframes emptyStateFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+// ─── Base container ───────────────────────────────────────────
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+  box-sizing: border-box;
+
+  // Animation applied only when [showAnimation]="true"
+  &--animated {
+    animation: emptyStateFadeIn 0.4s ease-out both;
+  }
+
+  // ─── Size Variants ──────────────────────────────────────────
+  &--small {
+    padding: 24px 16px;
+    gap: 12px;
+
+    .empty-state__icon-wrapper {
+      width: 56px;
+      height: 56px;
+    }
+
+    .empty-state__icon {
+      font-size: 28px;
+      width: 28px;
+      height: 28px;
+    }
+
+    .empty-state__image {
+      max-width: 100px;
+    }
+
+    .empty-state__title {
+      font-size: 1rem;
+    }
+
+    .empty-state__description {
+      font-size: 0.8rem;
+    }
+  }
+
+  &--medium {
+    padding: 40px 24px;
+    gap: 16px;
+
+    .empty-state__icon-wrapper {
+      width: 80px;
+      height: 80px;
+    }
+
+    .empty-state__icon {
+      font-size: 40px;
+      width: 40px;
+      height: 40px;
+    }
+
+    .empty-state__image {
+      max-width: 160px;
+    }
+
+    .empty-state__title {
+      font-size: 1.25rem;
+    }
+
+    .empty-state__description {
+      font-size: 0.9rem;
+    }
+  }
+
+  &--large {
+    padding: 64px 32px;
+    gap: 20px;
+
+    .empty-state__icon-wrapper {
+      width: 112px;
+      height: 112px;
+    }
+
+    .empty-state__icon {
+      font-size: 56px;
+      width: 56px;
+      height: 56px;
+    }
+
+    .empty-state__image {
+      max-width: 220px;
+    }
+
+    .empty-state__title {
+      font-size: 1.5rem;
+    }
+
+    .empty-state__description {
+      font-size: 1rem;
+    }
+  }
+
+  // ─── Visual (Icon / Image) ──────────────────────────────────
+  &__visual {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  &__icon-wrapper {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background-color: #f0f4ff;
+    color: #5c6bc0;
+    flex-shrink: 0;
+  }
+
+  &__icon {
+    color: #7986cb;
+  }
+
+  &__image {
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+  }
+
+  // ─── Text Content ───────────────────────────────────────────
+  &__body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 420px; // prevents very wide text on large screens
+  }
+
+  &__title {
+    font-weight: 600;
+    color: #2d3748;
+    margin: 0;
+    // Wraps long titles on small screens
+    overflow-wrap: break-word;
+    word-break: break-word;
+    line-height: 1.4;
+  }
+
+  &__description {
+    color: #718096;
+    margin: 0;
+    line-height: 1.6;
+    // Wraps long descriptions on small screens
+    overflow-wrap: break-word;
+    word-break: break-word;
+
+    @media (max-width: 480px) {
+      font-size: 0.85rem !important;
+    }
+  }
+
+  // ─── Action Buttons ─────────────────────────────────────────
+  &__actions {
+    display: flex;
+    flex-wrap: wrap; // stack on small screens
+    gap: 12px;
+    justify-content: center;
+    margin-top: 4px;
+  }
+
+  // ─── Extra / Projected Content ──────────────────────────────
+  &__extra {
+    // Only visible when ng-content has projected nodes
+    &:empty {
+      display: none;
+    }
+  }
+
+  // ─── Responsive ─────────────────────────────────────────────
+  @media (max-width: 480px) {
+    &--large {
+      padding: 40px 16px;
+      gap: 16px;
+    }
+
+    &__actions {
+      flex-direction: column;
+      width: 100%;
+
+      button {
+        width: 100%;
+      }
+    }
+  }
+}

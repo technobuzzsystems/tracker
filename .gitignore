@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.angular/
+.env
+*.jks
+*.pem
+*.apk
+*.aab
+*.tar.gz
+android/.gradle/
+android/app/build/
+android/build/
+setup_db.js
+migrate_schema.js
+list_users.js

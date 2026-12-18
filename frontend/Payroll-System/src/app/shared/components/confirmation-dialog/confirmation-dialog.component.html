@@ -1,0 +1,95 @@
+<div
+  class="confirmation-dialog"
+  [attr.aria-labelledby]="'dialog-title'"
+  [attr.aria-describedby]="'dialog-message'">
+
+  <!-- ── Close Icon (top-right) ── -->
+  <button
+    *ngIf="resolvedData().showCloseIcon"
+    mat-icon-button
+    class="confirmation-dialog__close-icon"
+    [disabled]="isLoading()"
+    aria-label="Close dialog"
+    data-testid="dialog-close-btn"
+    (click)="onClose()">
+    <mat-icon>close</mat-icon>
+  </button>
+
+  <!-- ── Dialog Content ── -->
+  <mat-dialog-content class="confirmation-dialog__content">
+
+    <!-- Icon Circle -->
+    <div *ngIf="resolvedData().icon" [class]="iconCircleClass" aria-hidden="true">
+      <mat-icon class="confirmation-dialog__type-icon">{{ resolvedData().icon }}</mat-icon>
+    </div>
+
+    <!-- Title -->
+    <h2
+      id="dialog-title"
+      class="confirmation-dialog__title">
+      {{ resolvedData().title }}
+    </h2>
+
+    <!-- Message -->
+    <p
+      id="dialog-message"
+      class="confirmation-dialog__message">
+      {{ resolvedData().message }}
+    </p>
+
+    <!-- Details: plain string -->
+    <p
+      *ngIf="resolvedData().details && isString(resolvedData().details)"
+      class="confirmation-dialog__details">
+      {{ resolvedData().details }}
+    </p>
+
+    <!-- Details: TemplateRef (rich content from calling component) -->
+    <div
+      *ngIf="resolvedData().details && isTemplateRef(resolvedData().details)"
+      class="confirmation-dialog__details">
+      <ng-container *ngTemplateOutlet="$any(resolvedData().details)"></ng-container>
+    </div>
+
+  </mat-dialog-content>
+
+  <!-- ── Action Buttons ── -->
+  <mat-dialog-actions class="confirmation-dialog__actions" align="end">
+
+    <!-- Cancel Button -->
+    <button
+      *ngIf="resolvedData().showCancelButton"
+      mat-stroked-button
+      color="primary"
+      [disabled]="isLoading()"
+      class="confirmation-dialog__cancel-btn"
+      data-testid="dialog-cancel-btn"
+      cdkFocusInitial
+      (click)="onCancel()">
+      {{ resolvedData().cancelButtonLabel }}
+    </button>
+
+    <!-- Confirm Button -->
+    <button
+      mat-flat-button
+      [color]="resolvedData().confirmButtonColor"
+      [disabled]="isConfirmDisabled()"
+      class="confirmation-dialog__confirm-btn"
+      data-testid="dialog-confirm-btn"
+      (click)="onConfirm()">
+
+      <!-- Spinner shown when loading (replaces label) -->
+      <mat-spinner
+        *ngIf="isLoading()"
+        diameter="20"
+        class="confirmation-dialog__btn-spinner">
+      </mat-spinner>
+
+      <!-- Button label (hidden while loading) -->
+      <span *ngIf="!isLoading()">{{ resolvedData().confirmButtonLabel }}</span>
+
+    </button>
+
+  </mat-dialog-actions>
+
+</div>

@@ -1,0 +1,257 @@
+// ─── Dialog Header ────────────────────────────────────────────────────────────
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  position: sticky;
+  top: 0;
+  background: #fff;
+  z-index: 10;
+
+  .dialog-title-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    .header-icon {
+      color: #2563eb;
+      font-size: 28px;
+      width: 28px;
+      height: 28px;
+    }
+
+    .dialog-title {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: #1e293b;
+      margin: 0;
+    }
+
+    .dialog-subtitle {
+      font-size: 0.8rem;
+      color: #64748b;
+      margin: 2px 0 0;
+    }
+  }
+
+  .close-btn { color: #94a3b8; }
+}
+
+// ─── Employee Info Bar ────────────────────────────────────────────────────────
+.emp-info-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+
+  .emp-info-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 14px 24px;
+    border-right: 1px solid #e2e8f0;
+    min-width: 160px;
+
+    &:last-child { border-right: none; }
+  }
+
+  .info-label {
+    font-size: 0.68rem;
+    color: #94a3b8;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .info-value {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #1e293b;
+
+    &.mono { font-family: monospace; color: #2563eb; }
+  }
+}
+
+// ─── Attendance Status Chip ───────────────────────────────────────────────────
+.att-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 0.78rem;
+  font-weight: 600;
+
+  mat-icon { font-size: 15px; width: 15px; height: 15px; }
+
+  &.chip--verified   { background: #dcfce7; color: #16a34a; }
+  &.chip--review     { background: #fef9c3; color: #ca8a04; }
+  &.chip--incomplete { background: #fee2e2; color: #dc2626; }
+}
+
+// ─── Dialog Body ─────────────────────────────────────────────────────────────
+.dialog-body {
+  padding: 20px 24px;
+  max-height: 65vh;
+  overflow-y: auto;
+}
+
+// ─── Summary Tiles ────────────────────────────────────────────────────────────
+.summary-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 24px;
+
+  @media (max-width: 600px) { grid-template-columns: repeat(2, 1fr); }
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 10px;
+  border-radius: 8px;
+  text-align: center;
+  border: 1px solid transparent;
+
+  .tile-val {
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .tile-lbl {
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-top: 3px;
+  }
+
+  &--green  { background: #f0fdf4; border-color: #bbf7d0; .tile-val { color: #16a34a; } .tile-lbl { color: #15803d; } }
+  &--red    { background: #fff1f2; border-color: #fecdd3; .tile-val { color: #dc2626; } .tile-lbl { color: #b91c1c; } }
+  &--amber  { background: #fffbeb; border-color: #fed7aa; .tile-val { color: #d97706; } .tile-lbl { color: #b45309; } }
+  &--blue   { background: #eff6ff; border-color: #bfdbfe; .tile-val { color: #2563eb; } .tile-lbl { color: #1d4ed8; } }
+  &--purple { background: #faf5ff; border-color: #e9d5ff; .tile-val { color: #7c3aed; } .tile-lbl { color: #6d28d9; } }
+  &--indigo { background: #eef2ff; border-color: #c7d2fe; .tile-val { color: #4338ca; } .tile-lbl { color: #3730a3; } }
+  &--orange { background: #fff7ed; border-color: #fed7aa; .tile-val { color: #ea580c; } .tile-lbl { color: #c2410c; } }
+}
+
+// ─── Section Title ────────────────────────────────────────────────────────────
+.section-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin: 0 0 12px;
+}
+
+// ─── Daily Table ─────────────────────────────────────────────────────────────
+.daily-table-wrapper {
+  margin-top: 1.5rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow-y: auto;
+  overflow-x: auto;
+  max-height: 50vh;
+  background: white;
+}
+
+.daily-table {
+  width: 100%;
+  min-width: 700px;
+
+  th.mat-mdc-header-cell {
+    background: #f8fafc;
+    color: #64748b;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 10px 14px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  td.mat-mdc-cell {
+    padding: 10px 14px;
+    font-size: 0.85rem;
+    color: #334155;
+    border-bottom: 1px solid #f1f5f9;
+  }
+
+  tr.row--absent td { background: #fff5f5; }
+  tr.row--half td   { background: #fffbeb; }
+}
+
+.weekend-day { color: #dc2626; font-weight: 600; }
+
+// ─── Status Badges ────────────────────────────────────────────────────────────
+.status-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 20px;
+  font-size: 0.72rem;
+  font-weight: 600;
+
+  &.status--present  { background: #dcfce7; color: #16a34a; }
+  &.status--absent   { background: #fee2e2; color: #dc2626; }
+  &.status--half     { background: #fef9c3; color: #ca8a04; }
+  &.status--leave    { background: #eff6ff; color: #2563eb; }
+  .status--off {
+    background: #f1f3f5;
+    color: #495057;
+  }
+  .status--holiday {
+    background: #e3f2fd;
+    color: #1976d2;
+  }
+  .status--missing {
+    background: #ffebee;
+    color: #c62828;
+    border: 1px solid #ffcdd2;
+  }
+
+  .time-cell, .hours-cell {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.ot-val { color: #7c3aed; font-weight: 600; }
+.remarks-cell { color: #64748b; font-size: 0.8rem; cursor: default; }
+.missing-remark { color: #c62828; font-weight: 500; }
+
+// ─── Loading / Empty ─────────────────────────────────────────────────────────
+.loading-state, .empty-daily {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 20px;
+  color: #94a3b8;
+  gap: 12px;
+
+  mat-icon { font-size: 40px; width: 40px; height: 40px; opacity: 0.4; }
+  p { font-size: 0.9rem; margin: 0; }
+}
+
+// ─── Footer ───────────────────────────────────────────────────────────────────
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 24px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+
+  button {
+    border-radius: 6px;
+    padding: 0 24px;
+    height: 38px;
+    font-weight: 500;
+    border-color: #cbd5e1;
+    color: #475569;
+  }
+}

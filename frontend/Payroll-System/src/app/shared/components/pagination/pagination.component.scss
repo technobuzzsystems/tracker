@@ -1,0 +1,166 @@
+// ============================================================
+// Pagination Component Styles
+// ============================================================
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 12px 24px;
+  background-color: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  width: 100%;
+  box-sizing: border-box;
+  color: #4a5568;
+  font-size: 0.875rem;
+
+  &--disabled {
+    opacity: 0.7;
+    pointer-events: none;
+  }
+
+  // ─── Compact Mode ───────────────────────────────────────────
+  &--compact {
+    padding: 8px 16px;
+
+    .pagination__nav-btn {
+      width: 32px;
+      height: 32px;
+      padding: 4px;
+      mat-icon {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+      }
+    }
+  }
+
+  // ─── Left Section ───────────────────────────────────────────
+  &__left {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  &__record-summary {
+    font-weight: 500;
+    color: #2d3748;
+    white-space: nowrap;
+  }
+
+  &__size-selector {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__size-label {
+    white-space: nowrap;
+  }
+
+  &__size-select {
+    width: 72px;
+
+    ::ng-deep .mat-mdc-select-value {
+      font-size: 0.875rem;
+    }
+    ::ng-deep .mat-mdc-select-trigger {
+      padding-bottom: 2px;
+    }
+  }
+
+  // ─── Center Section (Page Numbers) ──────────────────────────
+  &__page-numbers {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    justify-content: center;
+    flex: 1;
+    min-width: 0;
+
+    @media (max-width: 768px) {
+      display: none; // hide page numbers on small screens to save space
+    }
+  }
+
+  &__ellipsis {
+    padding: 0 4px;
+    color: #a0aec0;
+    user-select: none;
+  }
+
+  &__page-btn {
+    width: 36px;
+    height: 36px;
+    line-height: 36px;
+    border-radius: 50%;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: #4a5568;
+
+    &--active {
+      background-color: #ebf4ff !important;
+      color: #3182ce !important;
+      font-weight: 600;
+    }
+  }
+
+  // ─── Right Section ──────────────────────────────────────────
+  &__right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    justify-content: flex-end;
+  }
+
+  &__page-indicator {
+    white-space: nowrap;
+    font-weight: 500;
+    color: #2d3748;
+  }
+
+  &__nav-buttons {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  &__nav-btn {
+    color: #718096;
+
+    &:hover:not([disabled]) {
+      color: #2d3748;
+      background-color: #f7fafc;
+    }
+
+    &[disabled] {
+      color: #cbd5e0;
+    }
+  }
+
+  // ─── Responsive ─────────────────────────────────────────────
+  @media (max-width: 600px) {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+
+    &__left {
+      width: 100%;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    &__right {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    &__page-indicator {
+      display: none; // redundant if record summary is shown
+    }
+  }
+}

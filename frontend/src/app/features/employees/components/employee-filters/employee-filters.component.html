@@ -1,0 +1,31 @@
+<div class="employee-filters">
+  <app-search-box
+    class="employee-filters__search"
+    placeholder="Search by name, email, or code..."
+    [value]="currentFilters().search"
+    [debounceMs]="400"
+    size="small"
+    appearance="outline"
+    (search)="onSearch($event)">
+  </app-search-box>
+
+  <mat-form-field appearance="outline" class="employee-filters__select">
+    <mat-label>Department</mat-label>
+    <mat-select [value]="currentFilters().departmentId" (selectionChange)="onDepartmentChange($event.value)">
+      <mat-option value="">All Departments</mat-option>
+      <mat-option *ngFor="let dept of departments()" [value]="dept.id">
+        {{ dept.name }}
+      </mat-option>
+    </mat-select>
+  </mat-form-field>
+
+  <mat-form-field appearance="outline" class="employee-filters__select">
+    <mat-label>Status</mat-label>
+    <mat-select [value]="currentFilters().status" (selectionChange)="onStatusChange($event.value)">
+      <mat-option value="">All Statuses</mat-option>
+      <mat-option *ngFor="let status of statusOptions" [value]="status.value">
+        {{ status.label }}
+      </mat-option>
+    </mat-select>
+  </mat-form-field>
+</div>

@@ -1,0 +1,9 @@
+.employee-add-container {
+  padding: 32px 24px;
+  max-width: 1000px;
+  margin: 0 auto;
+
+  @media (max-width: 768px) {
+    padding: 12px 6px 24px;
+  }
+}

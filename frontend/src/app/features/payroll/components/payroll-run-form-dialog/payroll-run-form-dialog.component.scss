@@ -1,0 +1,29 @@
+.payroll-run-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 8px;
+  min-width: 300px;
+
+  &__row {
+    display: flex;
+    gap: 16px;
+  }
+
+  &__field {
+    flex: 1;
+  }
+}
+
+.btn-spinner {
+  animation: spin 1s linear infinite;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+}
+
+@keyframes spin {
+  100% {
+    transform: rotate(360deg);
+  }
+}

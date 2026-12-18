@@ -1,0 +1,353 @@
+<div class="container-fluid p-4 dashboard-enterprise">
+  <!-- Page Header -->
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="header-titles d-flex align-items-center gap-3">
+      <div>
+        <h2 class="h3 fw-bold text-dark mb-1">Company Management</h2>
+        <p class="text-muted small mb-0">Manage all registered enterprise companies</p>
+      </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <button (click)="openModal()" class="btn btn-primary shadow-sm d-flex align-items-center gap-2 px-4 rounded-3">
+        <span class="material-icons" style="font-size: 20px;">add</span> 
+        <span class="btn-text">Add Company</span>
+      </button>
+    </div>
+  </div>
+
+  <div *ngIf="error" class="alert alert-danger rounded-3 shadow-sm mb-4">{{ error }}</div>
+
+  <!-- Metrics Grid -->
+  <div class="row g-4 mb-4">
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="premium-card p-3 d-flex align-items-center gap-3 h-100" style="margin-bottom: 0;">
+        <div class="icon-box rounded-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; background: rgba(79, 70, 229, 0.1); color: var(--primary-color);">
+          <span class="material-icons">domain</span>
+        </div>
+        <div>
+          <p class="text-muted small mb-1 fw-medium">Total Companies</p>
+          <h3 class="mb-0 fw-bold">{{ totalCompanies }}</h3>
+          <span class="text-muted" style="font-size: 0.75rem;">Registered companies</span>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="premium-card p-3 d-flex align-items-center gap-3 h-100" style="margin-bottom: 0;">
+        <div class="icon-box rounded-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; background: rgba(16, 185, 129, 0.1); color: var(--success);">
+          <span class="material-icons">check_circle_outline</span>
+        </div>
+        <div>
+          <p class="text-muted small mb-1 fw-medium">Active Companies</p>
+          <h3 class="mb-0 fw-bold">{{ activeCompanies }}</h3>
+          <span class="text-muted" style="font-size: 0.75rem;">Currently active</span>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="premium-card p-3 d-flex align-items-center gap-3 h-100" style="margin-bottom: 0;">
+        <div class="icon-box rounded-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; background: rgba(245, 158, 11, 0.1); color: var(--warning);">
+          <span class="material-icons">domain_disabled</span>
+        </div>
+        <div>
+          <p class="text-muted small mb-1 fw-medium">Inactive Companies</p>
+          <h3 class="mb-0 fw-bold">{{ inactiveCompanies }}</h3>
+          <span class="text-muted" style="font-size: 0.75rem;">Currently inactive</span>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="premium-card p-3 d-flex align-items-center gap-3 h-100" style="margin-bottom: 0;">
+        <div class="icon-box rounded-3 d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; background: rgba(14, 165, 233, 0.1); color: var(--secondary-color);">
+          <span class="material-icons">groups</span>
+        </div>
+        <div>
+          <p class="text-muted small mb-1 fw-medium">Total Employees</p>
+          <h3 class="mb-0 fw-bold">{{ totalEmployees }}</h3>
+          <span class="text-muted" style="font-size: 0.75rem;">Across all companies</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Data Table Card -->
+  <div class="premium-card p-0 overflow-hidden">
+    <!-- Card Header / Toolbar -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center p-4 border-bottom">
+      <div class="d-flex align-items-center gap-3 mb-3 mb-md-0">
+        <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 40px; height: 40px; background: rgba(79, 70, 229, 0.1); color: var(--primary-color);">
+          <span class="material-icons">domain</span>
+        </div>
+        <div>
+          <h5 class="mb-0 fw-bold">Companies List</h5>
+          <p class="text-muted small mb-0">View and manage all your enterprise companies</p>
+        </div>
+      </div>
+      
+      <div class="d-flex gap-3 align-items-center w-100-mobile">
+        <div class="search-box position-relative w-100-mobile">
+          <span class="material-icons position-absolute text-muted" style="top: 50%; left: 12px; transform: translateY(-50%); font-size: 20px;">search</span>
+          <input type="text" class="form-control rounded-pill ps-5 pe-4 w-100" placeholder="Search companies..." [(ngModel)]="searchQuery" style="background: #f8fafc; border: 1px solid var(--border-color); min-width: 240px;">
+        </div>
+      </div>
+    </div>
+
+    <!-- Table -->
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 custom-table mobile-card-table">
+        <thead class="bg-light">
+          <tr>
+            <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Company Name</th>
+            <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Email</th>
+            <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Phone</th>
+            <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Status</th>
+            <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0">Added On</th>
+            <th class="py-3 px-4 text-muted small fw-bold text-uppercase border-bottom-0 text-center">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngIf="loading">
+            <td colspan="6" class="py-5 text-center text-secondary">
+              <div class="spinner-border spinner-border-sm me-2" role="status"></div> Loading companies...
+            </td>
+          </tr>
+          <tr *ngIf="!loading && filteredCompanies.length === 0">
+            <td colspan="6" class="py-5 text-center text-secondary">No companies found.</td>
+          </tr>
+          <tr *ngFor="let company of filteredCompanies">
+            <td class="py-3 px-4" data-label="Company Name">
+              <div class="d-flex align-items-center gap-3">
+                <div class="avatar rounded-3 d-flex align-items-center justify-content-center fw-bold" style="width: 40px; height: 40px; background: rgba(79, 70, 229, 0.1); color: var(--primary-color);">
+                  {{ getInitials(company.name) }}
+                </div>
+                <span class="fw-semibold text-dark">{{ company.name }}</span>
+              </div>
+            </td>
+            <td class="py-3 px-4 text-muted" data-label="Email">{{ company.email }}</td>
+            <td class="py-3 px-4 text-muted" data-label="Phone">
+              <div class="d-flex align-items-center gap-2">
+                <span class="material-icons" style="font-size: 16px; color: #a1a1aa;">phone</span>
+                {{ company.phone || 'N/A' }}
+              </div>
+            </td>
+            <td class="py-3 px-4" data-label="Status">
+              <div class="badge-status d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill" 
+                   [ngStyle]="{'background': company.status === 'active' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)', 'color': company.status === 'active' ? 'var(--success)' : 'var(--danger)'}">
+                <span class="dot rounded-circle" [ngStyle]="{'background': company.status === 'active' ? 'var(--success)' : 'var(--danger)'}" style="width: 6px; height: 6px;"></span>
+                <span class="fw-medium small">{{ company.status === 'active' ? 'Active' : 'Inactive' }}</span>
+              </div>
+            </td>
+            <td class="py-3 px-4 text-muted" data-label="Added On">
+              <div class="d-flex align-items-center gap-2">
+                <span class="material-icons" style="font-size: 16px; color: #a1a1aa;">calendar_today</span>
+                <div>
+                  <div class="small fw-medium text-dark">26 Aug 2026</div>
+                  <div style="font-size: 0.7rem;">10:45 AM</div>
+                </div>
+              </div>
+            </td>
+            <td class="py-3 px-4 text-center" data-label="Actions">
+              <div class="d-flex justify-content-center gap-2">
+                <button (click)="openTrackerModal(company)" title="Assign Tracker Admin Login for this Company" class="action-btn btn px-2 py-2 rounded-3 d-flex align-items-center justify-content-center gap-1 border-0 shadow-sm" style="background: rgba(16, 185, 129, 0.12); color: #059669; font-size: 0.76rem; font-weight: 700;">
+                  <span class="material-icons" style="font-size: 17px;">share_location</span>
+                  <span>Tracker Login</span>
+                </button>
+                <button (click)="editCompany(company)" class="action-btn btn p-2 rounded-3 d-flex align-items-center justify-content-center border-0 shadow-sm" style="background: rgba(79, 70, 229, 0.08); color: var(--primary-color);">
+                  <span class="material-icons" style="font-size: 18px;">edit</span>
+                </button>
+                <button (click)="deleteCompany(company.id!)" class="action-btn btn p-2 rounded-3 d-flex align-items-center justify-content-center border-0 shadow-sm" style="background: rgba(239, 68, 68, 0.08); color: var(--danger);">
+                  <span class="material-icons" style="font-size: 18px;">delete</span>
+                </button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    
+    <!-- Pagination Footer -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center p-3 border-top bg-light">
+      <span class="text-muted small">Showing 1 to {{ filteredCompanies.length }} of {{ companies.length }} companies</span>
+      <div class="d-flex align-items-center gap-3 mt-3 mt-md-0">
+        <select class="form-select form-select-sm rounded-pill" style="width: auto;">
+          <option>10 per page</option>
+          <option>25 per page</option>
+        </select>
+        <div class="btn-group shadow-sm rounded-pill overflow-hidden">
+          <button class="btn btn-sm btn-white border"><span class="material-icons" style="font-size: 16px;">chevron_left</span></button>
+          <button class="btn btn-sm btn-primary border-primary">1</button>
+          <button class="btn btn-sm btn-white border"><span class="material-icons" style="font-size: 16px;">chevron_right</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Company Create/Edit Modal -->
+  <div *ngIf="showModal" class="modal fade show d-block" tabindex="-1" style="background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px);">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content border-0 shadow-lg" style="border-radius: var(--radius-xl);">
+        <div class="modal-header border-bottom-0 pb-0 pt-4 px-4">
+          <h5 class="modal-title fw-bold text-dark">{{ isEditMode ? 'Edit Company' : 'Add New Company' }}</h5>
+          <button type="button" class="btn-close" (click)="closeModal()"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="mb-3">
+            <label class="form-label text-secondary small fw-bold mb-1">Company Name</label>
+            <input type="text" [(ngModel)]="newCompany.name" class="form-control form-control-lg bg-light rounded-3 border-0" placeholder="e.g. Acme Corp">
+          </div>
+          <div class="mb-3">
+            <label class="form-label text-secondary small fw-bold mb-1">Email</label>
+            <input type="email" [(ngModel)]="newCompany.email" class="form-control form-control-lg bg-light rounded-3 border-0" placeholder="admin@acme.com">
+          </div>
+          <div class="row">
+            <div class="col-md-6 mb-3">
+              <label class="form-label text-secondary small fw-bold mb-1">Phone</label>
+              <input type="text" [(ngModel)]="newCompany.phone" class="form-control form-control-lg bg-light rounded-3 border-0" placeholder="+1 234 567 890">
+            </div>
+            <div class="col-md-6 mb-3">
+              <label class="form-label text-secondary small fw-bold mb-1">Status</label>
+              <select [(ngModel)]="newCompany.status" class="form-select form-select-lg bg-light rounded-3 border-0">
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer border-top-0 pt-0 pb-4 px-4">
+          <button type="button" class="btn text-muted fw-medium" (click)="closeModal()">Cancel</button>
+          <button type="button" class="btn btn-primary px-4 rounded-3 shadow-sm" (click)="saveCompany()">
+            {{ isEditMode ? 'Save Changes' : 'Create Company' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Per-Company Tracker Admin Login Assignment Modal -->
+  <div *ngIf="showTrackerModal && trackerCompany" class="modal fade show d-block" tabindex="-1" style="background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px);">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content border-0 shadow-lg" style="border-radius: 18px;">
+        <div class="modal-header border-bottom px-4 py-3">
+          <div>
+            <h5 class="modal-title fw-bold text-dark mb-0">Tracker Admin Logins — {{ trackerCompany.name }}</h5>
+            <small class="text-muted">Logins created here can ONLY track employees &amp; rides of <b>{{ trackerCompany.name }}</b></small>
+          </div>
+          <button type="button" class="btn-close" (click)="closeTrackerModal()"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div *ngIf="trackerMsg" class="alert alert-success py-2 small">{{ trackerMsg }}</div>
+          <div *ngIf="trackerErr" class="alert alert-danger py-2 small">{{ trackerErr }}</div>
+
+          <div class="p-3 rounded-3 mb-4" style="background: #f8fafc; border: 1px solid #e2e8f0;">
+            <div class="fw-bold small text-dark mb-2">Create New Tracker Login for {{ trackerCompany.name }}</div>
+            <div class="row g-2">
+              <div class="col-md-6">
+                <input type="text" [(ngModel)]="trackerForm.firstName" class="form-control form-control-sm" placeholder="First Name *">
+              </div>
+              <div class="col-md-6">
+                <input type="text" [(ngModel)]="trackerForm.lastName" class="form-control form-control-sm" placeholder="Last Name">
+              </div>
+              <div class="col-md-6">
+                <input type="email" [(ngModel)]="trackerForm.email" class="form-control form-control-sm" placeholder="Login Email * (e.g. tracker@company.com)">
+              </div>
+              <div class="col-md-6">
+                <input type="password" [(ngModel)]="trackerForm.password" class="form-control form-control-sm" placeholder="Password (min 8 chars) *">
+              </div>
+              <div class="col-md-8">
+                <select [(ngModel)]="trackerForm.branchId" class="form-select form-select-sm">
+                  <option value="">All Branches of {{ trackerCompany.name }}</option>
+                  <option *ngFor="let b of companyBranches" [value]="b.id">{{ b.branch_name }} (Branch Only)</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <button type="button" (click)="createCompanyTracker()" [disabled]="trackerSaving" class="btn btn-sm w-100 text-white fw-bold" style="background: #059669;">
+                  {{ trackerSaving ? 'Creating...' : '+ Create Login' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="fw-bold small text-dark mb-2">Assigned Tracker Admin Logins ({{ companyTrackers.length }})</div>
+          <div *ngIf="trackerLoading" class="text-muted small py-2">Loading accounts...</div>
+          <div *ngIf="!trackerLoading && companyTrackers.length === 0" class="text-muted small py-3 text-center border rounded-3">
+            No Tracker Admin login assigned to {{ trackerCompany.name }} yet.
+          </div>
+          <div class="table-responsive" *ngIf="!trackerLoading && companyTrackers.length > 0">
+            <table class="table table-sm align-middle mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th class="small">Name</th>
+                  <th class="small">Email</th>
+                  <th class="small">Branch Scope</th>
+                  <th class="small">Status</th>
+                  <th class="small text-end">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let acc of companyTrackers">
+                  <td class="small fw-semibold">{{ acc.first_name }} {{ acc.last_name }}</td>
+                  <td class="small"><code>{{ acc.email }}</code></td>
+                  <td class="small">{{ acc.branch_name || 'All Branches' }}</td>
+                  <td class="small">
+                    <span class="badge" [ngClass]="acc.is_active ? 'bg-success' : 'bg-danger'">{{ acc.is_active ? 'Active' : 'Disabled' }}</span>
+                  </td>
+                  <td class="text-end">
+                    <button type="button" (click)="resetCompanyTrackerPwd(acc)" class="btn btn-outline-secondary btn-sm py-0 px-2 me-1" style="font-size: 0.72rem;">Reset Pwd</button>
+                    <button type="button" (click)="toggleCompanyTracker(acc)" class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size: 0.72rem;">{{ acc.is_active ? 'Disable' : 'Enable' }}</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="modal-footer border-top px-4 py-2">
+          <small class="text-muted me-auto">Login URL: <code>/auth/tracker-login</code></small>
+          <button type="button" class="btn btn-secondary btn-sm px-3" (click)="closeTrackerModal()">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Onboard New Customer Modal -->
+  <div *ngIf="showOnboardModal" class="modal fade show d-block" tabindex="-1" style="background: rgba(0,0,0,0.5);">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content border-0 shadow-lg rounded-4">
+        <div class="modal-header border-bottom px-4 py-3">
+          <h5 class="modal-title fw-bold">Onboard New Customer</h5>
+          <button type="button" class="btn-close" (click)="closeOnboardModal()"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div *ngIf="onboardError" class="alert alert-danger py-2 small">{{ onboardError }}</div>
+          <div *ngIf="onboardSuccess" class="alert alert-success py-2 small">{{ onboardSuccess }}</div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Company Name *</label>
+            <input type="text" class="form-control" [(ngModel)]="onboardForm.company_name" placeholder="e.g. Acme Pvt Ltd">
+          </div>
+          <div class="row g-3 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Company Code *</label>
+              <input type="text" class="form-control text-uppercase" [(ngModel)]="onboardForm.company_code" placeholder="e.g. ACME01">
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Branch Name</label>
+              <input type="text" class="form-control" [(ngModel)]="onboardForm.branch_name" placeholder="Head Office">
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Admin Login Email *</label>
+            <input type="email" class="form-control" [(ngModel)]="onboardForm.admin_email" placeholder="admin@acme.com">
+          </div>
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">Admin Password *</label>
+            <input type="password" class="form-control" [(ngModel)]="onboardForm.admin_password" placeholder="Min 6 characters">
+          </div>
+        </div>
+        <div class="modal-footer border-top px-4 py-3">
+          <button type="button" class="btn btn-light" (click)="closeOnboardModal()">Cancel</button>
+          <button type="button" class="btn btn-success px-4" [disabled]="onboardSaving" (click)="submitOnboard()">
+            {{ onboardSaving ? 'Creating...' : 'Create Customer' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

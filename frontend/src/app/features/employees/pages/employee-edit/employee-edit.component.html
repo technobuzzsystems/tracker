@@ -1,0 +1,27 @@
+<app-page-header
+  title="Edit Employee"
+  icon="edit"
+  [showBackButton]="true"
+  (back)="onCancel()"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Employees', route: '/employees' },
+    { label: 'Edit' }
+  ]">
+</app-page-header>
+
+<div class="employee-edit-container" *ngIf="!isLoading()">
+  <app-employee-form
+    [form]="form"
+    [departments]="departments()"
+    [designations]="designations()"
+    [roles]="roles()"
+    [companies]="companies()"
+    [branches]="branches()"
+    [currentUserRole]="currentUserRole"
+    [isLoading]="isSubmitting()"
+    [isEditMode]="true"
+    (formSubmit)="onFormSubmit()"
+    (cancel)="onCancel()">
+  </app-employee-form>
+</div>

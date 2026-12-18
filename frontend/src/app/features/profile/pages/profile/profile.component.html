@@ -1,0 +1,125 @@
+<div class="profile-page-container">
+  <!-- Header with Back Button -->
+  <div class="page-header">
+    <button mat-icon-button (click)="goBack()" class="back-btn" aria-label="Go back">
+      <mat-icon>arrow_back</mat-icon>
+    </button>
+    <h1 class="page-title">My Profile</h1>
+  </div>
+
+  <ng-container *ngIf="currentUser() as user">
+    
+    <!-- Profile Hero Card -->
+    <mat-card class="profile-hero-card">
+      <mat-card-content class="hero-content">
+        <div class="avatar-container">
+          <div class="avatar-circle">
+            <span *ngIf="!user.avatar">{{ getInitials(user) }}</span>
+            <img *ngIf="user.avatar" [src]="user.avatar" alt="Profile Avatar" />
+          </div>
+        </div>
+        <div class="hero-info">
+          <h2>{{ user.fullName }}</h2>
+          <p class="role-badge">{{ user.role }}</p>
+        </div>
+      </mat-card-content>
+    </mat-card>
+
+    <div class="profile-grid">
+      <!-- Personal Information -->
+      <mat-card class="info-card">
+        <mat-card-header>
+          <div mat-card-avatar class="card-icon"><mat-icon>person</mat-icon></div>
+          <mat-card-title>Personal Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="info-list">
+            <div class="info-item">
+              <span class="label">Full Name</span>
+              <span class="value">{{ user.fullName || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Employee ID</span>
+              <span class="value">{{ $any(user).employee_code || $any(user).employeeId || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Email Address</span>
+              <span class="value">{{ user.email || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Contact Number</span>
+              <span class="value">{{ $any(user).contactNumber || $any(user).phone || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Gender</span>
+              <span class="value">{{ $any(user).gender || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Date of Birth</span>
+              <span class="value">{{ $any(user).dateOfBirth || $any(user).dob || '—' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Employment Information -->
+      <mat-card class="info-card">
+        <mat-card-header>
+          <div mat-card-avatar class="card-icon"><mat-icon>work</mat-icon></div>
+          <mat-card-title>Employment Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="info-list">
+            <div class="info-item">
+              <span class="label">Department</span>
+              <span class="value">{{ $any(user).department || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Designation</span>
+              <span class="value">{{ $any(user).designation || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Employment Type</span>
+              <span class="value">{{ $any(user).employmentType || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Joining Date</span>
+              <span class="value">{{ $any(user).joiningDate || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">System Role</span>
+              <span class="value role-text">{{ user.role || '—' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Account Information -->
+      <mat-card class="info-card">
+        <mat-card-header>
+          <div mat-card-avatar class="card-icon"><mat-icon>security</mat-icon></div>
+          <mat-card-title>Account Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="info-list">
+            <div class="info-item">
+              <span class="label">Username</span>
+              <span class="value">{{ user.email || '—' }}</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Account Status</span>
+              <span class="value status-active">Active</span>
+            </div>
+            <div class="info-item">
+              <span class="label">Last Login</span>
+              <span class="value">{{ $any(user).lastLogin || '—' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+    </div>
+  </ng-container>
+</div>

@@ -1,0 +1,103 @@
+.employee-view-container {
+  padding: 24px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.error-message {
+  color: var(--mat-sys-error);
+  padding: 16px;
+  background-color: var(--mat-sys-error-container);
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+
+.employee-view__header-status {
+  margin-bottom: 24px;
+}
+
+.employee-view__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.employee-view__card {
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  border-radius: 12px;
+
+  mat-card-header {
+    padding: 24px;
+  }
+
+  mat-card-title {
+    font-size: 1.25rem;
+    font-weight: 500;
+    color: var(--mat-sys-on-surface);
+  }
+
+  mat-card-content {
+    padding: 24px;
+  }
+}
+
+.employee-view__grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 24px;
+
+  @media (max-width: 768px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.employee-view__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.employee-view__field-label {
+  font-size: 0.875rem;
+  color: var(--mat-sys-on-surface-variant, #5f6368);
+  font-weight: 500;
+}
+
+.employee-view__field-value {
+  font-size: 1rem;
+  color: var(--mat-sys-on-surface, #202124);
+  word-break: break-word;
+}
+
+.salary-not-assigned {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--mat-sys-on-surface-variant, #5f6368);
+  
+  mat-icon {
+    font-size: 48px;
+    width: 48px;
+    height: 48px;
+    margin-bottom: 16px;
+    opacity: 0.8;
+  }
+
+  p {
+    margin-bottom: 24px;
+    font-size: 1rem;
+  }
+}
+
+.salary-gross-value {
+  font-weight: 600;
+  font-size: 1.2rem;
+  color: var(--mat-sys-primary, #1a73e8);
+}
+
+.salary-loading-state {
+  padding: 32px 0;
+}

@@ -1,0 +1,68 @@
+<app-page-header 
+  title="Payroll Results"
+  [showBackButton]="true"
+  (back)="goBack()">
+  <div header-actions>
+    <button mat-raised-button color="primary" 
+            *ngIf="run()?.status === 'processed'" 
+            (click)="finalizeRun()" 
+            [disabled]="isLoading()">
+      <mat-icon>check_circle</mat-icon>
+      Finalize Payroll
+    </button>
+  </div>
+</app-page-header>
+
+<div class="payroll-results-container">
+  
+  <mat-card class="summary-card" *ngIf="run()">
+    <mat-card-header>
+      <mat-card-title>Run Summary: {{ getMonthName(run()?.payMonth || run()?.pay_month || 1) }} {{ run()?.payYear || run()?.pay_year }}</mat-card-title>
+      <mat-card-subtitle>Status: {{ (run()?.status || '') | titlecase }}</mat-card-subtitle>
+    </mat-card-header>
+    <mat-card-content class="summary-grid">
+      <div class="summary-item">
+        <span class="label">Total Employees</span>
+        <span class="value">{{ run()?.totalEmployees || run()?.total_employees || 0 }}</span>
+      </div>
+      <div class="summary-item">
+        <span class="label">Total Gross</span>
+        <span class="value">{{ (run()?.totalGross || run()?.total_gross || 0) | currency:'INR':'symbol':'1.0-2' }}</span>
+      </div>
+      <div class="summary-item">
+        <span class="label">Total Deductions</span>
+        <span class="value">{{ (run()?.totalDeductions || run()?.total_deductions || 0) | currency:'INR':'symbol':'1.0-2' }}</span>
+      </div>
+      <div class="summary-item">
+        <span class="label">Total Net</span>
+        <span class="value">{{ (run()?.totalNet || run()?.total_net || 0) | currency:'INR':'symbol':'1.0-2' }}</span>
+      </div>
+    </mat-card-content>
+  </mat-card>
+
+  <div class="toolbar">
+    <mat-form-field appearance="outline" class="search-field">
+      <mat-label>Search Employee</mat-label>
+      <mat-icon matPrefix>search</mat-icon>
+      <input matInput [ngModel]="searchQuery()" (ngModelChange)="searchQuery.set($event)" placeholder="Name or Code">
+    </mat-form-field>
+
+    <mat-form-field appearance="outline" class="filter-field">
+      <mat-label>Department</mat-label>
+      <mat-select [ngModel]="departmentFilter()" (ngModelChange)="departmentFilter.set($event)">
+        <mat-option value="">All Departments</mat-option>
+        <mat-option *ngFor="let dept of departments()" [value]="dept">{{ dept }}</mat-option>
+      </mat-select>
+    </mat-form-field>
+  </div>
+
+  <app-data-table
+    [data]="filteredPayslips()"
+    [columns]="columns"
+    [actions]="tableActions"
+    [loading]="isLoading()"
+    selectionMode="none"
+    rowIdKey="payslipId"
+    (actionClick)="onTableAction($event)">
+  </app-data-table>
+</div>

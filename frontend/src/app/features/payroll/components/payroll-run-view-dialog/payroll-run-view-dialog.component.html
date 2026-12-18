@@ -1,0 +1,49 @@
+<h2 mat-dialog-title>Payroll Run Details</h2>
+
+<mat-dialog-content>
+  <div class="payroll-view__grid" *ngIf="data.payrollRun as run">
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Payroll Period</span>
+      <span class="payroll-view__field-value">{{ getMonthName(run.payMonth || run.pay_month || 1) }} {{ run.payYear || run.pay_year }}</span>
+    </div>
+    
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Status</span>
+      <span class="payroll-view__field-value">{{ run.status | titlecase }}</span>
+    </div>
+
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Total Employees</span>
+      <span class="payroll-view__field-value">{{ run.totalEmployees || run.total_employees || 0 }}</span>
+    </div>
+
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Total Gross</span>
+      <span class="payroll-view__field-value">{{ (run.totalGross || run.total_gross || 0) | currency:'INR':'symbol':'1.0-2' }}</span>
+    </div>
+
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Total Deductions</span>
+      <span class="payroll-view__field-value">{{ (run.totalDeductions || run.total_deductions || 0) | currency:'INR':'symbol':'1.0-2' }}</span>
+    </div>
+
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Total Net</span>
+      <span class="payroll-view__field-value">{{ (run.totalNet || run.total_net || 0) | currency:'INR':'symbol':'1.0-2' }}</span>
+    </div>
+
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Created At</span>
+      <span class="payroll-view__field-value">{{ ((run.createdAt || run.created_at) | date:'medium') || 'N/A' }}</span>
+    </div>
+
+    <div class="payroll-view__field">
+      <span class="payroll-view__field-label">Last Updated</span>
+      <span class="payroll-view__field-value">{{ ((run.updatedAt || run.updated_at) | date:'medium') || 'N/A' }}</span>
+    </div>
+  </div>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-button mat-dialog-close>Close</button>
+</mat-dialog-actions>

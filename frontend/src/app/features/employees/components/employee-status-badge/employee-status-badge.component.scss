@@ -1,0 +1,54 @@
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+
+  &--medium {
+    padding: 4px 12px;
+    font-size: 14px;
+    .status-badge__icon {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  &--small {
+    padding: 2px 8px;
+    font-size: 12px;
+    .status-badge__icon {
+      font-size: 14px;
+      width: 14px;
+      height: 14px;
+    }
+  }
+
+  &--active {
+    background-color: #e6f4ea;
+    color: #1e8e3e;
+  }
+
+  &--inactive {
+    background-color: #f1f3f4;
+    color: #5f6368;
+  }
+
+  &--terminated {
+    background-color: #fce8e6;
+    color: #d93025;
+  }
+
+  &--on_leave {
+    background-color: #fef7e0;
+    color: #e37400;
+  }
+
+  &--unknown {
+    background-color: #f1f3f4;
+    color: #5f6368;
+  }
+}

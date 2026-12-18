@@ -1,0 +1,22 @@
+<app-page-header
+  title="Payroll Runs"
+  icon="payments"
+  [actionButtons]="actionButtons"
+  (action)="onAction($event)"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Payroll' }
+  ]">
+</app-page-header>
+
+<div class="payroll-list-container">
+  <app-data-table
+    [data]="runs()"
+    [columns]="columns"
+    [actions]="tableActions"
+    [loading]="isLoading()"
+    selectionMode="none"
+    rowIdKey="id"
+    (actionClick)="onTableAction($event)">
+  </app-data-table>
+</div>

@@ -1,0 +1,22 @@
+<app-page-header
+  title="Edit Designation"
+  icon="edit"
+  [showBackButton]="true"
+  (back)="onCancel()"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Designations', route: '/designations' },
+    { label: 'Edit' }
+  ]">
+</app-page-header>
+
+<div class="designation-edit-container" *ngIf="!isLoading()">
+  <app-designation-form
+    [form]="form"
+    [departments]="departments()"
+    [isLoading]="isSubmitting()"
+    [isEditMode]="true"
+    (formSubmit)="onFormSubmit()"
+    (cancel)="onCancel()">
+  </app-designation-form>
+</div>

@@ -1,0 +1,110 @@
+<nav class="app-sidebar" aria-label="Main Navigation">
+  <ul class="app-sidebar__menu" role="list">
+    <li
+      class="app-sidebar__item"
+      role="listitem"
+      *ngFor="let item of visibleNavItems(); trackBy: trackByNavId">
+      
+      <!-- IF NO CHILDREN (Regular Link) -->
+      <a
+        *ngIf="!item.children"
+        class="app-sidebar__link"
+        matRipple
+        [routerLink]="item.route"
+        routerLinkActive="app-sidebar__link--active"
+        #rla="routerLinkActive"
+        [routerLinkActiveOptions]="{ exact: item.id === 'dashboard' }"
+        [attr.aria-current]="rla.isActive ? 'page' : null"
+        [attr.aria-disabled]="item.disabled ? true : null"
+        [matTooltip]="layoutService.sidebarCollapsed() && layoutService.isDesktopOrTablet() ? item.label : ''"
+        matTooltipPosition="right">
+        
+        <div class="app-sidebar__icon-wrapper">
+          <mat-icon class="app-sidebar__icon">{{ item.icon }}</mat-icon>
+          <span
+            *ngIf="item.badge && layoutService.sidebarCollapsed() && !layoutService.isMobile()"
+            class="app-sidebar__badge app-sidebar__badge--dot app-sidebar__badge--{{ item.badge.color }}"
+            aria-hidden="true">
+          </span>
+        </div>
+
+        <span class="app-sidebar__label">{{ item.label }}</span>
+        
+        <span
+          *ngIf="item.badge && (!layoutService.sidebarCollapsed() || layoutService.isMobile())"
+          class="app-sidebar__badge app-sidebar__badge--pill app-sidebar__badge--{{ item.badge.color }}"
+          [attr.aria-label]="item.badge.text + ' pending'">
+          {{ item.badge.text }}
+        </span>
+      </a>
+
+      <!-- IF CHILDREN (Dropdown) -->
+      <ng-container *ngIf="item.children">
+        <button
+          class="app-sidebar__link app-sidebar__link--parent"
+          matRipple
+          (click)="toggleSubmenu(item)"
+          [attr.aria-expanded]="item.isExpanded"
+          [matTooltip]="layoutService.sidebarCollapsed() && layoutService.isDesktopOrTablet() ? item.label : ''"
+          matTooltipPosition="right">
+          
+          <div class="app-sidebar__icon-wrapper">
+            <mat-icon class="app-sidebar__icon">{{ item.icon }}</mat-icon>
+            <span
+              *ngIf="item.badge && layoutService.sidebarCollapsed() && !layoutService.isMobile()"
+              class="app-sidebar__badge app-sidebar__badge--dot app-sidebar__badge--{{ item.badge.color }}"
+              aria-hidden="true">
+            </span>
+          </div>
+
+          <span class="app-sidebar__label">{{ item.label }}</span>
+          
+          <span class="app-sidebar__spacer"></span>
+
+          <mat-icon 
+            class="app-sidebar__chevron" 
+            [class.app-sidebar__chevron--expanded]="item.isExpanded">
+            expand_more
+          </mat-icon>
+        </button>
+
+        <!-- SUBMENU -->
+        <ul 
+          class="app-sidebar__submenu" 
+          [class.app-sidebar__submenu--expanded]="item.isExpanded"
+          *ngIf="item.isExpanded && (!layoutService.sidebarCollapsed() || layoutService.isMobile())">
+          
+          <li 
+            class="app-sidebar__subitem" 
+            *ngFor="let child of item.children; trackBy: trackByNavId">
+            <a
+              class="app-sidebar__sublink"
+              matRipple
+              [routerLink]="child.route"
+              routerLinkActive="app-sidebar__sublink--active"
+              #childRla="routerLinkActive"
+              [attr.aria-current]="childRla.isActive ? 'page' : null">
+              <mat-icon class="app-sidebar__subicon">{{ child.icon }}</mat-icon>
+              <span class="app-sidebar__sublabel">{{ child.label }}</span>
+            </a>
+          </li>
+        </ul>
+      </ng-container>
+      
+    </li>
+  </ul>
+
+  <!-- Bottom Logout Button in Sidebar Drawer -->
+  <div class="app-sidebar__footer" style="margin-top: auto; padding: 12px 12px 16px; border-top: 1px solid rgba(255,255,255,0.12);">
+    <button
+      type="button"
+      class="app-sidebar__link"
+      style="color: #fca5a5; background: rgba(239, 68, 68, 0.14);"
+      (click)="logout()">
+      <div class="app-sidebar__icon-wrapper">
+        <mat-icon class="app-sidebar__icon" style="color: #fca5a5;">logout</mat-icon>
+      </div>
+      <span class="app-sidebar__label" style="font-weight: 600;">Logout</span>
+    </button>
+  </div>
+</nav>

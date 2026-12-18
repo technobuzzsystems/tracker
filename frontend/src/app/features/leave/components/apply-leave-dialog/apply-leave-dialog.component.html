@@ -1,0 +1,144 @@
+<div class="dialog-header">
+  <div class="title-container">
+    <div class="icon-wrapper">
+      <mat-icon>event_note</mat-icon>
+    </div>
+    <h2 mat-dialog-title>{{ title }}</h2>
+  </div>
+  <button mat-icon-button class="close-button" (click)="onCancel()" aria-label="Close dialog">
+    <mat-icon>close</mat-icon>
+  </button>
+</div>
+
+<mat-dialog-content class="custom-scrollbar">
+  <form [formGroup]="form" class="apply-leave-form" autocomplete="off">
+
+    <!-- Global Error -->
+    <div class="form-error-banner" *ngIf="errorMessage()">
+      <mat-icon>error_outline</mat-icon>
+      <span>{{ errorMessage() }}</span>
+    </div>
+
+    <!-- Employee Dropdown for Create Mode Admin -->
+    <mat-form-field appearance="outline" class="full-width" *ngIf="isCreateMode() && !isEmployeeRole()">
+      <mat-label>Employee</mat-label>
+      <mat-select formControlName="employeeId">
+        <mat-option value="">— Select Employee —</mat-option>
+        <mat-option *ngFor="let emp of data.employees" [value]="emp.id">
+          {{ emp.first_name }} {{ emp.last_name }} ({{ emp.employee_code }})
+        </mat-option>
+      </mat-select>
+      <mat-error *ngIf="isFieldInvalid('employeeId')">
+        {{ getFieldError('employeeId') }}
+      </mat-error>
+    </mat-form-field>
+
+    <!-- Profile Card for Selected Employee -->
+    <div class="profile-card" *ngIf="form.get('employeeId')?.value">
+      <div class="avatar-circle">
+        {{ getInitials(form.get('employeeId')?.value) }}
+      </div>
+      <div class="profile-info">
+        <h4 class="emp-name">{{ getEmployeeName(form.get('employeeId')?.value) }}</h4>
+        <span class="emp-role">{{ getEmployeeRole(form.get('employeeId')?.value) }}</span>
+      </div>
+    </div>
+
+    <!-- Leave Type -->
+    <mat-form-field appearance="outline" class="full-width" *ngIf="isCreateMode() && !isEmployeeRole()">
+      <mat-label>Leave Type</mat-label>
+      <mat-select formControlName="leaveType">
+        <mat-option value="PAID_LEAVE">Standard Paid Leave (Auto-allocated)</mat-option>
+        <mat-option value="COMP_OFF">Compensatory Off (Comp-Off)</mat-option>
+      </mat-select>
+    </mat-form-field>
+
+    <!-- Dates -->
+    <div class="date-row">
+      <mat-form-field appearance="outline" class="date-field">
+        <mat-label>From Date</mat-label>
+        <input matInput [matDatepicker]="fromPicker" formControlName="fromDate" readonly>
+        <mat-datepicker-toggle matIconSuffix [for]="fromPicker"></mat-datepicker-toggle>
+        <mat-datepicker #fromPicker></mat-datepicker>
+        <mat-error *ngIf="isFieldInvalid('fromDate')">
+          {{ getFieldError('fromDate') }}
+        </mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" class="date-field">
+        <mat-label>To Date</mat-label>
+        <input matInput [matDatepicker]="toPicker" formControlName="toDate" readonly>
+        <mat-datepicker-toggle matIconSuffix [for]="toPicker"></mat-datepicker-toggle>
+        <mat-datepicker #toPicker></mat-datepicker>
+        <mat-error *ngIf="isFieldInvalid('toDate')">
+          {{ getFieldError('toDate') }}
+        </mat-error>
+      </mat-form-field>
+    </div>
+
+    <!-- End-before-start error -->
+    <div class="cross-field-error" *ngIf="hasEndBeforeStartError()">
+      <mat-icon>warning</mat-icon>
+      End date cannot be before start date.
+    </div>
+    
+    <!-- Total Days Indicator -->
+    <div class="total-days-indicator" *ngIf="totalDays() > 0">
+      <mat-icon>event_available</mat-icon>
+      <span>Total duration: <strong>{{ totalDays() }} {{ totalDays() === 1 ? 'day' : 'days' }}</strong></span>
+    </div>
+
+    <!-- Emergency Leave Toggle -->
+    <div class="emergency-wrapper" *ngIf="isCreateMode()">
+      <div class="emergency-toggle">
+        <mat-checkbox formControlName="isEmergency" color="primary">
+          <span class="emergency-label">Apply as Emergency Leave</span>
+          <mat-icon class="info-icon" matTooltip="Emergency leave can be applied on the same day with valid reason.">info_outline</mat-icon>
+        </mat-checkbox>
+      </div>
+      <span class="emergency-subtext">Emergency leave can be applied on the same day with a valid reason.</span>
+    </div>
+
+    <!-- Reason -->
+    <mat-form-field appearance="outline" class="full-width reason-field">
+      <mat-label>Reason</mat-label>
+      <textarea
+        matInput
+        formControlName="reason"
+        rows="4"
+        placeholder="Enter reason for leave..."
+        [attr.maxlength]="FORM_VALIDATION.MAX_REASON_LENGTH">
+      </textarea>
+      <mat-hint align="end">
+        {{ form.get('reason')?.value?.length || 0 }} / {{ FORM_VALIDATION.MAX_REASON_LENGTH }}
+      </mat-hint>
+      <mat-error *ngIf="isFieldInvalid('reason')">
+        {{ getFieldError('reason') }}
+      </mat-error>
+    </mat-form-field>
+
+    <!-- Info Banner -->
+    <div class="info-banner" *ngIf="isCreateMode()">
+      <mat-icon>info</mat-icon>
+      <p><strong>Note:</strong> Paid/Unpaid leave will be auto-allocated based on your available balance and company policy.</p>
+    </div>
+
+  </form>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end" class="dialog-footer">
+  <button mat-button class="cancel-btn" type="button" (click)="onCancel()" [disabled]="isSaving()">
+    Cancel
+  </button>
+  <button
+    mat-raised-button
+    color="primary"
+    class="submit-btn"
+    type="button"
+    (click)="onSubmit()"
+    [disabled]="isSaving()">
+    <mat-icon *ngIf="!isSaving()">send</mat-icon>
+    <mat-spinner *ngIf="isSaving()" diameter="18" class="btn-spinner"></mat-spinner>
+    <span>{{ submitLabel }}</span>
+  </button>
+</mat-dialog-actions>

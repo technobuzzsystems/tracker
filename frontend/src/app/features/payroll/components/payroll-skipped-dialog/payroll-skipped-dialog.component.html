@@ -1,0 +1,29 @@
+<h2 mat-dialog-title>Payroll Processing Complete</h2>
+
+<mat-dialog-content>
+  <p>The payroll has been processed successfully.</p>
+  
+  <div *ngIf="data.skippedEmployees && data.skippedEmployees.length > 0" class="skipped-section">
+    <div class="skipped-header">
+      <mat-icon color="warn">warning</mat-icon>
+      <h3>Skipped Employees ({{ data.skippedEmployees.length }})</h3>
+    </div>
+    <p class="skipped-desc">The following employees were skipped during processing and their payroll was not generated:</p>
+    
+    <div class="skipped-list">
+      <div class="skipped-item" *ngFor="let emp of data.skippedEmployees">
+        <div class="skipped-item-details">
+          <strong>{{ emp.employeeCode || 'Unknown Code' }}</strong>
+          <span *ngIf="emp.employeeName" class="emp-name">- {{ emp.employeeName }}</span>
+        </div>
+        <div class="skipped-item-reason">
+          {{ emp.reason }}
+        </div>
+      </div>
+    </div>
+  </div>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-flat-button color="primary" mat-dialog-close>Close</button>
+</mat-dialog-actions>

@@ -1,0 +1,166 @@
+.employee-form {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  width: 100%;
+  font-family: 'Inter', sans-serif;
+  
+  .premium-card {
+    background: rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(12px);
+    border-radius: 20px;
+    box-shadow: 0 10px 30px -10px rgba(79, 70, 229, 0.1), 0 4px 6px -4px rgba(0,0,0,0.05);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    overflow: hidden;
+    position: relative;
+    transition: all 0.3s ease;
+
+    /* A subtle glossy shine effect at the top */
+    &::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0; height: 1px;
+      background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,1) 50%, rgba(255,255,255,0) 100%);
+      opacity: 0.8;
+    }
+  }
+
+  .section-header {
+    padding: 24px 32px 16px;
+    border-bottom: 1px solid rgba(226, 232, 240, 0.6);
+    background: linear-gradient(to right, rgba(248,250,252,0.8), rgba(255,255,255,0));
+
+    @media (max-width: 768px) {
+      padding: 16px 18px 12px;
+    }
+    
+    .section-title {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 600;
+      color: #1e293b;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+
+      &::before {
+        content: '';
+        display: block;
+        width: 4px;
+        height: 18px;
+        background: linear-gradient(135deg, #4f46e5, #ec4899);
+        border-radius: 4px;
+      }
+    }
+  }
+
+  &__grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 20px 32px;
+    padding: 32px;
+
+    @media (max-width: 768px) {
+      grid-template-columns: 1fr;
+      gap: 10px;
+      padding: 16px 16px 12px;
+    }
+    
+    /* Make Material Inputs Pill-shaped & Glossy */
+    mat-form-field {
+      width: 100%;
+      
+      ::ng-deep .mdc-text-field--outlined {
+        --mdc-outlined-text-field-container-shape: 16px;
+        --mdc-outlined-text-field-outline-color: rgba(203, 213, 225, 0.8);
+        --mdc-outlined-text-field-focus-outline-color: #4f46e5;
+        --mdc-outlined-text-field-hover-outline-color: #94a3b8;
+      }
+
+      /* Force border radius if custom properties fail */
+      ::ng-deep .mdc-notched-outline {
+        .mdc-notched-outline__leading {
+          border-radius: 16px 0 0 16px !important;
+          border-color: inherit;
+        }
+        .mdc-notched-outline__notch {
+          border-color: inherit;
+        }
+        .mdc-notched-outline__trailing {
+          border-radius: 0 16px 16px 0 !important;
+          border-color: inherit;
+        }
+      }
+
+      /* Subtle background fill for inputs */
+      ::ng-deep .mdc-text-field--outlined:not(.mdc-text-field--disabled) {
+        background-color: rgba(248, 250, 252, 0.6);
+        transition: background-color 0.2s ease;
+      }
+      
+      ::ng-deep .mdc-text-field--focused:not(.mdc-text-field--disabled) {
+        background-color: #ffffff;
+        box-shadow: 0 4px 12px rgba(79, 70, 229, 0.08);
+      }
+    }
+
+    .full-width {
+      grid-column: 1 / -1;
+    }
+  }
+
+  &__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 16px;
+    padding: 24px 0;
+
+    @media (max-width: 600px) {
+      flex-direction: column-reverse;
+      gap: 10px;
+      padding: 12px 4px 24px;
+
+      button {
+        width: 100%;
+      }
+    }
+
+    button {
+      min-width: 140px;
+      padding: 0 24px;
+      height: 48px;
+      border-radius: 24px; /* Pill shape */
+      font-weight: 600;
+      font-size: 0.95rem;
+      letter-spacing: 0.3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      
+      &.mat-mdc-unelevated-button {
+        background: linear-gradient(135deg, #4f46e5 0%, #ec4899 100%);
+        color: white;
+        border: none;
+        box-shadow: 0 4px 12px rgba(79, 70, 229, 0.4);
+        transition: all 0.2s ease;
+        
+        &:hover:not([disabled]) {
+          transform: translateY(-2px);
+          box-shadow: 0 8px 20px rgba(236, 72, 153, 0.4);
+        }
+      }
+      
+      &.mat-mdc-outlined-button {
+        border-color: #cbd5e1;
+        color: #475569;
+        
+        &:hover:not([disabled]) {
+          background: #f1f5f9;
+          color: #1e293b;
+          border-color: #94a3b8;
+        }
+      }
+    }
+  }
+}

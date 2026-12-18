@@ -1,0 +1,685 @@
+<div class="perf-dashboard-container">
+
+
+  <!-- Company Admin Dashboard -->
+  <ng-container *ngIf="userRole === 'COMPANY_ADMIN' || userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'">
+    
+    <!-- Custom Header -->
+    <div class="custom-dashboard-header">
+      <div class="header-content">
+        <div class="title-with-icon">
+          <div class="icon-box"><i class="bi bi-graph-up-arrow"></i></div>
+          <h1>Performance Management</h1>
+        </div>
+        <div class="breadcrumb">
+          <i class="bi bi-house-door"></i> Home <i class="bi bi-chevron-right separator"></i> Performance
+        </div>
+      </div>
+      <div class="header-illustration">
+        <img src="assets/images/performance_header_illustration.jpg" alt="Performance">
+      </div>
+    </div>
+
+    <!-- Stat Cards -->
+    <div class="stats-grid premium-stats">
+      <div class="stat-card">
+        <div class="stat-icon-wrap blue-bg"><i class="bi bi-people-fill"></i></div>
+        <div class="stat-info">
+          <span class="stat-label">Total Employees</span>
+          <div class="stat-value-row">
+             <h2>{{ dashboardData?.totalEmployees || 0 }}</h2>
+             <span class="stat-trend">—</span>
+          </div>
+          <span class="stat-sub">In System</span>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon-wrap green-bg"><i class="bi bi-eye-fill"></i></div>
+        <div class="stat-info">
+          <span class="stat-label">Reviewed</span>
+          <div class="stat-value-row">
+             <h2>{{ dashboardData?.reviewedEmployees || 0 }}</h2>
+             <span class="stat-trend">—</span>
+          </div>
+          <span class="stat-sub">This Cycle</span>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon-wrap orange-bg"><i class="bi bi-hourglass-split"></i></div>
+        <div class="stat-info">
+          <span class="stat-label">Pending</span>
+          <div class="stat-value-row">
+             <h2>{{ dashboardData?.pendingReviews || 0 }}</h2>
+             <span class="stat-trend">—</span>
+          </div>
+          <span class="stat-sub">Awaiting Review</span>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon-wrap purple-bg"><i class="bi bi-star-fill"></i></div>
+        <div class="stat-info">
+          <span class="stat-label">Avg Rating</span>
+          <div class="stat-value-row">
+             <h2>{{ (dashboardData?.averageRating || 0) | number:'1.1-1' }}</h2>
+             <span class="stat-trend">—</span>
+          </div>
+          <span class="stat-sub">Out of 5</span>
+        </div>
+      </div>
+    </div>
+    
+    <!-- 2 Column Layout for Cycles and KPIs -->
+    <div class="two-col-grid">
+      <!-- Active Cycles -->
+      <div class="panel-card">
+        <div class="panel-header">
+          <h3>Active Cycles</h3>
+          <button class="btn btn-outline-primary btn-sm" (click)="toggleCreateCycle()" *ngIf="cycles.length > 0 && !showCreateCycleForm">
+             <i class="bi bi-plus"></i> Create Cycle
+          </button>
+        </div>
+        
+        <div class="panel-body">
+          <div class="table-responsive" *ngIf="cycles.length > 0 && !showCreateCycleForm">
+            <table class="minimal-table mobile-card-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Start Date</th>
+                  <th>End Date</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let cycle of cycles">
+                  <td data-label="Name"><strong>{{ cycle.name }}</strong></td>
+                  <td data-label="Start Date">{{ cycle.start_date | date }}</td>
+                  <td data-label="End Date">{{ cycle.end_date | date }}</td>
+                  <td data-label="Status"><span class="badge" [ngClass]="cycle.status.toLowerCase()">{{ cycle.status }}</span></td>
+                  <td data-label="Actions"><button class="btn btn-sm btn-light">Manage</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Empty State -->
+          <div class="empty-state-visual" *ngIf="cycles.length === 0 && !showCreateCycleForm">
+            <img src="assets/images/no_cycles_illustration.jpg" alt="No cycles">
+            <h4>No performance cycles found</h4>
+            <p>Create a new performance cycle to get started.</p>
+            <button class="btn btn-primary mt-3" (click)="toggleCreateCycle()">Create New Cycle</button>
+          </div>
+
+          <!-- Create Form -->
+          <div class="form-container" *ngIf="showCreateCycleForm">
+            <h4>Create New Cycle</h4>
+            <form (ngSubmit)="createCycle()">
+              <div class="row">
+                <div class="col-md-12 mb-3">
+                  <label>Cycle Name</label>
+                  <input type="text" class="form-control" name="name" [(ngModel)]="newCycle.name" required>
+                </div>
+                <div class="col-md-6 mb-3">
+                  <label>Start Date</label>
+                  <input type="date" class="form-control" name="startDate" [(ngModel)]="newCycle.startDate" required>
+                </div>
+                <div class="col-md-6 mb-3">
+                  <label>End Date</label>
+                  <input type="date" class="form-control" name="endDate" [(ngModel)]="newCycle.endDate" required>
+                </div>
+              </div>
+              <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Save</button>
+                <button type="button" class="btn btn-light" (click)="toggleCreateCycle()">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- Performance KPIs -->
+      <div class="panel-card">
+        <div class="panel-header">
+          <h3>Performance KPIs</h3>
+          <div class="header-actions">
+            <button class="btn btn-outline-primary btn-sm me-2" *ngIf="!showAssignKPIForm && kpis.length > 0" (click)="toggleAssignKPI()">Assign KPIs</button>
+            <button class="btn btn-primary btn-sm" *ngIf="!showCreateKPIForm && kpis.length > 0" (click)="toggleCreateKPI()">Create KPI</button>
+          </div>
+        </div>
+        
+        <div class="panel-body">
+          <div class="table-responsive" *ngIf="kpis.length > 0 && !showCreateKPIForm && !showAssignKPIForm">
+            <table class="minimal-table mobile-card-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Weight</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let kpi of kpis">
+                  <td data-label="Name"><strong>{{ kpi.name }}</strong></td>
+                  <td data-label="Weight">{{ kpi.weight }}%</td>
+                  <td data-label="Description">{{ kpi.description }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Empty State -->
+          <div class="empty-state-visual" *ngIf="kpis.length === 0 && !showCreateKPIForm && !showAssignKPIForm">
+            <img src="assets/images/no_kpis_illustration.jpg" alt="No KPIs">
+            <h4>No KPIs found</h4>
+            <p>Assign or create KPIs to track performance.</p>
+            <div class="mt-3 d-flex gap-2 justify-content-center">
+              <button class="btn btn-primary" (click)="toggleCreateKPI()">Create KPI</button>
+            </div>
+          </div>
+
+          <!-- Create KPI Form -->
+          <div class="form-container" *ngIf="showCreateKPIForm">
+            <h4>Create New KPI</h4>
+            <form (ngSubmit)="createKPI()">
+              <div class="row">
+                <div class="col-md-6 mb-3">
+                  <label>KPI Name</label>
+                  <input type="text" class="form-control" name="kpiname" [(ngModel)]="newKPI.name" required>
+                </div>
+                <div class="col-md-6 mb-3">
+                  <label>Weight (%)</label>
+                  <input type="number" class="form-control" name="weight" [(ngModel)]="newKPI.weight" required>
+                </div>
+                <div class="col-md-12 mb-3">
+                  <label>Description</label>
+                  <input type="text" class="form-control" name="description" [(ngModel)]="newKPI.description" required>
+                </div>
+              </div>
+              <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Save</button>
+                <button type="button" class="btn btn-light" (click)="toggleCreateKPI()">Cancel</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Assign KPI Form -->
+          <div class="form-container" *ngIf="showAssignKPIForm">
+            <h4>Assign KPIs</h4>
+            <form (ngSubmit)="assignKPIs()">
+              <div class="row">
+                <div class="col-md-12 mb-3">
+                  <label>Employee ID</label>
+                  <input type="text" class="form-control" name="empId" [(ngModel)]="assignData.employeeId" placeholder="UUID format" required>
+                </div>
+                <div class="col-md-12 mb-3">
+                  <label>Cycle</label>
+                  <select class="form-control" name="cycleId" [(ngModel)]="assignData.cycleId" required>
+                    <option value="">-- Select Cycle --</option>
+                    <option *ngFor="let cycle of cycles" [value]="cycle.id">{{cycle.name}}</option>
+                  </select>
+                </div>
+                <div class="col-md-12 mb-3">
+                  <label>Select KPIs</label>
+                  <select class="form-control" multiple name="kpiIds" [(ngModel)]="assignData.kpiIds" required style="height: 100px;">
+                    <option *ngFor="let kpi of kpis" [value]="kpi.id">{{kpi.name}} ({{kpi.weight}}%)</option>
+                  </select>
+                  <small class="text-muted">Hold CTRL to select multiple</small>
+                </div>
+              </div>
+              <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Assign</button>
+                <button type="button" class="btn btn-light" (click)="toggleAssignKPI()">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pending Final Approvals -->
+    <div class="panel-card full-width mt-4">
+      <div class="panel-header">
+        <h3>Pending Final Approvals</h3>
+      </div>
+      <div class="panel-body p-0">
+        <div class="table-responsive">
+          <table class="minimal-table accent-header mobile-card-table">
+            <thead>
+              <tr>
+                <th>EMP CODE</th>
+                <th>NAME</th>
+                <th>BRANCH RATING</th>
+                <th>STATUS</th>
+                <th>ACTION</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let rev of pendingCompanyReviews">
+                <td data-label="Emp Code">{{ rev.emp_code }}</td>
+                <td data-label="Name"><strong>{{ rev.first_name }} {{ rev.last_name }}</strong></td>
+                <td data-label="Branch Rating">{{ rev.branch_rating | number:'1.1-1' }}</td>
+                <td data-label="Status"><span class="badge bg-warning text-dark">{{ rev.status }}</span></td>
+                <td data-label="Action">
+                  <button class="btn btn-sm btn-primary" (click)="openFinalReviewModal(rev)">Approve / Payroll</button>
+                </td>
+              </tr>
+              <tr *ngIf="pendingCompanyReviews.length === 0">
+                <td colspan="5">
+                   <div class="empty-state-visual small">
+                      <img src="assets/images/no_approvals_illustration.jpg" alt="No Approvals">
+                      <p>No pending approvals at this time.</p>
+                   </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Final Review Modal Overlay (Unchanged Logic, updated style class) -->
+    <div class="modal-overlay" *ngIf="selectedFinalReviewEmployee">
+      <div class="modal-content-card card p-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h4>Final Approval & Payroll: {{ selectedFinalReviewEmployee.first_name }} {{ selectedFinalReviewEmployee.last_name }}</h4>
+          <button type="button" class="btn-close" (click)="closeFinalReviewModal()"></button>
+        </div>
+        
+        <div class="alert alert-info">
+          <strong>Branch Admin Rating:</strong> {{ selectedFinalReviewEmployee.branch_rating | number:'1.1-1' }} / 5.0
+        </div>
+
+        <form (ngSubmit)="submitFinalReview()">
+          <div class="row mb-3">
+            <div class="col-md-6">
+              <label>Final Rating (1-5)</label>
+              <input type="number" class="form-control" name="finalRating" [(ngModel)]="finalReviewData.finalRating" min="1" max="5" step="0.1" required>
+            </div>
+            <div class="col-md-6">
+              <label>Status</label>
+              <select class="form-control" name="status" [(ngModel)]="finalReviewData.status" required>
+                <option value="APPROVED">Approve (Finalize)</option>
+                <option value="REJECTED">Reject / Return</option>
+              </select>
+            </div>
+          </div>
+          
+          <h5 class="mt-4 border-bottom pb-2">Payroll Recommendations</h5>
+          <div class="row mb-3 mt-3">
+            <div class="col-md-4">
+              <label>Salary Increment (%)</label>
+              <div class="input-group">
+                <input type="number" class="form-control" name="increment" [(ngModel)]="finalReviewData.increment" min="0">
+                <span class="input-group-text">%</span>
+              </div>
+            </div>
+            <div class="col-md-4">
+              <label>Bonus Amount</label>
+              <div class="input-group">
+                <span class="input-group-text">$</span>
+                <input type="number" class="form-control" name="bonus" [(ngModel)]="finalReviewData.bonus" min="0">
+              </div>
+            </div>
+            <div class="col-md-4">
+              <label>Promote To (Title)</label>
+              <input type="text" class="form-control" name="promotion" [(ngModel)]="finalReviewData.promotion" placeholder="e.g. Senior Dev">
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-end mt-4">
+            <button type="button" class="btn btn-light me-2" (click)="closeFinalReviewModal()">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save & Approve</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- Branch Admin Dashboard -->
+  <ng-container *ngIf="userRole === 'BRANCH_ADMIN'">
+    <app-page-header
+      title="Branch Performance Management"
+      icon="insights"
+      [breadcrumbs]="[{ label: 'Home', route: '/', icon: 'home' }, { label: 'Performance' }]">
+    </app-page-header>
+    <div class="stats-grid branch-stats">
+      <div class="stat-card green">
+        <i class="bi bi-check-circle"></i>
+        <div class="stat-content">
+          <h3>Branch Reviewed</h3>
+          <p class="value">{{ dashboardData?.reviewedEmployees || 0 }}</p>
+        </div>
+      </div>
+      <div class="stat-card orange">
+        <i class="bi bi-hourglass"></i>
+        <div class="stat-content">
+          <h3>Pending Reviews</h3>
+          <p class="value">{{ dashboardData?.pendingReviews || 0 }}</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="content-section">
+      <h2>My Branch Employees</h2>
+      <div class="table-container table-responsive">
+        <table class="mobile-card-table">
+          <thead>
+            <tr>
+              <th>Emp Code</th>
+              <th>Name</th>
+              <th>Rating</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let emp of employees">
+              <td data-label="Emp Code">{{ emp.emp_code }}</td>
+              <td data-label="Name"><strong>{{ emp.first_name }} {{ emp.last_name }}</strong></td>
+              <td data-label="Rating">{{ emp.branch_rating || '-' }}</td>
+              <td data-label="Status"><span class="badge" [ngClass]="(emp.status || 'PENDING').toLowerCase()">{{ emp.status || 'PENDING' }}</span></td>
+              <td data-label="Action">
+                <button class="btn btn-sm btn-success" *ngIf="emp.status === 'PENDING_BRANCH_REVIEW'" (click)="evaluateEmployee(emp)">Evaluate</button>
+                <button class="btn btn-sm btn-secondary" *ngIf="emp.status !== 'PENDING_BRANCH_REVIEW'" (click)="viewEmployee(emp)">View</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      
+      <!-- Branch Evaluation Details Modal -->
+      <div class="modal-overlay" *ngIf="selectedEmployeePerformance">
+        <div class="modal-content-card card p-4">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h4>Evaluate {{ selectedEmployeeName }}</h4>
+            <button type="button" class="btn-close" (click)="cancelEvaluation()"></button>
+          </div>
+          
+          <div class="row mb-4">
+            <div class="col-md-6">
+              <h5>Self Review - Achievements</h5>
+              <p class="text-muted border p-2 bg-light rounded" style="min-height: 80px;">{{ selectedEmployeePerformance.selfReview?.achievements || 'Not Provided' }}</p>
+            </div>
+            <div class="col-md-6">
+              <h5>Self Review - Challenges</h5>
+              <p class="text-muted border p-2 bg-light rounded" style="min-height: 80px;">{{ selectedEmployeePerformance.selfReview?.challenges || 'Not Provided' }}</p>
+            </div>
+          </div>
+
+          <h5>KPI Evaluation</h5>
+          <form (ngSubmit)="submitBranchReview()">
+            <div class="table-container mb-4" style="max-height: 300px; overflow-y: auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>KPI</th>
+                    <th>Weight</th>
+                    <th>Description</th>
+                    <th style="width: 150px;">Rating (1-5)</th>
+                    <th>Comments</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr *ngFor="let kpi of selectedEmployeePerformance.kpis; let i = index">
+                    <td>{{ kpi.name }}</td>
+                    <td>{{ kpi.weight }}%</td>
+                    <td>{{ kpi.description }}</td>
+                    <td>
+                      <input type="number" class="form-control" name="rating_{{i}}" [(ngModel)]="branchReviewData.kpiRatings[i].rating" min="1" max="5" required>
+                    </td>
+                    <td>
+                      <input type="text" class="form-control" name="comments_{{i}}" [(ngModel)]="branchReviewData.kpiRatings[i].comments">
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="row align-items-center mb-4">
+              <div class="col-md-4">
+                <label class="fw-bold">Overall Branch Rating (1-5)</label>
+                <input type="number" class="form-control mt-1" name="branchRating" [(ngModel)]="branchReviewData.branchRating" min="1" max="5" required>
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-end">
+              <button type="button" class="btn btn-secondary me-2" (click)="cancelEvaluation()">Cancel</button>
+              <button type="submit" class="btn btn-success">Submit Evaluation</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+    </div>
+  </ng-container>
+
+  <!-- Employee Dashboard -->
+  <ng-container *ngIf="userRole === 'EMPLOYEE'">
+    <div class="premium-ess-perf-container">
+      
+      <!-- Performance Overview Banner -->
+      <div class="perf-overview-premium-card">
+         <div class="perf-overview-top">
+            <div class="overview-title-sec">
+               <div class="star-icon-box"><i class="fas fa-star"></i></div>
+               <div class="overview-title-text">
+                  <h2>Performance Overview</h2>
+                  <p>Track your goals, progress, and achievements</p>
+               </div>
+            </div>
+            <div class="overview-cycle-sec">
+               <div class="cycle-pill">
+                  <span class="cycle-name">Monthly Appraisal August 2026</span>
+                  <span class="cycle-due">Due: Jul 31, 2026</span>
+               </div>
+            </div>
+         </div>
+         <div class="perf-overview-bottom">
+            <div class="self-review-info">
+               <div class="trend-icon"><i class="fas fa-arrow-trend-up"></i></div>
+               <div class="sr-text">
+                   <h4>Self Review Pending</h4>
+                   <p>Please complete your self review for this cycle.</p>
+               </div>
+            </div>
+            <div class="self-review-action">
+               <button class="btn btn-white-pill" (click)="toggleSelfReview()">Submit Self Review &rarr;</button>
+            </div>
+         </div>
+      </div>
+
+      <!-- Self Review Form Overlay (Kept logic but hidden by default) -->
+      <div class="self-review-section mt-4" *ngIf="showSelfReviewForm">
+        <div class="modern-card p-4 bg-white rounded shadow-sm">
+          <div class="d-flex align-items-center mb-3">
+             <i class="fas fa-file-signature text-primary fs-4 me-2"></i>
+             <h3 class="m-0">Self-Appraisal Form</h3>
+          </div>
+          <form (ngSubmit)="submitSelfReview()" class="review-form">
+            <div class="row">
+               <div class="col-md-6 mb-3">
+                  <label class="fw-bold"><i class="fas fa-trophy text-warning"></i> Key Achievements</label>
+                  <textarea class="form-control" rows="3" name="achievements" [(ngModel)]="selfReviewData.achievements" required></textarea>
+               </div>
+               <div class="col-md-6 mb-3">
+                  <label class="fw-bold"><i class="fas fa-exclamation-triangle text-danger"></i> Challenges</label>
+                  <textarea class="form-control" rows="3" name="challenges" [(ngModel)]="selfReviewData.challenges" required></textarea>
+               </div>
+               <div class="col-md-12 mb-3">
+                  <label class="fw-bold"><i class="fas fa-bullseye text-success"></i> Future Goals</label>
+                  <textarea class="form-control" rows="2" name="futureGoals" [(ngModel)]="selfReviewData.futureGoals"></textarea>
+               </div>
+            </div>
+            <div class="d-flex justify-content-end gap-2">
+               <button type="button" class="btn btn-light" (click)="toggleSelfReview()">Cancel</button>
+               <button type="submit" class="btn btn-primary">Submit Review</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- KPIs Section -->
+      <div class="kpis-section">
+         <div class="section-heading-premium">
+            <div class="heading-left">
+               <h3>Your KPIs</h3>
+               <p>Track your key performance indicators and progress.</p>
+            </div>
+            <div class="heading-right">
+               <button class="btn btn-purple-soft"><i class="fas fa-chart-line"></i> 2 Active KPIs</button>
+            </div>
+         </div>
+         
+         <div class="kpi-cards-grid">
+            <!-- Card 1 -->
+            <div class="kpi-premium-card">
+               <div class="kpi-card-top">
+                  <div class="kpi-icon blue"><i class="fas fa-calendar-check"></i></div>
+                  <div class="kpi-info">
+                     <h4>Attendance</h4>
+                     <p>Ensures regularity and punctuality</p>
+                  </div>
+                  <div class="kpi-badge yellow">70.00%</div>
+               </div>
+               <div class="kpi-card-bottom">
+                  <div class="kpi-progress-bar">
+                     <div class="progress-fill" style="width: 70%"></div>
+                  </div>
+                  <div class="kpi-progress-labels">
+                     <span>Progress</span>
+                     <span>Weight: 70.00%</span>
+                  </div>
+               </div>
+            </div>
+            
+            <!-- Card 2 -->
+            <div class="kpi-premium-card">
+               <div class="kpi-card-top">
+                  <div class="kpi-icon purple"><i class="fas fa-bullseye"></i></div>
+                  <div class="kpi-info">
+                     <h4>Performance</h4>
+                     <p>Task completed on time with quality</p>
+                  </div>
+                  <div class="kpi-badge yellow">60.00%</div>
+               </div>
+               <div class="kpi-card-bottom">
+                  <div class="kpi-progress-bar">
+                     <div class="progress-fill" style="width: 60%"></div>
+                  </div>
+                  <div class="kpi-progress-labels">
+                     <span>Progress</span>
+                     <span>Weight: 60.00%</span>
+                  </div>
+               </div>
+            </div>
+         </div>
+      </div>
+
+      <!-- Bottom Grid (Cycle & Summary) -->
+      <div class="bottom-grid-premium">
+         <!-- Performance Cycle -->
+         <div class="panel-premium-card">
+            <h3 class="panel-title">Performance Cycle</h3>
+            <div class="stepper-horizontal">
+               <div class="step completed">
+                  <div class="step-icon"><i class="fas fa-check"></i></div>
+                  <div class="step-line"></div>
+                  <div class="step-content">
+                     <h4>Goal Setting</h4>
+                     <span class="date">May 01, 2026</span>
+                     <span class="status-badge green">Completed</span>
+                  </div>
+               </div>
+               <div class="step completed">
+                  <div class="step-icon"><i class="fas fa-check"></i></div>
+                  <div class="step-line"></div>
+                  <div class="step-content">
+                     <h4>Mid Review</h4>
+                     <span class="date">Jun 15, 2026</span>
+                     <span class="status-badge green">Completed</span>
+                  </div>
+               </div>
+               <div class="step active">
+                  <div class="step-icon"><div class="dot"></div></div>
+                  <div class="step-line pending"></div>
+                  <div class="step-content">
+                     <h4>Self Review</h4>
+                     <span class="status-text blue">In Progress</span>
+                     <span class="status-badge purple-light">Due: Jul 31, 2026</span>
+                  </div>
+               </div>
+               <div class="step pending">
+                  <div class="step-icon"></div>
+                  <div class="step-content">
+                     <h4>Final Review</h4>
+                     <span class="status-text gray">Pending</span>
+                     <span class="date">Aug 15, 2026</span>
+                  </div>
+               </div>
+            </div>
+         </div>
+         
+         <!-- Summary -->
+         <div class="panel-premium-card summary-card">
+            <h3 class="panel-title">Summary</h3>
+            <div class="summary-list">
+               <div class="summary-item">
+                  <div class="sum-left"><i class="fas fa-clipboard-list text-indigo opacity-75"></i> Goals Assigned</div>
+                  <div class="sum-right">4</div>
+               </div>
+               <div class="summary-item">
+                  <div class="sum-left"><i class="fas fa-check-square text-primary opacity-75"></i> Goals Completed</div>
+                  <div class="sum-right">2</div>
+               </div>
+               <div class="summary-item">
+                  <div class="sum-left"><i class="fas fa-chart-line text-success opacity-75"></i> Overall Progress</div>
+                  <div class="sum-right text-success fw-bold">65%</div>
+               </div>
+               <div class="summary-item">
+                  <div class="sum-left"><i class="fas fa-calendar-alt text-secondary opacity-75"></i> Last Updated</div>
+                  <div class="sum-right">Jun 20, 2026</div>
+               </div>
+            </div>
+         </div>
+      </div>
+
+      <!-- Recent Feedback -->
+      <div class="feedback-section">
+         <div class="section-heading-premium">
+            <div class="heading-left">
+               <h3>Recent Feedback</h3>
+               <p>Feedback and notes from your manager.</p>
+            </div>
+         </div>
+         
+         <div class="feedback-card mb-3" *ngFor="let fb of getFeedbackList()">
+            <div class="fb-header">
+               <div class="feedback-card-left">
+                  <div class="fb-avatar">BM</div>
+                  <div class="fb-info">
+                     <h4>Branch Manager</h4>
+                     <span>Evaluator</span>
+                  </div>
+                  <div class="fb-badge">KPI: {{ fb.name }}</div>
+               </div>
+               <div class="feedback-card-right">
+                  <span class="fb-date" *ngIf="myGoals?.performance?.branch_review_submitted_at">
+                     {{ myGoals.performance.branch_review_submitted_at | date }}
+                  </span>
+               </div>
+            </div>
+            <div class="feedback-content">
+               {{ fb.branch_admin_comments }}
+            </div>
+         </div>
+
+         <div class="empty-state p-4 text-center text-muted" *ngIf="getFeedbackList().length === 0">
+            <i class="fas fa-comment-slash fs-2 mb-2"></i>
+            <p>No recent feedback available for this cycle.</p>
+         </div>
+      </div>
+
+    </div>
+  </ng-container>
+</div>

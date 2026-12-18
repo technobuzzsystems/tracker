@@ -1,0 +1,55 @@
+<div class="att-time-picker" [formGroup]="form">
+  <label class="att-time-picker__label">
+    <mat-icon class="att-time-picker__label-icon">schedule</mat-icon>
+    <span>{{ label() }}</span>
+    <span *ngIf="required()" class="att-time-picker__required">*</span>
+  </label>
+
+  <div class="att-time-picker__box" [class.att-time-picker__box--disabled]="disabled()">
+    <!-- Hour Select -->
+    <div class="att-time-picker__segment">
+      <select
+        formControlName="hour"
+        class="att-time-picker__native-select"
+        (blur)="onTouchedHandler()"
+        aria-label="Hour">
+        <option *ngFor="let h of hours" [value]="h">{{ h }}</option>
+      </select>
+      <span class="att-time-picker__sub">HR</span>
+    </div>
+
+    <span class="att-time-picker__separator">:</span>
+
+    <!-- Minute Select -->
+    <div class="att-time-picker__segment">
+      <select
+        formControlName="minute"
+        class="att-time-picker__native-select"
+        (blur)="onTouchedHandler()"
+        aria-label="Minute">
+        <option *ngFor="let m of minutes" [value]="m">{{ m }}</option>
+      </select>
+      <span class="att-time-picker__sub">MIN</span>
+    </div>
+
+    <!-- AM / PM Pill Toggle + Dropdown -->
+    <div class="att-time-picker__period-toggle" role="group" aria-label="AM or PM">
+      <button
+        type="button"
+        class="att-time-picker__period-btn"
+        [class.active]="form.get('period')?.value === 'AM'"
+        [disabled]="disabled()"
+        (click)="setPeriod('AM')">
+        AM
+      </button>
+      <button
+        type="button"
+        class="att-time-picker__period-btn"
+        [class.active]="form.get('period')?.value === 'PM'"
+        [disabled]="disabled()"
+        (click)="setPeriod('PM')">
+        PM
+      </button>
+    </div>
+  </div>
+</div>

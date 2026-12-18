@@ -1,0 +1,49 @@
+<form [formGroup]="filterForm" class="leave-filters">
+  <div class="filters-grid">
+
+    <!-- Search Box -->
+    <div class="filter-item">
+      <app-search-box
+        placeholder="Search by employee name..."
+        [value]="filterForm.get('search')?.value"
+        [debounceMs]="400"
+        (search)="onSearch($event)">
+      </app-search-box>
+    </div>
+
+    <!-- Employee Filter -->
+    <mat-form-field class="filter-item" appearance="outline">
+      <mat-label>Employee</mat-label>
+      <mat-select formControlName="employeeId">
+        <mat-option value="">All Employees</mat-option>
+        <mat-option *ngFor="let emp of employees()" [value]="emp.id">
+          {{ emp.first_name }} {{ emp.last_name }} ({{ emp.employee_code }})
+        </mat-option>
+      </mat-select>
+    </mat-form-field>
+
+    <!-- Status Filter (maps to backend ?status= param) -->
+    <mat-form-field class="filter-item" appearance="outline">
+      <mat-label>Status</mat-label>
+      <mat-select formControlName="status">
+        <mat-option value="">All Statuses</mat-option>
+        <mat-option *ngFor="let s of statusOptions" [value]="s.value">
+          {{ s.label }}
+        </mat-option>
+      </mat-select>
+    </mat-form-field>
+
+  </div>
+
+  <!-- Filter Actions -->
+  <div class="filter-actions">
+    <button mat-raised-button color="primary" type="button" (click)="onApplyFilters()">
+      <mat-icon>search</mat-icon>
+      Apply Filters
+    </button>
+    <button mat-stroked-button type="button" (click)="onReset()">
+      <mat-icon>refresh</mat-icon>
+      Reset
+    </button>
+  </div>
+</form>

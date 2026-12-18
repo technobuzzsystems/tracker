@@ -1,0 +1,147 @@
+<nav
+  *ngIf="!shouldHide()"
+  class="pagination"
+  [class.pagination--compact]="compact"
+  [class.pagination--disabled]="isDisabled()"
+  role="navigation"
+  aria-label="Pagination navigation">
+
+  <!-- ── Left: Record Summary + Page Size Selector ── -->
+  <div class="pagination__left">
+
+    <!-- Record summary label -->
+    <span
+      *ngIf="showRecordCount && !compact"
+      class="pagination__record-summary"
+      aria-live="polite"
+      aria-atomic="true"
+      data-testid="pagination-record-summary">
+      {{ recordSummaryLabel() }}
+    </span>
+
+    <!-- Page size selector -->
+    <div *ngIf="showPageSizeSelector" class="pagination__size-selector">
+      <label class="pagination__size-label" [for]="'page-size-select'">
+        Rows per page:
+      </label>
+      <mat-select
+        [id]="'page-size-select'"
+        class="pagination__size-select"
+        [value]="_pageSize()"
+        [disabled]="isDisabled()"
+        aria-label="Rows per page"
+        data-testid="pagination-size-select"
+        (valueChange)="onPageSizeChange($event)">
+        <mat-option
+          *ngFor="let opt of pageSizeOptions"
+          [value]="opt">
+          {{ opt }}
+        </mat-option>
+      </mat-select>
+    </div>
+
+  </div>
+
+  <!-- ── Center: Page Numbers (optional) ── -->
+  <div
+    *ngIf="showPageNumbers && totalPages() > 1"
+    class="pagination__page-numbers"
+    role="list"
+    aria-label="Page numbers">
+
+    <ng-container *ngFor="let item of pageNumberItems()">
+      <!-- Ellipsis item -->
+      <span
+        *ngIf="item.isEllipsis"
+        class="pagination__ellipsis"
+        aria-hidden="true">
+        ...
+      </span>
+
+      <!-- Page number button -->
+      <button
+        *ngIf="!item.isEllipsis"
+        mat-icon-button
+        class="pagination__page-btn"
+        [class.pagination__page-btn--active]="item.isActive"
+        [disabled]="isDisabled() || item.isActive"
+        [attr.aria-label]="'Go to page ' + item.label"
+        [attr.aria-current]="item.isActive ? 'page' : null"
+        [attr.data-testid]="'pagination-page-btn-' + item.label"
+        role="listitem"
+        (click)="goToPageNumber(item)">
+        {{ item.label }}
+      </button>
+    </ng-container>
+
+  </div>
+
+  <!-- ── Right: Page Indicator + Navigation Buttons ── -->
+  <div class="pagination__right">
+
+    <!-- "Page X of Y" indicator -->
+    <span
+      class="pagination__page-indicator"
+      aria-live="polite"
+      aria-atomic="true"
+      data-testid="pagination-page-indicator">
+      {{ pageIndicatorLabel() }}
+    </span>
+
+    <!-- Navigation buttons -->
+    <div class="pagination__nav-buttons" role="group" aria-label="Page navigation">
+
+      <!-- First page -->
+      <button
+        *ngIf="showFirstLastButtons"
+        mat-icon-button
+        class="pagination__nav-btn"
+        [disabled]="isFirstPage() || isDisabled()"
+        aria-label="Go to first page"
+        matTooltip="First page"
+        data-testid="pagination-first-btn"
+        (click)="goToFirst()">
+        <mat-icon>first_page</mat-icon>
+      </button>
+
+      <!-- Previous page -->
+      <button
+        mat-icon-button
+        class="pagination__nav-btn"
+        [disabled]="isFirstPage() || isDisabled()"
+        aria-label="Go to previous page"
+        matTooltip="Previous page"
+        data-testid="pagination-prev-btn"
+        (click)="goToPrevious()">
+        <mat-icon>chevron_left</mat-icon>
+      </button>
+
+      <!-- Next page -->
+      <button
+        mat-icon-button
+        class="pagination__nav-btn"
+        [disabled]="isLastPage() || isDisabled()"
+        aria-label="Go to next page"
+        matTooltip="Next page"
+        data-testid="pagination-next-btn"
+        (click)="goToNext()">
+        <mat-icon>chevron_right</mat-icon>
+      </button>
+
+      <!-- Last page -->
+      <button
+        *ngIf="showFirstLastButtons"
+        mat-icon-button
+        class="pagination__nav-btn"
+        [disabled]="isLastPage() || isDisabled()"
+        aria-label="Go to last page"
+        matTooltip="Last page"
+        data-testid="pagination-last-btn"
+        (click)="goToLast()">
+        <mat-icon>last_page</mat-icon>
+      </button>
+
+    </div>
+  </div>
+
+</nav>

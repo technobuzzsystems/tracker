@@ -1,0 +1,33 @@
+<h2 mat-dialog-title>Leave Request Details</h2>
+<mat-dialog-content>
+  <div class="detail-row"><strong>Employee:</strong> {{data.employee_name || '—'}} ({{data.employee_code || '—'}})</div>
+  <div class="detail-row" *ngIf="data.department_name"><strong>Department:</strong> {{data.department_name}}</div>
+  
+  <div class="detail-section-title">Leave Information</div>
+  <div class="detail-row"><strong>Leave Type:</strong> {{data.leave_name || '—'}} <span *ngIf="data.leave_code">({{data.leave_code}})</span></div>
+  <div class="detail-row"><strong>Total Days:</strong> {{getDaysLabel()}}</div>
+  <div class="detail-row"><strong>From Date:</strong> {{formatDate(data.from_date)}}</div>
+  <div class="detail-row"><strong>To Date:</strong> {{formatDate(data.to_date)}}</div>
+  <div class="detail-row"><strong>Reason:</strong> {{data.reason || '—'}}</div>
+  
+  <div class="detail-section-title">Timeline & Status</div>
+  <div class="detail-row" style="display: flex; align-items: center; gap: 8px;">
+    <strong>Current Status:</strong> <app-leave-status-badge [status]="data.status" size="small"></app-leave-status-badge>
+  </div>
+  <div class="detail-row"><strong>Applied Date:</strong> {{formatDateTime(data.created_at)}}</div>
+  
+  <ng-container *ngIf="data.status !== 'pending'">
+    <div class="detail-row">
+      <strong>Actioned By:</strong> 
+      {{ data.approver_name || 'System Admin' }} 
+      <span *ngIf="data.approved_by_role">({{ data.approved_by_role | titlecase }})</span>
+      <span *ngIf="!data.approved_by_role && data.is_emergency">(Emergency Leave)</span>
+    </div>
+    <div class="detail-row"><strong>Actioned Date:</strong> {{formatDateTime(data.approved_at || data.updated_at)}}</div>
+  </ng-container>
+
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-button (click)="onClose()">Close</button>
+</mat-dialog-actions>

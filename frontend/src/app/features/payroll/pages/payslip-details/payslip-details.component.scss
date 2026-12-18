@@ -1,0 +1,371 @@
+.payslip-wrapper {
+  padding: 24px;
+  background-color: #f8f9fc;
+  min-height: calc(100vh - 140px);
+  display: flex;
+  justify-content: center;
+
+  @media (max-width: 768px) {
+    padding: 8px 4px 20px;
+  }
+}
+
+.loading-overlay {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 200px;
+}
+
+.payslip-document {
+  background: #fff;
+  width: 100%;
+  max-width: 900px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  border: 1px solid #e0e0e0;
+  padding: 40px;
+  border-radius: 8px;
+  color: #1a1a1a;
+  font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+
+  @media (max-width: 768px) {
+    padding: 16px 12px;
+  }
+}
+
+/* 1. COMPANY HEADER */
+.company-header {
+  text-align: center;
+  margin-bottom: 20px;
+  
+  .company-name {
+    margin: 0 0 6px;
+    font-size: 24px;
+    font-weight: 700;
+    color: #1a3c5e;
+
+    @media (max-width: 600px) {
+      font-size: 18px;
+    }
+  }
+  
+  .company-address, .company-contact {
+    margin: 0 0 4px;
+    font-size: 13px;
+    color: #555;
+    word-break: break-word;
+
+    @media (max-width: 600px) {
+      font-size: 12px;
+    }
+  }
+  
+  .divider {
+    margin: 0 10px;
+    color: #ccc;
+
+    @media (max-width: 600px) {
+      display: none;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .company-contact span {
+      display: block;
+    }
+  }
+}
+
+.payslip-title-bar {
+  background-color: #1a3c5e;
+  padding: 10px 12px;
+  margin-top: 14px;
+  border-radius: 4px;
+  
+  h2 {
+    margin: 0;
+    color: #fff !important;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+
+    @media (max-width: 600px) {
+      font-size: 13px;
+      line-height: 1.4;
+    }
+  }
+}
+
+/* 2. EMPLOYEE DETAILS GRID */
+.employee-grid {
+  border: 1px solid #c0cfe0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 20px;
+  
+  .grid-row {
+    display: flex;
+    border-bottom: 1px solid #eaf0f7;
+    
+    @media (max-width: 600px) {
+      flex-direction: column;
+    }
+    
+    &:last-child {
+      border-bottom: none;
+    }
+  }
+  
+  .grid-col {
+    flex: 1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    font-size: 13px;
+    
+    &:first-child {
+      border-right: 1px solid #eaf0f7;
+
+      @media (max-width: 600px) {
+        border-right: none;
+        border-bottom: 1px solid #eaf0f7;
+      }
+    }
+    
+    .label {
+      color: #6b7a8d;
+      flex-shrink: 0;
+    }
+    
+    .value {
+      font-weight: 600;
+      color: #1a1a1a;
+      text-align: right;
+      word-break: break-word;
+    }
+    
+    .status-val {
+      color: #1a7c4f;
+      font-weight: 700;
+    }
+  }
+}
+
+/* 3. ATTENDANCE SUMMARY BAR */
+.attendance-bar {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  background-color: #f4f6f9;
+  border: 1px solid #c0cfe0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 20px;
+  
+  @media (max-width: 900px) {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  @media (max-width: 600px) {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  
+  .att-item {
+    padding: 10px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-right: 1px solid #dbe4f0;
+    border-bottom: 1px solid #dbe4f0;
+    font-size: 13px;
+    
+    .att-label {
+      color: #5a6b7c;
+      font-weight: 500;
+    }
+    
+    .att-value {
+      font-weight: 700;
+      color: #1a1a1a;
+    }
+  }
+}
+
+/* 4. EARNINGS & DEDUCTIONS SPLIT TABLE */
+.financial-split-table {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto auto auto;
+  border: 1px solid #c0cfe0;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 20px;
+
+  @media (max-width: 768px) {
+    display: flex;
+    flex-direction: column;
+  }
+  
+  .table-header {
+    background-color: #eef3f9;
+    padding: 10px 14px;
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 1px solid #c0cfe0;
+    font-size: 13px;
+    font-weight: 700;
+    color: #1a3c5e;
+    
+    &.earn-head {
+      border-right: 1px solid #c0cfe0;
+      @media (max-width: 768px) {
+        order: 1;
+        border-right: none;
+      }
+    }
+
+    &.ded-head {
+      @media (max-width: 768px) {
+        order: 4;
+        border-top: 2px solid #c0cfe0;
+        background-color: #fef2f2;
+        color: #991b1b;
+      }
+    }
+  }
+  
+  .table-body {
+    display: contents; /* allows children to join grid or flex container */
+  }
+  
+  .earn-col, .ded-col {
+    grid-row: 2;
+  }
+  
+  .earn-col {
+    border-right: 1px solid #c0cfe0;
+    @media (max-width: 768px) {
+      order: 2;
+      border-right: none;
+    }
+  }
+
+  .ded-col {
+    @media (max-width: 768px) {
+      order: 5;
+    }
+  }
+  
+  .table-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 9px 14px;
+    font-size: 13px;
+    color: #1a1a1a;
+    border-bottom: 1px solid #f1f5f9;
+
+    &:last-child {
+      border-bottom: none;
+    }
+
+    .td-label {
+      flex: 1;
+      line-height: 1.35;
+    }
+
+    .td-amount {
+      font-weight: 600;
+      white-space: nowrap;
+      text-align: right;
+    }
+  }
+  
+  .table-footer {
+    grid-row: 3;
+    background-color: #f4f6f9;
+    padding: 12px 14px;
+    display: flex;
+    justify-content: space-between;
+    border-top: 1px solid #c0cfe0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #1a1a1a;
+    
+    &.earn-foot {
+      border-right: 1px solid #c0cfe0;
+      @media (max-width: 768px) {
+        order: 3;
+        border-right: none;
+      }
+    }
+
+    &.ded-foot {
+      @media (max-width: 768px) {
+        order: 6;
+        background-color: #fff5f5;
+      }
+    }
+  }
+}
+
+/* 6. NET PAY HIGHLIGHT */
+.net-pay-box {
+  background: linear-gradient(135deg, #1a3c5e, #2563eb);
+  padding: 16px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #fff;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  
+  .np-label {
+    font-size: 15px;
+    font-weight: 700;
+    color: #fff;
+  }
+  
+  .np-amount {
+    font-size: 22px;
+    font-weight: 800;
+    color: #fff;
+
+    @media (max-width: 600px) {
+      font-size: 19px;
+    }
+  }
+}
+
+/* 7. AMOUNT IN WORDS */
+.amount-in-words {
+  font-size: 13px;
+  color: #1a1a1a;
+  margin-bottom: 40px;
+}
+
+/* 8. FOOTER */
+.payslip-footer {
+  text-align: center;
+  
+  hr {
+    border: none;
+    border-top: 1px solid #e0e0e0;
+    margin-bottom: 16px;
+  }
+  
+  p {
+    margin: 0 0 6px;
+    font-size: 12px;
+    color: #6b7a8d;
+  }
+  
+  .generated-on {
+    font-size: 11px;
+    color: #9aa6b4;
+  }
+}

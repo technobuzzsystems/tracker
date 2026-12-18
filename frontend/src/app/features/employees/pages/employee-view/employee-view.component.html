@@ -1,0 +1,241 @@
+<app-page-header
+  [title]="fullName"
+  icon="person"
+  [showBackButton]="true"
+  (back)="onBack()"
+  [actionButtons]="actionButtons()"
+  (action)="onAction($event)"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Employees', route: '/employees' },
+    { label: 'View' }
+  ]">
+</app-page-header>
+
+<div class="employee-view-container">
+  <app-loading-spinner *ngIf="isLoading()" message="Loading employee details..."></app-loading-spinner>
+  
+  <div *ngIf="error()" class="error-message">
+    {{ error() }}
+  </div>
+
+  <ng-container *ngIf="employee() as emp">
+    <div class="employee-view__header-status">
+      <app-employee-status-badge [status]="emp.status" size="medium"></app-employee-status-badge>
+    </div>
+
+    <div class="employee-view__cards">
+      <!-- Personal Information -->
+      <mat-card class="employee-view__card">
+        <mat-card-header>
+          <mat-card-title>Personal Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="employee-view__grid">
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">First Name</span>
+              <span class="employee-view__field-value">{{ emp.first_name }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Last Name</span>
+              <span class="employee-view__field-value">{{ emp.last_name }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Email</span>
+              <span class="employee-view__field-value">{{ emp.email }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Contact Number</span>
+              <span class="employee-view__field-value">{{ emp.contactNumber || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Date of Birth</span>
+              <span class="employee-view__field-value">{{ (emp.dateOfBirth | date:'mediumDate') || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Gender</span>
+              <span class="employee-view__field-value">{{ emp.gender || 'N/A' | titlecase }}</span>
+            </div>
+            <div class="employee-view__field" style="grid-column: 1 / -1;">
+              <span class="employee-view__field-label">Address</span>
+              <span class="employee-view__field-value">{{ emp.address || 'N/A' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Bank Details -->
+      <mat-card class="employee-view__card">
+        <mat-card-header>
+          <mat-card-title>Bank Details</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="employee-view__grid">
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Bank Name</span>
+              <span class="employee-view__field-value">{{ emp.bank_name || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Account Number</span>
+              <span class="employee-view__field-value">{{ emp.bank_account_number || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">IFSC Code</span>
+              <span class="employee-view__field-value">{{ emp.bank_ifsc || 'N/A' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Statutory Information -->
+      <mat-card class="employee-view__card">
+        <mat-card-header>
+          <mat-card-title>Statutory Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="employee-view__grid">
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">PAN Number</span>
+              <span class="employee-view__field-value">{{ emp.pan_number || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Aadhaar Number</span>
+              <span class="employee-view__field-value">{{ emp.aadhaar_number || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">PF Number</span>
+              <span class="employee-view__field-value">{{ emp.pf_number || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">ESI Number</span>
+              <span class="employee-view__field-value">{{ emp.esi_number || 'N/A' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Employment Information -->
+      <mat-card class="employee-view__card">
+        <mat-card-header>
+          <mat-card-title>Employment Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="employee-view__grid">
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Employee Code</span>
+              <span class="employee-view__field-value">{{ emp.employee_code }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Department</span>
+              <span class="employee-view__field-value">{{ emp.department_name }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Designation</span>
+              <span class="employee-view__field-value">{{ emp.designation_name }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Role</span>
+              <span class="employee-view__field-value">{{ emp.role_name }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Hire Date</span>
+              <span class="employee-view__field-value">{{ (emp.hireDate | date:'mediumDate') || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Joining Date</span>
+              <span class="employee-view__field-value">{{ (emp.joiningDate | date:'mediumDate') || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Employment Type</span>
+              <span class="employee-view__field-value">{{ emp.employmentType | titlecase }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Salary Type</span>
+              <span class="employee-view__field-value">{{ emp.salaryType | titlecase }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+      
+      <!-- System Information -->
+      <mat-card class="employee-view__card">
+        <mat-card-header>
+          <mat-card-title>System Information</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          <div class="employee-view__grid">
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Created At</span>
+              <span class="employee-view__field-value">{{ (emp.createdAt | date:'medium') || 'N/A' }}</span>
+            </div>
+            <div class="employee-view__field">
+              <span class="employee-view__field-label">Updated At</span>
+              <span class="employee-view__field-value">{{ (emp.updatedAt | date:'medium') || 'N/A' }}</span>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+
+      <!-- Salary Structure -->
+      <mat-card class="employee-view__card">
+        <mat-card-header>
+          <mat-card-title>Salary Structure</mat-card-title>
+        </mat-card-header>
+        <mat-divider></mat-divider>
+        <mat-card-content>
+          
+          <div *ngIf="salaryError()" class="error-message" style="margin-top: 16px;">
+            {{ salaryError() }}
+          </div>
+
+          <div *ngIf="salaryLoading()" class="salary-loading-state">
+            <app-loading-spinner message="Loading salary structure..."></app-loading-spinner>
+          </div>
+
+          <ng-container *ngIf="!salaryLoading() && !salaryError()">
+            <div *ngIf="!salaryStructure()" class="salary-not-assigned">
+              <mat-icon color="primary">account_balance_wallet</mat-icon>
+              <p>No salary structure is assigned to this employee yet.</p>
+              <button mat-stroked-button color="primary" (click)="onAction('assign-salary')">
+                Assign Salary Structure
+              </button>
+            </div>
+
+            <div *ngIf="salaryStructure() as salary" class="employee-view__grid">
+              <div class="employee-view__field">
+                <span class="employee-view__field-label">Basic Salary</span>
+                <span class="employee-view__field-value">{{ salary.basic | currency:'INR':'symbol':'1.0-2' }}</span>
+              </div>
+              <div class="employee-view__field">
+                <span class="employee-view__field-label">House Rent Allowance (HRA)</span>
+                <span class="employee-view__field-value">{{ salary.hra | currency:'INR':'symbol':'1.0-2' }}</span>
+              </div>
+              <div class="employee-view__field">
+                <span class="employee-view__field-label">Other Allowances</span>
+                <span class="employee-view__field-value">{{ salary.allowances | currency:'INR':'symbol':'1.0-2' }}</span>
+              </div>
+              <div class="employee-view__field">
+                <span class="employee-view__field-label">Fixed Gross</span>
+                <span class="employee-view__field-value salary-gross-value">{{ salary.fixed_gross | currency:'INR':'symbol':'1.0-2' }}</span>
+              </div>
+              <div class="employee-view__field">
+                <span class="employee-view__field-label">Assigned On</span>
+                <span class="employee-view__field-value">{{ (salary.created_at | date:'medium') || 'N/A' }}</span>
+              </div>
+              <div class="employee-view__field">
+                <span class="employee-view__field-label">Last Updated</span>
+                <span class="employee-view__field-value">{{ (salary.updated_at | date:'medium') || 'N/A' }}</span>
+              </div>
+            </div>
+          </ng-container>
+
+        </mat-card-content>
+      </mat-card>
+    </div>
+  </ng-container>
+</div>

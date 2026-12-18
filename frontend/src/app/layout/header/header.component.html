@@ -1,0 +1,141 @@
+<header class="app-header">
+  
+  <!-- Left Side: Branding and Toggle -->
+  <div class="app-header__left">
+    <!-- Sidebar Toggle Button -->
+    <button
+      mat-icon-button
+      class="app-header__toggle"
+      (click)="onToggleSidebar()"
+      aria-label="Toggle navigation menu"
+      matTooltip="Menu">
+      <mat-icon>menu</mat-icon>
+    </button>
+
+    <!-- Branding -->
+    <div class="app-header__brand">
+      <div class="app-header__logo" aria-hidden="true">
+        <mat-icon color="primary">{{ logoIcon }}</mat-icon>
+      </div>
+      <h1 class="app-header__title">
+        <span class="app-header__title-main">{{ appName }}</span>
+      </h1>
+    </div>
+  </div>
+
+  <!-- Center: Page Context (Dynamic Page Title) -->
+  <div class="app-header__center">
+    <h2 class="app-header__page-title" *ngIf="pageTitle">{{ pageTitle }}</h2>
+  </div>
+
+  <!-- Right Side: Actions & Profile -->
+  <div class="app-header__right">
+    
+    <!-- Theme Switcher (Placeholder) -->
+    <button
+      mat-icon-button
+      aria-label="Switch theme"
+      matTooltip="Dark Mode">
+      <mat-icon>dark_mode</mat-icon>
+    </button>
+
+    <!-- Notifications -->
+    <button
+      mat-icon-button
+      class="app-header__notification-btn"
+      aria-label="View notifications"
+      matTooltip="Notifications"
+      [matBadge]="unreadNotifications > 0 ? unreadNotifications : null"
+      matBadgeColor="warn"
+      matBadgeSize="small"
+      [matMenuTriggerFor]="notifMenu">
+      <mat-icon>notifications</mat-icon>
+    </button>
+
+    <mat-menu #notifMenu="matMenu" class="notification-menu">
+      <div class="notif-header">
+        <h4>Notifications ({{unreadNotifications}})</h4>
+        <button mat-button color="primary" routerLink="/notifications">View All</button>
+      </div>
+      <mat-divider></mat-divider>
+      <div class="notif-list" style="max-height: 300px; overflow-y: auto;">
+        <ng-container *ngIf="notifications.length > 0; else noNotifs">
+          <button mat-menu-item *ngFor="let notif of notifications" (click)="markAsRead(notif.id)">
+            <div class="notif-item">
+              <span class="notif-title" style="font-weight: bold; display: block;">{{notif.title}}</span>
+              <span class="notif-msg" style="font-size: 0.85em; color: gray; white-space: normal; line-height: 1.2;">{{notif.message}}</span>
+            </div>
+          </button>
+        </ng-container>
+        <ng-template #noNotifs>
+          <div style="padding: 16px; text-align: center; color: gray;">No new notifications</div>
+        </ng-template>
+      </div>
+    </mat-menu>
+
+    <!-- Direct Logout Icon Button on Mobile / All Screens for Quick Access -->
+    <button
+      mat-icon-button
+      class="app-header__logout-btn"
+      (click)="logout()"
+      aria-label="Logout"
+      matTooltip="Logout">
+      <mat-icon color="warn">logout</mat-icon>
+    </button>
+
+    <!-- User Profile Menu -->
+    <button
+      mat-button
+      class="app-header__profile-btn"
+      [matMenuTriggerFor]="profileMenu"
+      aria-label="User profile menu">
+      <div class="app-header__avatar">
+        <span>{{ getInitials() }}</span>
+      </div>
+      <span class="app-header__user-name" *ngIf="layoutService.isDesktopOrTablet()">
+        {{ displayName }}
+      </span>
+      <mat-icon class="app-header__dropdown-icon">arrow_drop_down</mat-icon>
+    </button>
+
+    <mat-menu #profileMenu="matMenu" xPosition="before" class="profile-menu">
+      <div class="profile-menu__header">
+        <p class="profile-menu__name">{{ currentUser()?.fullName || 'User' }}</p>
+        <p class="profile-menu__role">{{ currentUser()?.role || 'User' }}</p>
+      </div>
+      <mat-divider></mat-divider>
+      <ng-container *ngIf="isTopLevelAdmin">
+        <button mat-menu-item routerLink="/settings">
+          <mat-icon>person</mat-icon>
+          <span>My Profile</span>
+        </button>
+        <button mat-menu-item routerLink="/settings" [queryParams]="{tab: 'security'}">
+          <mat-icon>lock</mat-icon>
+          <span>Change Password</span>
+        </button>
+        <button mat-menu-item routerLink="/settings">
+          <mat-icon>settings</mat-icon>
+          <span>Settings</span>
+        </button>
+        <mat-divider></mat-divider>
+      </ng-container>
+
+      <ng-container *ngIf="!isTopLevelAdmin">
+        <button mat-menu-item (click)="openSettingsDialog()">
+          <mat-icon>lock</mat-icon>
+          <span>Change Pass</span>
+        </button>
+        <button mat-menu-item routerLink="/settings" [queryParams]="{tab: 'announcements'}" *ngIf="!isEmployee">
+          <mat-icon>campaign</mat-icon>
+          <span>Send Notifications</span>
+        </button>
+        <mat-divider></mat-divider>
+      </ng-container>
+      <button mat-menu-item class="text-danger" (click)="logout()">
+        <mat-icon color="warn">logout</mat-icon>
+        <span>Logout</span>
+      </button>
+    </mat-menu>
+    
+  </div>
+</header>

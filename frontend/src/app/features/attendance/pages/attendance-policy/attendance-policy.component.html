@@ -1,0 +1,184 @@
+<app-page-header title="Attendance Policy" icon="policy"></app-page-header>
+
+<div class="policy-container" *ngIf="!isLoading(); else loadingTpl">
+  <form [formGroup]="policyForm" (ngSubmit)="onSave()" class="policy-form">
+
+    <!-- Shift Settings -->
+    <mat-card class="settings-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar color="primary">schedule</mat-icon>
+        <mat-card-title>Shift Configuration</mat-card-title>
+        <mat-card-subtitle>Define the standard working hours and daily shift timings.</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content class="form-grid">
+        <mat-form-field appearance="outline">
+          <mat-label>Shift Start Time</mat-label>
+          <input matInput type="time" formControlName="shift_start_time">
+          <mat-hint>Expected in-punch time</mat-hint>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Shift End Time</mat-label>
+          <input matInput type="time" formControlName="shift_end_time">
+          <mat-hint>Expected out-punch time</mat-hint>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Standard Working Hours</mat-label>
+          <input matInput type="number" formControlName="standard_hours_per_day">
+          <span matSuffix>hours</span>
+          <mat-hint>Minimum hours required for a full day</mat-hint>
+        </mat-form-field>
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Attendance Rules -->
+    <mat-card class="settings-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar color="primary">rule</mat-icon>
+        <mat-card-title>Attendance & Grace Rules</mat-card-title>
+        <mat-card-subtitle>Configure late arrivals, early exits, and status thresholds.</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content class="form-grid">
+        <mat-form-field appearance="outline">
+          <mat-label>Late Arrival Grace Period</mat-label>
+          <input matInput type="number" formControlName="grace_period_minutes">
+          <span matSuffix>mins</span>
+          <mat-hint>Allowed minutes after Shift Start</mat-hint>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Early Exit Grace Period</mat-label>
+          <input matInput type="number" formControlName="early_exit_grace_minutes">
+          <span matSuffix>mins</span>
+          <mat-hint>Allowed minutes before Shift End</mat-hint>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Half Day Threshold</mat-label>
+          <input matInput type="number" formControlName="half_day_threshold_hours">
+          <span matSuffix>hours</span>
+          <mat-hint>Hours required to mark Half Day</mat-hint>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Absent Threshold</mat-label>
+          <input matInput type="number" formControlName="absent_threshold_hours">
+          <span matSuffix>hours</span>
+          <mat-hint>Hours below which employee is Absent</mat-hint>
+        </mat-form-field>
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Overtime Rules -->
+    <mat-card class="settings-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar color="primary">more_time</mat-icon>
+        <mat-card-title>Overtime Rules</mat-card-title>
+        <mat-card-subtitle>Set the conditions for calculating overtime pay.</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content class="form-grid">
+        <mat-form-field appearance="outline">
+          <mat-label>Overtime Minimum Threshold</mat-label>
+          <input matInput type="number" formControlName="overtime_threshold_minutes">
+          <span matSuffix>mins</span>
+          <mat-hint>Minimum extra minutes required to trigger OT</mat-hint>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Overtime Rate Multiplier</mat-label>
+          <input matInput type="number" formControlName="ot_rate_multiplier" step="0.1">
+          <mat-hint>Regular hourly rate is multiplied by this factor</mat-hint>
+        </mat-form-field>
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Weekly Off Settings -->
+    <mat-card class="settings-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar color="primary">event_available</mat-icon>
+        <mat-card-title>Weekly Off Settings</mat-card-title>
+        <mat-card-subtitle>Define standard non-working days for the company.</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content class="form-grid">
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Weekly Off Days</mat-label>
+          <mat-select formControlName="weekly_off_days" multiple>
+            <mat-option *ngFor="let day of daysOfWeek" [value]="day.value">
+              {{ day.label }}
+            </mat-option>
+          </mat-select>
+          <mat-hint>Select multiple days if applicable (e.g., Saturday and Sunday)</mat-hint>
+        </mat-form-field>
+      </mat-card-content>
+    </mat-card>
+
+    <!-- Company Policies (Leaves & Deductions) -->
+    <mat-card class="settings-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar color="primary">account_balance</mat-icon>
+        <mat-card-title>Company Policies</mat-card-title>
+        <mat-card-subtitle>Configure maximum paid leaves and salary calculation rules.</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content class="form-grid">
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Maximum Paid Leaves</mat-label>
+          <input matInput type="number" formControlName="max_paid_leaves">
+          <span matSuffix>days/month</span>
+          <mat-hint>If employee takes leaves beyond this limit, they automatically count as Unpaid (LOP).</mat-hint>
+        </mat-form-field>
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Salary Calculation Method</mat-label>
+          <mat-select formControlName="salary_calculation_method">
+            <mat-option value="26_days">26 Days (Fixed)</mat-option>
+            <mat-option value="calendar_days">Calendar Days</mat-option>
+            <mat-option value="working_days">Actual Working Days</mat-option>
+            <mat-option value="custom">Custom Divisor</mat-option>
+          </mat-select>
+          <mat-hint>Formula used to calculate per-day salary divisor.</mat-hint>
+        </mat-form-field>
+        
+        <mat-form-field appearance="outline" class="full-width" *ngIf="policyForm.get('salary_calculation_method')?.value === 'custom'">
+          <mat-label>Custom Divisor</mat-label>
+          <input matInput type="number" formControlName="custom_divisor">
+          <mat-hint>Company-defined fixed number of days used for per-day calculation.</mat-hint>
+        </mat-form-field>
+
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Holiday/Weekly-Off Work Compensation</mat-label>
+          <mat-select formControlName="holiday_work_compensation">
+            <mat-option value="ot">Overtime (Paid)</mat-option>
+            <mat-option value="comp_off">Compensatory Off (Leave)</mat-option>
+          </mat-select>
+          <mat-hint>How employees are compensated for working on holidays or weekly off days.</mat-hint>
+        </mat-form-field>
+        
+        <mat-form-field appearance="outline" class="full-width" *ngIf="policyForm.get('holiday_work_compensation')?.value === 'comp_off'">
+          <mat-label>Comp-Off Validity Days</mat-label>
+          <input matInput type="number" formControlName="comp_off_validity_days">
+          <span matSuffix>days</span>
+          <mat-hint>Number of days a Comp-Off credit remains valid before expiring.</mat-hint>
+        </mat-form-field>
+      </mat-card-content>
+    </mat-card>
+
+    <div class="action-bar">
+      <button mat-stroked-color type="button" class="btn-reset" (click)="onReset()" [disabled]="isSaving()">
+        Reset
+      </button>
+      <button mat-flat-color color="primary" class="btn-save" type="submit" [disabled]="policyForm.invalid || isSaving()">
+        <mat-icon *ngIf="!isSaving()">save</mat-icon>
+        <mat-spinner *ngIf="isSaving()" diameter="20" class="btn-spinner"></mat-spinner>
+        Save Policies
+      </button>
+    </div>
+
+  </form>
+</div>
+
+<ng-template #loadingTpl>
+  <div class="loading-state">
+    <mat-spinner diameter="40"></mat-spinner>
+    <p>Loading attendance policies...</p>
+  </div>
+</ng-template>

@@ -1,0 +1,637 @@
+/* Global styles and design system */
+@use 'bootstrap/scss/bootstrap';
+@import '@angular/material/prebuilt-themes/indigo-pink.css';
+
+// ---------------------------------------------------------
+// GLOBAL DESIGN SYSTEM (CSS VARIABLES)
+// ---------------------------------------------------------
+:root {
+  // Premium Color Palette
+  --primary-color: #4f46e5; // Indigo
+  --primary-color-hover: #4338ca;
+  --secondary-color: #0ea5e9; // Light Blue
+  --background-color: #f3f4f6; // Soft gray
+  --card-bg: #ffffff;
+  --text-main: #111827; // Very dark gray
+  --text-muted: #6b7280;
+  --border-color: #e5e7eb;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info: #3b82f6;
+
+  // Typography
+  --font-family-base: 'Inter', system-ui, -apple-system, sans-serif;
+
+  // Shadows (Glassmorphism & Depth)
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  --shadow-glow: 0 0 15px rgba(79, 70, 229, 0.3);
+
+  // Border Radius
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 9999px;
+
+  // Transitions
+  --transition-fast: all 0.2s ease-in-out;
+  --transition-normal: all 0.3s ease-in-out;
+}
+
+// ---------------------------------------------------------
+// BASE STYLES
+// ---------------------------------------------------------
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-family-base);
+  background-color: var(--background-color);
+  color: var(--text-main);
+  overflow-x: hidden; // Prevent horizontal scroll on mobile
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+// ---------------------------------------------------------
+// TYPOGRAPHY
+// ---------------------------------------------------------
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-family-base);
+  font-weight: 600;
+  color: var(--text-main);
+  margin-bottom: 0.5rem;
+}
+
+p {
+  color: var(--text-muted);
+}
+
+// ---------------------------------------------------------
+// PREMIUM COMPONENTS
+// ---------------------------------------------------------
+
+/* Cards (Glassmorphism-lite) */
+.card, .mat-mdc-card, .premium-card {
+  background: var(--card-bg);
+  border-radius: var(--radius-xl) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  box-shadow: var(--shadow-sm) !important;
+  transition: var(--transition-normal);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+
+  &:hover {
+    box-shadow: var(--shadow-md) !important;
+    transform: translateY(-2px);
+  }
+
+  .card-header, .mat-mdc-card-header {
+    background: transparent;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 1rem;
+    margin-bottom: 1rem;
+
+    h3, .card-title {
+      margin: 0;
+      font-weight: 600;
+      font-size: 1.25rem;
+    }
+  }
+}
+
+/* Stat/Metric Cards */
+.metric-card, .stat-card {
+  display: flex;
+  align-items: center;
+  padding: 1.5rem;
+  background: var(--card-bg);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+  transition: var(--transition-normal);
+  border-left: 4px solid var(--primary-color);
+
+  &:hover {
+    box-shadow: var(--shadow-lg);
+    transform: translateY(-4px);
+  }
+
+  .metric-icon, .stat-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-pill);
+    background: rgba(79, 70, 229, 0.1);
+    color: var(--primary-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.75rem;
+    margin-right: 1.25rem;
+    flex-shrink: 0;
+  }
+
+  .metric-info, .stat-details {
+    flex-grow: 1;
+
+    h3, .value {
+      font-size: 1.75rem;
+      font-weight: 700;
+      color: var(--text-main);
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    p, .label {
+      font-size: 0.875rem;
+      color: var(--text-muted);
+      margin: 0;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 500;
+    }
+  }
+}
+
+/* Buttons */
+.btn-primary, .mat-mdc-raised-button.mat-primary, .mat-mdc-unelevated-button.mat-primary {
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-color-hover)) !important;
+  border: none !important;
+  border-radius: var(--radius-md) !important;
+  color: white !important;
+  font-weight: 500 !important;
+  letter-spacing: 0.5px;
+  box-shadow: var(--shadow-sm) !important;
+  transition: var(--transition-normal) !important;
+  padding: 0.5rem 1.5rem !important;
+
+  &:hover {
+    box-shadow: var(--shadow-glow) !important;
+    transform: translateY(-1px);
+  }
+}
+
+/* Tables */
+.table-responsive {
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  background: var(--card-bg);
+
+  table {
+    margin-bottom: 0;
+    width: 100%;
+
+    thead th {
+      font-size: 15px !important;
+
+      background-color: #f9fafb;
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.75rem;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid var(--border-color);
+      padding: 1rem;
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 1rem;
+      vertical-align: middle;
+      border-bottom: 1px solid var(--border-color);
+      color: var(--text-main);
+      font-size: 0.875rem;
+    }
+
+    tbody tr {
+      transition: var(--transition-fast);
+      &:hover {
+        background-color: #f8fafc;
+      }
+    }
+  }
+}
+
+/* Forms & Inputs (Exclude mat-mdc-form-field so Angular Material inputs do not get double outer borders!) */
+.form-control, .form-select {
+  border-radius: var(--radius-md) !important;
+  border: 1px solid var(--border-color) !important;
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  transition: var(--transition-fast);
+  background-color: #f9fafb !important;
+
+  &:focus {
+    border-color: var(--primary-color) !important;
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.2) !important;
+    background-color: #ffffff !important;
+  }
+}
+
+mat-form-field.mat-mdc-form-field {
+  width: 100%;
+  border: none !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+// ---------------------------------------------------------
+// GLOBAL RESPONSIVE BREAKPOINTS & MIXINS
+// ---------------------------------------------------------
+$breakpoint-desktop: 1200px;
+$breakpoint-laptop-max: 1199px;
+$breakpoint-tablet-max: 991px;
+$breakpoint-large-mobile-max: 767px;
+$breakpoint-small-mobile-max: 479px;
+
+@mixin desktop { @media (min-width: #{$breakpoint-desktop}) { @content; } }
+@mixin laptop-and-down { @media (max-width: #{$breakpoint-laptop-max}) { @content; } }
+@mixin tablet-and-down { @media (max-width: #{$breakpoint-tablet-max}) { @content; } }
+@mixin mobile-and-down { @media (max-width: #{$breakpoint-large-mobile-max}) { @content; } }
+@mixin small-mobile-and-down { @media (max-width: #{$breakpoint-small-mobile-max}) { @content; } }
+
+
+// ---------------------------------------------------------
+// UNIVERSAL MOBILE, IPHONE & TABLET UX OVERRIDES (ALL PAGES)
+// ---------------------------------------------------------
+
+// 1. Prevent horizontal overflow globally while allowing smooth scrolling
+html, body {
+  max-width: 100vw;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+// 2. Universal Angular Material Dialog & Overlay Responsiveness (Phones & Tablets)
+@media (max-width: 991px) {
+  .cdk-overlay-pane {
+    max-width: 96vw !important;
+  }
+
+  .mat-mdc-dialog-container,
+  .mat-dialog-container {
+    max-width: 96vw !important;
+    max-height: 90dvh !important;
+  }
+
+  // Ensure all standard tables inside cards can scroll horizontally without breaking page width
+  .table-responsive,
+  .table-container,
+  .emp-table-wrap,
+  .table-card,
+  .premium-panel,
+  .mat-elevation-z8,
+  .documents-card,
+  .activity-card,
+  .audit-table-card,
+  .leave-table-wrapper,
+  .data-table-container {
+    max-width: 100% !important;
+    width: 100% !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+
+  .w-100-mobile {
+    width: 100% !important;
+  }
+
+  // Keep tables in standard horizontal scrolling layout on mobile & tablet
+  // Exclude .att-table (ESS Recent Attendance) so it never forces 620px width on mobile
+  table.custom-table:not(.att-table),
+  table.mobile-card-table,
+  table.minimal-table,
+  table.premium-table,
+  table.data-table {
+    width: 100% !important;
+    min-width: 620px;
+
+    th, td {
+      white-space: nowrap !important;
+    }
+  }
+}
+
+// 3. Tablet & Mobile adjustments (<= 991px)
+@include tablet-and-down {
+  .page-container,
+  .payroll-list-container,
+  .leave-list-container,
+  .reports-dashboard,
+  .audit-container,
+  .dms-container,
+  .expense-container,
+  .branch-container,
+  .company-container {
+    padding: 16px 12px !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  // Filter bars & search toolbars across all pages
+  .filter-bar,
+  .filters-row,
+  .filter-section,
+  .toolbar-row {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 12px !important;
+
+    .search-wrapper,
+    .search-box,
+    .filter-group,
+    mat-form-field {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+  }
+}
+
+// 4. Mobile & iPhone adjustments (<= 767px)
+@include mobile-and-down {
+  /* Prevent iOS Safari auto-zoom on input focus (must be >= 16px) */
+  input,
+  select,
+  textarea,
+  .form-control,
+  .form-select,
+  .search-input,
+  .custom-input,
+  .custom-select {
+    font-size: 16px !important;
+  }
+
+  /* Layout Spacing */
+  .container-fluid, .container {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+
+  .p-4, .p-5, .px-4, .px-5, .card {
+    padding: 14px !important;
+  }
+
+  /* Typography Scaling */
+  h1, .page-title { font-size: 1.4rem !important; line-height: 1.25 !important; }
+  h2 { font-size: 1.25rem !important; }
+  h3 { font-size: 1.1rem !important; }
+
+  /* Page Headers across all modules (Employees, Departments, Designations, Leave, Payroll, Loans, DMS, Audit, etc.) */
+  .header-section,
+  .page-header,
+  .dashboard-header,
+  .section-header,
+  .top-bar {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 12px !important;
+
+    .header-actions,
+    .action-group,
+    .btn-group {
+      width: 100% !important;
+      display: flex !important;
+      flex-wrap: wrap !important;
+      gap: 8px !important;
+
+      button:not(.mat-mdc-icon-button):not(.action-btn),
+      a.btn,
+      .btn-add-premium {
+        flex: 1 1 auto !important;
+        justify-content: center !important;
+      }
+    }
+  }
+
+  /* Keep inline table row icon buttons horizontal! */
+  td .action-buttons,
+  .custom-table .action-buttons,
+  .data-table .action-buttons {
+    display: flex !important;
+    flex-direction: row !important;
+    width: auto !important;
+    gap: 4px !important;
+    opacity: 1 !important;
+
+    button, a.btn {
+      width: 36px !important;
+      height: 36px !important;
+    }
+  }
+
+  /* Page-level form action buttons */
+  .form-actions:not(td .form-actions) {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    gap: 0.75rem;
+
+    button, a.btn {
+      width: 100% !important;
+      margin: 0 !important;
+      justify-content: center !important;
+    }
+  }
+
+  /* Form Grids (Add/Edit Employee, Department, Designation, Company, Branch, Loan, Shift, Expense) */
+  .form-grid,
+  .form-row,
+  .grid-2,
+  .grid-3,
+  .grid-4,
+  .two-col-grid,
+  .three-col-grid {
+    grid-template-columns: 1fr !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+  }
+
+  /* Metric Cards Grid -> 2 columns on mobile, 1 column on very narrow phones */
+  .metrics-grid, .dashboard-grid, .stats-row, .stats-grid, .summary-cards {
+    display: grid !important;
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 10px !important;
+
+    @include small-mobile-and-down {
+      grid-template-columns: 1fr !important;
+    }
+  }
+
+  /* Shrink Metric Cards */
+  .metric-card {
+    padding: 12px !important;
+    flex-direction: column !important;
+    text-align: center;
+    align-items: center;
+    border-left: none;
+    border-top: 4px solid var(--primary-color);
+
+    .metric-icon {
+      margin: 0 0 0.5rem 0 !important;
+      width: 42px !important;
+      height: 42px !important;
+      font-size: 1.25rem !important;
+    }
+
+    .metric-info h3 {
+      font-size: 1.35rem !important;
+    }
+  }
+
+  /* Angular Material Paginator compact mobile layout */
+  .mat-mdc-paginator-container {
+    justify-content: center !important;
+    flex-wrap: wrap !important;
+    padding: 8px !important;
+    gap: 4px !important;
+    min-height: 48px !important;
+  }
+
+  .mat-mdc-paginator-page-size {
+    margin-right: 4px !important;
+  }
+
+  .mat-mdc-paginator-range-label {
+    margin: 0 8px !important;
+  }
+
+  /* Hide Desktop Elements */
+  .d-none-mobile {
+    display: none !important;
+  }
+}
+
+/* Chatbot Global Table & Comparison Card Overrides */
+.chat-widget-container,
+.chat-panel {
+  .table-responsive,
+  div.table-responsive {
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+    border-radius: 8px !important;
+    border: 1px solid #cbd5e1 !important;
+    margin: 8px 0 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+
+    table.chat-md-table {
+      width: 100% !important;
+      min-width: 100% !important;
+      border-collapse: collapse !important;
+      font-size: 12.5px !important;
+
+      th, td {
+        border: 1px solid #cbd5e1 !important;
+        padding: 6px 8px !important;
+        text-align: left !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        vertical-align: top !important;
+      }
+
+      th {
+        background-color: #f1f5f9 !important;
+        font-weight: 600 !important;
+        color: #0f172a !important;
+        font-size: 11.5px !important;
+        text-transform: uppercase !important;
+      }
+
+      tr:nth-child(even) {
+        background-color: #f8fafc !important;
+      }
+    }
+  }
+
+  .chat-comparison-cards {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    margin: 10px 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+    white-space: normal !important;
+  }
+
+  .comparison-card {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    border-left: 4px solid #2563eb !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+
+    .card-header-box {
+      border-bottom: 1px solid #e2e8f0 !important;
+      padding-bottom: 6px !important;
+      margin-bottom: 2px !important;
+    }
+
+    .card-emp-title {
+      font-size: 13.5px !important;
+      font-weight: 700 !important;
+      color: #0f172a !important;
+      line-height: 1.3 !important;
+    }
+
+    .card-emp-subtitle {
+      font-size: 11.5px !important;
+      color: #64748b !important;
+      font-weight: 500 !important;
+      margin-top: 2px !important;
+    }
+
+    .card-metrics-grid {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 5px !important;
+    }
+
+    .card-metric-row {
+      display: flex !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      font-size: 12.5px !important;
+      padding: 3px 0 !important;
+      border-bottom: 1px dashed #e2e8f0 !important;
+
+      &:last-child {
+        border-bottom: none !important;
+      }
+
+      .metric-label-text {
+        color: #475569 !important;
+        font-weight: 500 !important;
+        padding-right: 8px !important;
+      }
+
+      .metric-value-text {
+        color: #0f172a !important;
+        font-weight: 600 !important;
+        text-align: right !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+      }
+    }
+  }
+}

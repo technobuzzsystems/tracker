@@ -1,0 +1,120 @@
+<app-page-header
+  title="Leave Management"
+  subtitle="View and manage employee leave requests."
+  icon="event_busy"
+  [breadcrumbs]="[{ label: 'Home', route: '/dashboard', icon: 'home' }, { label: 'Leave Management' }]"
+  [actionButtons]="actionButtons"
+  [showRefreshButton]="true"
+  [loading]="isLoading()"
+  (action)="onHeaderAction($event)"
+  (refresh)="onRefresh()">
+</app-page-header>
+
+<div class="leave-list-container">
+
+  <!-- ── Balances Section (for Employees) ─────────────────────────────── -->
+  <div class="statistics-section" *ngIf="isEmployee() && !balancesLoading()">
+    <div class="stat-card">
+      <div class="stat-item" *ngFor="let bal of balances()">
+        <div class="stat-value total">{{ bal.remaining_balance }}</div>
+        <div class="stat-label">{{ bal.leave_type_name }}</div>
+      </div>
+      <div class="stat-item" *ngIf="balances().length === 0">
+        <div class="stat-value pending">0</div>
+        <div class="stat-label">No Leaves Available</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Statistics Loading Skeleton ──────────────────────────────────── -->
+  <div class="statistics-section" *ngIf="(isEmployee() && balancesLoading()) || (!isEmployee() && statisticsLoading())">
+    <div class="stat-card stat-skeleton">
+      <div class="stat-item" *ngFor="let n of [1,2,3,4]">
+        <div class="skeleton-value"></div>
+        <div class="skeleton-label"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Statistics Section (for Admins) ─────────────────────────────── -->
+  <div class="statistics-section" *ngIf="!isEmployee() && !statisticsLoading()">
+    <div class="stat-card" *ngIf="statistics() as stats">
+      <div class="stat-item">
+        <div class="stat-value total">{{ stats.total }}</div>
+        <div class="stat-label">Total</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-value pending">{{ stats.pending }}</div>
+        <div class="stat-label">Pending</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-value approved">{{ stats.approved }}</div>
+        <div class="stat-label">Approved</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-value rejected">{{ stats.rejected }}</div>
+        <div class="stat-label">Rejected</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Filters ───────────────────────────────────────────────────────── -->
+  <app-leave-filters
+    [employees]="employees()"
+    [leaveTypes]="leaveTypes()"
+    [currentFilters]="filters()"
+    (filtersChange)="onFiltersChange($event)">
+  </app-leave-filters>
+
+  <!-- ── Error Banner ──────────────────────────────────────────────────── -->
+  <div class="error-banner" *ngIf="error()">
+    <mat-icon>error_outline</mat-icon>
+    <span>{{ error() }}</span>
+  </div>
+
+  <!-- ── Data Table ────────────────────────────────────────────────────── -->
+  <div class="leave-table-wrapper" *ngIf="hasLeaveRequests(); else emptyState">
+    <app-data-table
+      [data]="leaveRequests()"
+      [columns]="columns"
+      [actions]="tableActions"
+      [useActionsMenu]="true"
+      rowIdKey="id"
+      [loading]="isLoading()"
+      [clientSideSorting]="false"
+      (sortChange)="onSortChange($event)"
+      (actionClick)="onTableAction($event)">
+    </app-data-table>
+
+    <!-- Pagination -->
+    <app-pagination
+      *ngIf="totalRecords() > 0"
+      [pageIndex]="pageIndex()"
+      [pageSize]="pageSize()"
+      [totalRecords]="totalRecords()"
+      [loading]="isLoading()"
+      (pageChange)="onPageChange($event)"
+      (pageSizeChange)="onPageSizeChange($event)">
+    </app-pagination>
+  </div>
+
+  <!-- ── Empty State ───────────────────────────────────────────────────── -->
+  <ng-template #emptyState>
+    <div class="empty-state" *ngIf="!isLoading()">
+      <mat-icon class="empty-icon">event_busy</mat-icon>
+      <h3>No Leave Requests Found</h3>
+      <p>No leave requests match your current filters, or none have been submitted yet.</p>
+      <button mat-raised-button color="primary" class="empty-apply-btn" (click)="onApplyLeaveFromEmpty()">
+        <mat-icon>add</mat-icon>
+        Apply Leave
+      </button>
+    </div>
+  </ng-template>
+
+</div>
+
+<!-- ── Status Column Template (must be in DOM for @ViewChild static:true) ── -->
+<ng-template #statusTemplate let-row>
+  <app-leave-status-badge [status]="row.status" size="small"></app-leave-status-badge>
+</ng-template>
+

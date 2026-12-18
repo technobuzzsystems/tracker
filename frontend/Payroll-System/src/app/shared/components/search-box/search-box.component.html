@@ -1,0 +1,90 @@
+<div
+  class="search-box-wrapper"
+  [class.search-box-wrapper--small]="size === 'small'"
+  [class.search-box-wrapper--medium]="size === 'medium'"
+  [class.search-box-wrapper--large]="size === 'large'">
+
+  <!-- Optional projected prefix content (e.g., a department filter dropdown) -->
+  <!-- Usage: <div search-prefix>...</div> inside the parent template -->
+  <ng-content select="[search-prefix]"></ng-content>
+
+  <!-- Material Form Field -->
+  <mat-form-field
+    class="search-box__field"
+    [appearance]="appearance"
+    [class.search-box__field--disabled]="disabled">
+
+    <!-- Prefix: Search Icon -->
+    <mat-icon
+      *ngIf="showSearchIcon"
+      matPrefix
+      class="search-box__search-icon"
+      aria-hidden="true"
+      data-testid="search-icon">
+      search
+    </mat-icon>
+
+    <!-- Input -->
+    <input
+      #searchInput
+      matInput
+      type="text"
+      class="search-box__input"
+      [placeholder]="placeholder"
+      [value]="internalValue()"
+      [disabled]="disabled"
+      [attr.aria-label]="ariaLabel"
+      aria-autocomplete="list"
+      autocomplete="off"
+      spellcheck="false"
+      data-testid="search-input"
+      (input)="onInput($any($event.target).value)"
+      (keydown.enter)="onEnter()"
+      (keydown.escape)="onEscape()" />
+
+    <!-- Suffix: Loading Spinner (takes priority over clear button) -->
+    <span matSuffix class="search-box__suffix" aria-hidden="true">
+      <mat-spinner
+        *ngIf="loading"
+        [diameter]="spinnerDiameter"
+        class="search-box__spinner"
+        data-testid="search-loading-spinner">
+      </mat-spinner>
+
+      <!-- Clear Button (hidden when loading or no value) -->
+      <button
+        *ngIf="!loading && showClearButton && hasValue"
+        mat-icon-button
+        type="button"
+        class="search-box__clear-btn"
+        aria-label="Clear search"
+        matTooltip="Clear"
+        data-testid="search-clear-btn"
+        [disabled]="disabled"
+        (click)="onClear()">
+        <mat-icon>close</mat-icon>
+      </button>
+    </span>
+
+  </mat-form-field>
+
+  <!-- Optional Search Button (for explicit submission preference) -->
+  <button
+    *ngIf="showSearchButton"
+    mat-flat-button
+    color="primary"
+    type="button"
+    class="search-box__search-btn"
+    aria-label="Submit search"
+    data-testid="search-submit-btn"
+    [disabled]="disabled || loading"
+    (click)="onSearchButtonClick()">
+    <mat-icon aria-hidden="true">search</mat-icon>
+    Search
+  </button>
+
+  <!-- Optional projected suffix content (e.g., filter dropdowns, date pickers) -->
+  <!-- Usage: <div search-suffix>...</div> inside the parent template -->
+  <ng-content select="[search-suffix]"></ng-content>
+
+</div>

@@ -1,0 +1,32 @@
+const { Client } = require('pg');
+const fs = require('fs');
+const path = require('path');
+require('dotenv').config();
+
+async function runMigrations() {
+  const client = new Client({
+    host: process.env.DB_HOST || 'localhost',
+    port: process.env.DB_PORT || 5432,
+    user: process.env.DB_USER || 'postgres',
+    password: process.env.DB_PASSWORD || '1234',
+    database: process.env.DB_NAME || 'payroll_db'
+  });
+
+  try {
+    await client.connect();
+    console.log('Connected to database.');
+
+    const sqlPath = path.join(__dirname, 'src/database/migrations/029_create_tax_management_tables.sql');
+    const sql = fs.readFileSync(sqlPath, 'utf8');
+    await client.query(sql);
+    console.log('Migration 029_create_tax_management_tables.sql completed.');
+
+  } catch (err) {
+    console.error('Error running migrations:', err);
+  } finally {
+    await client.end();
+    console.log('Disconnected from database.');
+  }
+}
+
+runMigrations();

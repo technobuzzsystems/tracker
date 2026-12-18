@@ -1,0 +1,338 @@
+.audit-dashboard-premium {
+  padding: 32px;
+  max-width: 1500px;
+  margin: 0 auto;
+  font-family: 'Inter', sans-serif;
+  color: #1e293b;
+  background: #f8fafc;
+  min-height: calc(100vh - 100px);
+
+  .btn-primary-purple {
+    background: #4f46e5;
+    color: white;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.2);
+    transition: all 0.2s;
+
+    &:hover {
+      background: #4338ca;
+      transform: translateY(-1px);
+    }
+
+    .material-icons {
+      font-size: 20px;
+    }
+  }
+
+  // ─── Metrics Grid ──────────────────────────────────────────
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+    margin-bottom: 40px;
+  }
+
+  .metric-card {
+    background: white;
+    border-radius: 12px;
+    padding: 24px;
+    display: flex;
+    align-items: center;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.03);
+    border-top: 4px solid transparent;
+
+    &.border-blue { border-top-color: #4f46e5; }
+    &.border-green { border-top-color: #10b981; }
+    &.border-red { border-top-color: #ef4444; }
+
+    .card-content {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      position: relative;
+      z-index: 2;
+    }
+
+    .icon-box {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+
+      &.bg-blue { background: linear-gradient(135deg, #6366f1, #4f46e5); }
+      &.bg-green { background: linear-gradient(135deg, #34d399, #10b981); }
+      &.bg-red { background: linear-gradient(135deg, #f87171, #ef4444); }
+
+      .material-icons { font-size: 28px; }
+    }
+
+    .data-box {
+      .label {
+        font-size: 12px;
+        font-weight: 700;
+        color: #64748b;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+      h3 {
+        margin: 4px 0 8px 0;
+        font-size: 28px;
+        font-weight: 800;
+        color: #0f172a;
+      }
+      .trend {
+        display: flex;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 600;
+        gap: 4px;
+
+        .material-icons { font-size: 16px; }
+        &.text-blue { color: #4f46e5; }
+        &.text-green { color: #10b981; }
+        &.text-red { color: #ef4444; }
+      }
+    }
+
+    .card-bg-graph {
+      position: absolute;
+      right: -20px;
+      bottom: -20px;
+      width: 150px;
+      height: 100px;
+      opacity: 0.1;
+      z-index: 1;
+      background-size: contain;
+      background-repeat: no-repeat;
+      background-position: bottom right;
+
+      // Note: In a real app we'd load an SVG background image here.
+      // Using a CSS gradient curve mockup for now.
+      background-image: radial-gradient(circle at 100% 100%, currentColor 0%, transparent 60%);
+      
+      &.graph-blue { color: #4f46e5; }
+      &.graph-green { color: #10b981; }
+      &.graph-red { color: #ef4444; }
+    }
+  }
+
+  // ─── Explore Modules ───────────────────────────────────────
+  .explore-modules {
+    margin-bottom: 40px;
+
+    .section-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 20px;
+    }
+
+    .modules-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+    }
+
+    .module-card {
+      background: white;
+      border-radius: 12px;
+      padding: 24px;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.02);
+      transition: all 0.2s ease;
+      display: flex;
+      flex-direction: column;
+
+      &:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 8px 25px rgba(0,0,0,0.05);
+      }
+
+      .icon-header {
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 16px;
+        
+        .material-icons { font-size: 22px; }
+
+        &.bg-purple-soft { background: #f5f3ff; }
+        &.text-purple { color: #8b5cf6; }
+        
+        &.bg-blue-soft { background: #eff6ff; }
+        &.text-blue { color: #3b82f6; }
+
+        &.bg-orange-soft { background: #fff7ed; }
+        &.text-orange { color: #f97316; }
+
+        &.bg-red-soft { background: #fef2f2; }
+        &.text-red { color: #ef4444; }
+      }
+
+      .module-body {
+        flex: 1;
+        h3 {
+          margin: 0 0 8px 0;
+          font-size: 15px;
+          font-weight: 700;
+          color: #1e293b;
+        }
+        p {
+          margin: 0;
+          font-size: 13px;
+          color: #64748b;
+          line-height: 1.5;
+        }
+      }
+
+      .module-link {
+        margin-top: 20px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        
+        .material-icons { font-size: 16px; transition: transform 0.2s; }
+        &:hover .material-icons { transform: translateX(3px); }
+
+        &.text-purple { color: #8b5cf6; }
+        &.text-blue { color: #3b82f6; }
+        &.text-orange { color: #f97316; }
+        &.text-red { color: #ef4444; }
+      }
+    }
+  }
+
+  // ─── Recent Audit Activities Table ─────────────────────────
+  .recent-activities-card {
+    background: white;
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.02);
+    overflow: hidden;
+
+    .card-header {
+      padding: 20px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #f1f5f9;
+
+      .title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        
+        .material-icons { font-size: 22px; }
+        .text-purple { color: #8b5cf6; }
+        h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+      }
+
+      .view-all-link {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #4f46e5;
+        text-decoration: none;
+
+        .material-icons { font-size: 16px; }
+        &:hover { text-decoration: underline; }
+      }
+    }
+
+    .table-container {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .audit-table {
+      width: 100%;
+      border-collapse: collapse;
+
+      th {
+        text-align: left;
+        padding: 16px 24px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #64748b;
+        background: #f8fafc;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        border-bottom: 1px solid #e2e8f0;
+      }
+
+      td {
+        padding: 16px 24px;
+        font-size: 13px;
+        color: #1e293b;
+        border-bottom: 1px solid #f1f5f9;
+        font-weight: 500;
+      }
+
+      tbody tr {
+        transition: background 0.2s;
+        &:hover { background: #f8fafc; }
+      }
+
+      .user-cell {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+
+        .avatar {
+          width: 32px;
+          height: 32px;
+          border-radius: 50%;
+          color: white;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 12px;
+          font-weight: 600;
+        }
+      }
+
+      .status-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 10px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 600;
+
+        .material-icons { font-size: 14px; }
+
+        &.badge-success {
+          background: #ecfdf5;
+          color: #059669;
+        }
+
+        &.badge-danger {
+          background: #fef2f2;
+          color: #dc2626;
+        }
+      }
+    }
+  }
+}

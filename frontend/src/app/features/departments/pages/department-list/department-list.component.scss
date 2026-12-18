@@ -1,0 +1,21 @@
+.department-list-container {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.department-list__toolbar {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.department-list__error {
+  color: var(--mat-sys-error);
+  padding: 16px;
+  text-align: center;
+  background: var(--mat-sys-error-container);
+  border-radius: 8px;
+}

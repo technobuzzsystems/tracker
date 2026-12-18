@@ -1,0 +1,5 @@
+<router-outlet></router-outlet>
+
+@if (authService.isAuthenticated()) {
+  <app-chat-widget></app-chat-widget>
+}

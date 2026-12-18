@@ -1,0 +1,34 @@
+<form [formGroup]="form()" (ngSubmit)="onSubmit()" class="designation-form">
+  <mat-card class="designation-form__section">
+    <mat-card-header>
+      <mat-card-title>Designation Details</mat-card-title>
+    </mat-card-header>
+    <mat-card-content class="designation-form__grid">
+      <mat-form-field appearance="outline">
+        <mat-label>Title</mat-label>
+        <input matInput formControlName="title" placeholder="Enter designation title">
+        <mat-error *ngIf="getFieldError('title')">{{ getFieldError('title') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Department</mat-label>
+        <mat-select formControlName="departmentId">
+          <mat-option *ngFor="let dept of departments()" [value]="dept.id">
+            {{ dept.name }}
+          </mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('departmentId')">{{ getFieldError('departmentId') }}</mat-error>
+      </mat-form-field>
+    </mat-card-content>
+  </mat-card>
+
+  <div class="designation-form__actions">
+    <button mat-stroked-button type="button" (click)="onCancel()" [disabled]="isLoading()">
+      Cancel
+    </button>
+    <button mat-flat-button color="primary" type="submit" [disabled]="isLoading()">
+      <span *ngIf="!isLoading()">{{ isEditMode() ? 'Update Designation' : 'Add Designation' }}</span>
+      <mat-spinner *ngIf="isLoading()" diameter="24"></mat-spinner>
+    </button>
+  </div>
+</form>

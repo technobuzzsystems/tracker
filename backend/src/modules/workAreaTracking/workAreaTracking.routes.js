@@ -1,0 +1,95 @@
+const express = require('express');
+const router = express.Router();
+const controller = require('./workAreaTracking.controller');
+const service = require('./workAreaTracking.service');
+const authMiddleware = require('../../middlewares/authMiddleware');
+const AppError = require('../../utils/AppError');
+const { isSuperAdmin, isTrackerAdmin, normalizeRole } = require('../../utils/roleUtils');
+
+// Ensure schema, Tracker Admin role, and default tracker@technobuzz.com login exist on startup
+service.ensureSchema().catch((err) => {
+  console.warn('[WorkAreaTracking] Startup schema init deferred:', err.message);
+});
+
+// ─── Public: Dedicated Field Employee Tracking Login ────────────────────────
+router.post('/field-login', controller.fieldEmployeeLogin);
+router.post('/field-login/request-otp', controller.requestFieldLoginOtp);
+router.post('/field-login/verify-otp', controller.verifyFieldLoginOtp);
+router.post('/field-login/firebase-verify', controller.verifyFirebaseFieldLogin);
+
+router.use(authMiddleware.protect);
+
+// ─── ESS / Field Employee Routes (All authenticated employees) ──────────────
+router.get('/my-status', controller.getMyStatus);
+router.post('/punch-in-track', controller.punchInAndStartTracking);
+router.post('/punch-out-stop', controller.stopTrackingAndPunchOut);
+router.post('/start', controller.startTracking);
+router.post('/ping', controller.recordPing);
+router.post('/reason', controller.submitReason);
+router.post('/stop', controller.stopTracking);
+router.post('/rides/start', controller.startRide);
+router.post('/rides/complete', controller.completeRide);
+router.post('/shortcuts', controller.submitShortcut);
+router.get('/my-shortcuts', controller.listMyShortcuts);
+
+// ─── Tracker Portal Admin Guard ─────────────────────────────────────────────
+// Allows SUPER_ADMIN, TRACKER_ADMIN, OR any Branch Admin / Company Admin / Employee
+// explicitly granted Tracker Admin Access by Tracker Admin!
+const trackerAdminOnly = (req, res, next) => {
+  const role = normalizeRole(req.user?.role);
+  if (
+    isSuperAdmin(role) ||
+    isTrackerAdmin(role) ||
+    role === 'COMPANY_ADMIN' ||
+    role === 'BRANCH_ADMIN' ||
+    role === 'ADMIN' ||
+    req.user?.has_tracker_admin_access
+  ) {
+    return next();
+  }
+  return next(new AppError('You do not have Tracker Admin access. Ask your Tracker Admin to grant access.', 403));
+};
+
+router.get('/dashboard', trackerAdminOnly, controller.getDashboard);
+router.get('/employees', trackerAdminOnly, controller.listTrackingEmployees);
+
+router.get('/routes', trackerAdminOnly, controller.listRoutes);
+router.post('/routes', trackerAdminOnly, controller.createRoute);
+router.patch('/routes/:id', trackerAdminOnly, controller.updateRoute);
+router.delete('/routes/:id', trackerAdminOnly, controller.deleteRoute);
+
+router.get('/rides', trackerAdminOnly, controller.listRideSchedules);
+router.post('/rides', trackerAdminOnly, controller.createRideSchedule);
+router.patch('/rides/:id', trackerAdminOnly, controller.updateRideSchedule);
+router.delete('/rides/:id', trackerAdminOnly, controller.deleteRideSchedule);
+router.get('/rides-report', trackerAdminOnly, controller.getRidesReport);
+
+router.get('/live-monitor', trackerAdminOnly, controller.getLiveMonitor);
+router.get('/report', trackerAdminOnly, controller.getReport);
+router.get('/exits/:id/trail', trackerAdminOnly, controller.getExitTrail);
+router.patch('/exits/:id/review', trackerAdminOnly, controller.reviewExit);
+
+router.get('/shortcuts', trackerAdminOnly, controller.listShortcuts);
+router.patch('/shortcuts/:id/review', trackerAdminOnly, controller.reviewShortcut);
+
+router.get('/device-alerts', trackerAdminOnly, controller.listDeviceAlerts);
+router.patch('/device-alerts/:id/resolve', trackerAdminOnly, controller.resolveDeviceAlert);
+router.delete('/employees/:employeeId/device', trackerAdminOnly, controller.resetEmployeeDevice);
+
+router.get('/branches', trackerAdminOnly, controller.listCompanyBranches);
+router.get('/tracker-admins', trackerAdminOnly, controller.listTrackerAdmins);
+router.post('/tracker-admins', trackerAdminOnly, controller.createTrackerAdmin);
+router.patch('/tracker-admins/:id/status', trackerAdminOnly, controller.toggleTrackerAdminStatus);
+router.patch('/tracker-admins/:id/password', trackerAdminOnly, controller.resetTrackerAdminPassword);
+
+// Employee Field Tracking Login Credentials + Today's Punch In/Out List
+router.get('/field-logins', trackerAdminOnly, controller.listEmployeeFieldLogins);
+router.post('/field-logins/:employeeId', trackerAdminOnly, controller.upsertEmployeeFieldLogin);
+router.patch('/field-logins/:employeeId/status', trackerAdminOnly, controller.toggleEmployeeFieldLoginStatus);
+
+// Delegated Admin Tracking Access Control (Branch Admin / Company Admin / Employee)
+router.get('/access-candidates', trackerAdminOnly, controller.listAccessCandidates);
+router.post('/access-grants', trackerAdminOnly, controller.grantTrackerAccess);
+router.delete('/access-grants/:userId', trackerAdminOnly, controller.revokeTrackerAccess);
+
+module.exports = router;

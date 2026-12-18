@@ -1,0 +1,22 @@
+<app-page-header
+  title="Edit Department"
+  icon="edit"
+  [showBackButton]="true"
+  (back)="onCancel()"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Departments', route: '/departments' },
+    { label: 'Edit' }
+  ]">
+</app-page-header>
+
+<div class="department-edit-container" *ngIf="!isLoading()">
+  <app-department-form
+    [form]="form"
+    [isLoading]="isSubmitting()"
+    [isEditMode]="true"
+    [departmentCodeDisplay]="departmentCodeDisplay()"
+    (formSubmit)="onFormSubmit()"
+    (cancel)="onCancel()">
+  </app-department-form>
+</div>

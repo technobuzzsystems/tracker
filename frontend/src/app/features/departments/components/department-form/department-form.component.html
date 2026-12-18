@@ -1,0 +1,44 @@
+<form [formGroup]="form()" (ngSubmit)="onSubmit()" class="department-form">
+  <mat-card class="department-form__section">
+    <mat-card-header>
+      <mat-card-title>Department Information</mat-card-title>
+    </mat-card-header>
+    <mat-card-content class="department-form__grid">
+      <div *ngIf="isEditMode() && departmentCodeDisplay()" class="department-code-readonly">
+        <label>Department Code</label>
+        <div class="code-value">{{ departmentCodeDisplay() }}</div>
+      </div>
+
+      <!-- Company selector – only shown for Super Admin -->
+      <mat-form-field *ngIf="isSuperAdmin()" appearance="outline" class="department-form__full-width">
+        <mat-label>Company *</mat-label>
+        <mat-select formControlName="companyId" placeholder="Select a company">
+          <mat-option *ngFor="let company of companies()" [value]="company.id">{{ company.name }}</mat-option>
+        </mat-select>
+        <mat-error *ngIf="getFieldError('companyId')">{{ getFieldError('companyId') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" [ngClass]="{'department-form__full-width': !isEditMode()}">
+        <mat-label>Department Name</mat-label>
+        <input matInput formControlName="name" placeholder="Enter department name">
+        <mat-error *ngIf="getFieldError('name')">{{ getFieldError('name') }}</mat-error>
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" class="department-form__full-width">
+        <mat-label>Description</mat-label>
+        <textarea matInput formControlName="description" placeholder="Enter description" rows="3"></textarea>
+        <mat-error *ngIf="getFieldError('description')">{{ getFieldError('description') }}</mat-error>
+      </mat-form-field>
+    </mat-card-content>
+  </mat-card>
+
+  <div class="department-form__actions">
+    <button mat-stroked-button type="button" (click)="onCancel()" [disabled]="isLoading()">
+      Cancel
+    </button>
+    <button mat-flat-button color="primary" type="submit" [disabled]="isLoading()">
+      <span *ngIf="!isLoading()">{{ isEditMode() ? 'Update Department' : 'Add Department' }}</span>
+      <mat-spinner *ngIf="isLoading()" diameter="24"></mat-spinner>
+    </button>
+  </div>
+</form>

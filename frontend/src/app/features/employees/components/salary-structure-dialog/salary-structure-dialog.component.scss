@@ -1,0 +1,58 @@
+.salary-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 8px;
+  width: 100%;
+
+  &__row {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  &__field {
+    flex: 1;
+    min-width: 150px;
+  }
+
+  &__gross-preview {
+    margin-top: 8px;
+    padding: 16px;
+    background-color: var(--mat-sys-surface-container-low, #f8f9fa);
+    border-radius: 8px;
+    border: 1px solid var(--mat-sys-outline-variant, #e0e0e0);
+    text-align: center;
+  }
+}
+
+.gross-preview-label {
+  font-size: 0.875rem;
+  color: var(--mat-sys-on-surface-variant, #5f6368);
+  margin-bottom: 4px;
+}
+
+.gross-preview-value {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--mat-sys-on-surface, #202124);
+}
+
+.gross-preview-hint {
+  font-size: 0.75rem;
+  color: var(--mat-sys-on-surface-variant, #5f6368);
+  margin-top: 8px;
+}
+
+.btn-spinner {
+  animation: spin 1s linear infinite;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+}
+
+@keyframes spin {
+  100% {
+    transform: rotate(360deg);
+  }
+}

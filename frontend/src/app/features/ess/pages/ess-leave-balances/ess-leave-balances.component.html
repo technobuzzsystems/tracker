@@ -1,0 +1,67 @@
+<div class="page-wrap">
+  <app-page-header
+    title="My Leave Balance"
+    subtitle="Track your available leaves for the current month."
+    icon="calendar_month"
+    [breadcrumbs]="[{ label: 'Home', route: '/dashboard', icon: 'home' }, { label: 'My Leave Balance' }]"
+    [showRefreshButton]="true"
+    [loading]="isLoading()"
+    (refresh)="onRefresh()">
+  </app-page-header>
+
+  <div class="balance-wrapper" *ngIf="yearlyData()">
+    <div class="glass-card main-balance-card" *ngIf="currentMonthBalance as m">
+      <div class="card-header">
+        <div class="icon-circle">
+          <mat-icon>event_available</mat-icon>
+        </div>
+        <h2>{{ m.monthName }} {{ currentYear }}</h2>
+      </div>
+
+      <div class="balance-display">
+        <div class="massive-number">{{ m.closingBalance }}</div>
+        <div class="balance-label">Leaves Remaining This Month</div>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-item">
+          <div class="stat-icon icon-blue">
+            <mat-icon>assignment</mat-icon>
+          </div>
+          <div class="stat-content">
+            <span class="label">TOTAL CREDITED</span>
+            <span class="value text-blue">{{ m.accrued }}</span>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="stat-item">
+          <div class="stat-icon icon-red">
+            <mat-icon>event_busy</mat-icon>
+          </div>
+          <div class="stat-content">
+            <span class="label">LEAVES TAKEN</span>
+            <span class="value text-red">{{ m.taken }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="info-banner">
+        <div class="info-icon">
+          <mat-icon>info</mat-icon>
+        </div>
+        <span>Any unused leaves remaining at the end of the month will be automatically encashed into your salary.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading State -->
+  <div *ngIf="isLoading() && !yearlyData()" class="loading-shade">
+    <mat-spinner diameter="40"></mat-spinner>
+  </div>
+
+  <!-- Error State -->
+  <div class="error-banner" *ngIf="error()">
+    <mat-icon>error_outline</mat-icon>
+    <span>{{ error() }}</span>
+  </div>
+</div>

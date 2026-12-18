@@ -1,0 +1,19 @@
+<mat-card class="summary-card" [style.background-color]="cardColor()" [routerLink]="link() ? link() : null" [class.summary-card--clickable]="!!link()">
+  <mat-card-content class="summary-card__content">
+    <div class="summary-card__info">
+      <h3 class="summary-card__title">{{ title() }}</h3>
+      
+      @if (loading()) {
+        <mat-spinner diameter="30" class="summary-card__spinner"></mat-spinner>
+      } @else {
+        <div class="summary-card__value">{{ value() }}</div>
+      }
+    </div>
+    
+    <div class="summary-card__icon-container" [ngClass]="'summary-card__icon-container--' + iconColor()">
+      <mat-icon class="summary-card__icon" [color]="iconColor() === 'primary' || iconColor() === 'accent' || iconColor() === 'warn' ? iconColor() : null">
+        {{ icon() }}
+      </mat-icon>
+    </div>
+  </mat-card-content>
+</mat-card>

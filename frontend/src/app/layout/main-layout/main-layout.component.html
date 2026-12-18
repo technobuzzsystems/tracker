@@ -1,0 +1,53 @@
+<div
+  class="main-layout"
+  [class.main-layout--mobile]="layoutService.isMobile()"
+  [class.main-layout--sidebar-collapsed]="layoutService.sidebarCollapsed()"
+  [class.main-layout--drawer-open]="layoutService.mobileDrawerOpen()">
+
+  <!-- Backdrop: closes mobile drawer when tapped -->
+  <div
+    class="main-layout__backdrop"
+    *ngIf="layoutService.isMobile() && layoutService.mobileDrawerOpen()"
+    (click)="onBackdropClick()"
+    role="presentation"
+    aria-hidden="true">
+  </div>
+
+  <!-- ─── Sidebar ─────────────────────────────────────────────────────── -->
+  <aside
+    class="main-layout__sidebar"
+    [class.main-layout__sidebar--open]="layoutService.mobileDrawerOpen()"
+    aria-label="Main Navigation">
+    <app-sidebar></app-sidebar>
+  </aside>
+
+  <!-- ─── Main Wrapper (Header + Content + Footer) ─────────────────── -->
+  <div class="main-layout__wrapper">
+
+    <!-- Header -->
+    <header class="main-layout__header" role="banner">
+      <app-header></app-header>
+    </header>
+
+    <!-- Scrollable Content Area -->
+    <main class="main-layout__content" id="main-content" role="main" tabindex="-1">
+
+      <!-- Reserved: Breadcrumb area (no structural change needed when added) -->
+      <div class="main-layout__breadcrumbs" aria-label="Breadcrumb">
+        <!-- <app-breadcrumbs></app-breadcrumbs> -->
+      </div>
+
+      <!-- Routed page components render here -->
+      <div class="main-layout__page-container">
+        <router-outlet></router-outlet>
+      </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="main-layout__footer" role="contentinfo">
+      <app-footer></app-footer>
+    </footer>
+
+  </div>
+</div>

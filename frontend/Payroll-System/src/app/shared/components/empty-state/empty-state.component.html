@@ -1,0 +1,64 @@
+<div
+  class="empty-state"
+  [class.empty-state--small]="size === 'small'"
+  [class.empty-state--medium]="size === 'medium'"
+  [class.empty-state--large]="size === 'large'"
+  [class.empty-state--animated]="showAnimation"
+  role="status"
+  aria-live="polite">
+
+  <!-- Illustration: custom image takes priority over icon -->
+  <div class="empty-state__visual">
+    <img
+      *ngIf="imageSrc; else iconBlock"
+      [src]="imageSrc"
+      [alt]="imageAlt"
+      class="empty-state__image" />
+
+    <ng-template #iconBlock>
+      <div class="empty-state__icon-wrapper">
+        <mat-icon class="empty-state__icon">{{ icon }}</mat-icon>
+      </div>
+    </ng-template>
+  </div>
+
+  <!-- Text content -->
+  <div class="empty-state__body">
+    <h3 class="empty-state__title">{{ title }}</h3>
+    <p *ngIf="description" class="empty-state__description">{{ description }}</p>
+  </div>
+
+  <!-- Action buttons -->
+  <div
+    *ngIf="primaryActionLabel || secondaryActionLabel"
+    class="empty-state__actions">
+
+    <!-- Primary action -->
+    <button
+      *ngIf="primaryActionLabel"
+      [color]="primaryButtonColor"
+      [attr.mat-flat-button]="primaryButtonVariant === 'flat' ? '' : null"
+      [attr.mat-stroked-button]="primaryButtonVariant === 'stroked' ? '' : null"
+      [attr.mat-raised-button]="primaryButtonVariant === 'raised' ? '' : null"
+      (click)="onPrimaryClick()">
+      {{ primaryActionLabel }}
+    </button>
+
+    <!-- Secondary action -->
+    <button
+      *ngIf="secondaryActionLabel"
+      [color]="secondaryButtonColor"
+      [attr.mat-flat-button]="secondaryButtonVariant === 'flat' ? '' : null"
+      [attr.mat-stroked-button]="secondaryButtonVariant === 'stroked' ? '' : null"
+      [attr.mat-raised-button]="secondaryButtonVariant === 'raised' ? '' : null"
+      (click)="onSecondaryClick()">
+      {{ secondaryActionLabel }}
+    </button>
+  </div>
+
+  <!-- ng-content slot for optional feature-specific projected content -->
+  <div class="empty-state__extra">
+    <ng-content></ng-content>
+  </div>
+
+</div>

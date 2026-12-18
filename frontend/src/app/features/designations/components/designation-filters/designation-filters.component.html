@@ -1,0 +1,25 @@
+<div class="d-flex flex-wrap gap-3 align-items-center designation-filters">
+  <div class="search-box position-relative">
+    <span class="material-icons position-absolute text-muted" style="top: 50%; left: 12px; transform: translateY(-50%); font-size: 20px;">search</span>
+    <input 
+      type="text" 
+      class="form-control rounded-pill ps-5 pe-4" 
+      placeholder="Search designations..." 
+      [ngModel]="currentFilters().search"
+      (ngModelChange)="onSearch($event)"
+      style="background: #f8fafc; border: 1px solid var(--border-color); width: 250px;">
+  </div>
+
+  <div class="department-select">
+    <select 
+      class="form-select rounded-pill text-muted shadow-sm border-1" 
+      style="background: white; min-width: 200px;"
+      [ngModel]="currentFilters().department_id" 
+      (ngModelChange)="onDepartmentChange($event)">
+      <option value="">All Departments</option>
+      <option *ngFor="let dept of departments()" [value]="dept.id">
+        {{ dept.name }}
+      </option>
+    </select>
+  </div>
+</div>

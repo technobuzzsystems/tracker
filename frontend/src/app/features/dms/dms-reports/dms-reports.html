@@ -1,0 +1,42 @@
+<div class="dms-reports">
+  <header class="dms-header">
+    <div class="header-content">
+      <h1>MIS Reports</h1>
+      <p>Generate, view, and export detailed reports for Document Management System.</p>
+    </div>
+    <div class="header-actions">
+      <button class="btn btn-secondary" routerLink="/dms">
+        <i class="fas fa-arrow-left"></i> Back to Dashboard
+      </button>
+    </div>
+  </header>
+
+  <div class="reports-grid">
+    <div class="report-card glass-panel">
+      <div class="report-icon"><i class="fas fa-file-excel"></i></div>
+      <div class="report-details">
+        <h3>Missing Documents Report</h3>
+        <p>List of employees with missing mandatory documents.</p>
+        <button class="btn btn-outline-primary">Generate</button>
+      </div>
+    </div>
+
+    <div class="report-card glass-panel">
+      <div class="report-icon"><i class="fas fa-clock"></i></div>
+      <div class="report-details">
+        <h3>Expiring Documents</h3>
+        <p>Documents expiring in the next 30, 60, or 90 days.</p>
+        <button class="btn btn-outline-primary">Generate</button>
+      </div>
+    </div>
+
+    <div class="report-card glass-panel">
+      <div class="report-icon"><i class="fas fa-check-circle"></i></div>
+      <div class="report-details">
+        <h3>Verification Status</h3>
+        <p>Summary of pending and completed document verifications.</p>
+        <button class="btn btn-outline-primary">Generate</button>
+      </div>
+    </div>
+  </div>
+</div>

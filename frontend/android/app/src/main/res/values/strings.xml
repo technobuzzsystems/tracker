@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Enterprise Payroll</string>
+    <string name="title_activity_main">Enterprise Payroll</string>
+    <string name="package_name">com.technobuzz.payroll</string>
+    <string name="custom_url_scheme">com.technobuzz.payroll</string>
+</resources>

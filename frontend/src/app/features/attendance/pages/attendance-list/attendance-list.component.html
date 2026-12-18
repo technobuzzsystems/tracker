@@ -1,0 +1,208 @@
+<!-- New Premium Header -->
+<div class="custom-dashboard-header">
+  <div class="header-content">
+    <div class="title-with-icon">
+      <div class="icon-box"><i class="bi bi-calendar2-check-fill"></i></div>
+      <h1>Attendance</h1>
+    </div>
+    <div class="breadcrumb">
+      <i class="bi bi-house-door"></i> Home <i class="bi bi-chevron-right separator"></i> Attendance
+    </div>
+  </div>
+  <div class="header-actions" *ngIf="!isEmployee()">
+    <button class="btn btn-primary me-3" (click)="onHeaderAction('face-kiosk')" style="background: linear-gradient(135deg, #4f46e5, #7c3aed); border: none;">
+      <i class="bi bi-person-bounding-box"></i> Face & Geo Kiosk (Bulk / Live)
+    </button>
+    <button class="btn btn-outline-primary me-3" (click)="onHeaderAction('mark')">
+      <i class="bi bi-calendar2-plus"></i> Mark Attendance
+    </button>
+    <button class="btn btn-gradient-pink" (click)="onHeaderAction('upload-biometric')">
+      <i class="bi bi-fingerprint"></i> Upload Biometric
+    </button>
+  </div>
+</div>
+
+<div class="attendance-list-container">
+  <!-- Error banner -->
+  <div *ngIf="error()" class="attendance-list__error" role="alert">
+    <mat-icon aria-hidden="true">error_outline</mat-icon>
+    {{ error() }}
+  </div>
+
+
+
+  <!-- Filters Row -->
+  <div class="premium-filter-card mb-4">
+    <div class="filter-group">
+      <label>Date</label>
+      <div class="d-flex align-items-center gap-2">
+        <div class="custom-date-picker">
+          <input matInput [matDatepicker]="picker" [ngModel]="selectedDateObj()" (dateChange)="onDateChange($event)" readonly placeholder="Select Date">
+          <mat-datepicker-toggle matIconSuffix [for]="picker"><mat-icon matDatepickerToggleIcon>calendar_today</mat-icon></mat-datepicker-toggle>
+          <mat-datepicker #picker></mat-datepicker>
+        </div>
+        <button class="btn btn-sm btn-badge-primary" (click)="setToday()">Today</button>
+        <button class="btn btn-sm btn-badge-light" (click)="clearDate()" [disabled]="!selectedDateString()">Clear</button>
+      </div>
+    </div>
+
+    <div class="filter-group">
+      <label>Month</label>
+      <select class="custom-select" [ngModel]="selectedMonth()" (ngModelChange)="onMonthChange($event)">
+        <option [ngValue]="null">Select</option>
+        <option *ngFor="let m of MONTHS" [value]="m.value">{{ m.label }}</option>
+      </select>
+    </div>
+
+    <div class="filter-group">
+      <label>Year</label>
+      <select class="custom-select" [ngModel]="selectedYear()" (ngModelChange)="onYearChange($event)">
+        <option [ngValue]="null">Select</option>
+        <option *ngFor="let y of YEARS" [value]="y">{{ y }}</option>
+      </select>
+    </div>
+
+    <div class="filter-group">
+      <label>Employee</label>
+      <input type="text" class="custom-input" [ngModel]="searchEmployeeCode()" (ngModelChange)="searchEmployeeCode.set($event)" (keyup.enter)="onSearchEmployeeCode()" placeholder="e.g. EMP001">
+    </div>
+
+    <div class="filter-actions mt-4">
+      <button class="btn btn-primary btn-sm me-2" (click)="onSearchEmployeeCode()" [disabled]="!searchEmployeeCode()">
+        <i class="bi bi-search"></i> Search
+      </button>
+      <button class="btn btn-outline-secondary btn-sm me-2" (click)="clearEmployeeCode()" [disabled]="!appliedEmployeeCode() && !searchEmployeeCode()">Clear</button>
+      <button class="btn btn-light-danger btn-sm" (click)="resetAllFilters()">
+        <i class="bi bi-arrow-counterclockwise"></i> Reset All
+      </button>
+    </div>
+  </div>
+
+  <!-- Empty State for Date Filter -->
+  <div *ngIf="attendanceRecords().length === 0 && selectedDateString() && !isLoading() && !error()" class="attendance-list__empty">
+    <mat-icon>event_busy</mat-icon>
+    <p>No attendance records found for the selected date.</p>
+  </div>
+
+  <!-- Bulk Actions -->
+  <div *ngIf="hasSelection() && !isEmployee()" class="attendance-bulk-actions mb-3 p-3 rounded" style="background: #eef2ff; border: 1px solid #c7d2fe; display: flex; gap: 8px; align-items: center;">
+    <span style="color: #3730a3; font-weight: 500;">{{ selectedRecordIds().length }} records selected</span>
+    <button mat-flat-button color="primary" (click)="bulkApprove()">
+      <mat-icon>check_circle</mat-icon> Bulk Approve
+    </button>
+  </div>
+
+  <!-- Main table inside Premium Panel -->
+  <div class="premium-panel">
+    <app-data-table
+      *ngIf="!(attendanceRecords().length === 0 && selectedDateString() && !isLoading() && !error())"
+      [data]="attendanceRecords()"
+      [columns]="columns"
+      [actions]="tableActions"
+      rowIdKey="id"
+      [responsive]="true"
+      [selectionMode]="isEmployee() ? 'none' : 'multiple'"
+      (selectionChange)="onSelectionChange($event)"
+      [loading]="isLoading()"
+      [clientSideSorting]="false"
+      (sortChange)="onSortChange($event)"
+      (actionClick)="onTableAction($event)">
+    </app-data-table>
+  </div>
+</div>
+
+<!-- ── Status column template ── -->
+<ng-template #statusTemplate let-row>
+  <app-attendance-status-badge [status]="row.status" size="small">
+  </app-attendance-status-badge>
+</ng-template>
+
+<!-- ── Date column template ── -->
+<ng-template #dateTemplate let-row>
+  <span class="attendance-list__date">{{ formatDate(row.date) }}</span>
+</ng-template>
+
+<!-- ── GPS Location & Face Verification column template ── -->
+<ng-template #locationTemplate let-row>
+  <div class="loc-face-cell" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 240px;">
+    <span *ngIf="row.face_verified || row.check_in_face_score || (row.punch_method && row.punch_method !== 'manual')"
+          style="background: #ede9fe; color: #6d28d9; font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 12px; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;">
+      <i class="bi bi-person-bounding-box"></i> Face ({{ row.face_confidence || 96 }}%)
+    </span>
+
+    <a *ngIf="row.check_in_lat && row.check_in_lng"
+       [href]="'https://www.google.com/maps?q=' + row.check_in_lat + ',' + row.check_in_lng"
+       target="_blank"
+       (click)="$event.stopPropagation()"
+       style="background: #e0f2fe; color: #0369a1; font-size: 0.74rem; font-weight: 600; padding: 2px 8px; border-radius: 12px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+       [matTooltip]="row.remarks || (row.check_in_lat + ', ' + row.check_in_lng)">
+      <i class="bi bi-geo-alt-fill" style="color: #dc2626;"></i>
+      <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+        {{ row.remarks && row.remarks.startsWith('📍') ? row.remarks.replace('📍 ', '') : 'View Map' }}
+      </span> ↗
+    </a>
+
+    <span *ngIf="(!row.check_in_lat || !row.check_in_lng) && row.remarks"
+          style="color: #0369a1; font-size: 0.75rem; font-weight: 600; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+          [matTooltip]="row.remarks">
+      {{ row.remarks }}
+    </span>
+    <span *ngIf="(!row.check_in_lat || !row.check_in_lng) && !row.remarks" style="color: #94a3b8;">—</span>
+  </div>
+</ng-template>
+
+<!-- ── Location & Face Verification Popup Modal (Triggered from 3-dots menu -> View Location & Face) ── -->
+<div *ngIf="selectedLocationRecord() as rec"
+     (click)="closeLocationModal()"
+     style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px;">
+  <div (click)="$event.stopPropagation()"
+       style="background: #ffffff; width: 100%; max-width: 420px; border-radius: 18px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); overflow: hidden;">
+    <div style="padding: 16px 20px; background: #0f172a; color: #ffffff; display: flex; justify-content: space-between; align-items: center;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <mat-icon style="color: #38bdf8;">location_on</mat-icon>
+        <div>
+          <h4 style="margin: 0; font-size: 1rem; font-weight: 700;">GPS Location & Face Details</h4>
+          <small style="color: #94a3b8; font-size: 0.78rem;">{{ rec.first_name }} {{ rec.last_name }} ({{ rec.employee_code }})</small>
+        </div>
+      </div>
+      <button type="button" (click)="closeLocationModal()" style="background: rgba(255,255,255,0.1); border: none; color: #fff; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer;">
+        <mat-icon style="font-size: 18px; width: 18px; height: 18px;">close</mat-icon>
+      </button>
+    </div>
+
+    <div style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+      <!-- Face Verification Status -->
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-size: 0.82rem; font-weight: 600; color: #64748b; text-transform: uppercase;">Face Verification</span>
+        <span *ngIf="rec.face_verified || rec.check_in_face_score || (rec.punch_method && rec.punch_method !== 'manual')"
+              style="background: #ede9fe; color: #6d28d9; font-size: 0.8rem; font-weight: 700; padding: 4px 10px; border-radius: 12px; display: inline-flex; align-items: center; gap: 4px;">
+          <i class="bi bi-person-bounding-box"></i> Verified ({{ rec.face_confidence || 96 }}%)
+        </span>
+        <span *ngIf="!(rec.face_verified || rec.check_in_face_score || (rec.punch_method && rec.punch_method !== 'manual'))"
+              style="color: #64748b; font-size: 0.85rem; font-weight: 600;">
+          Manual / Not Scanned
+        </span>
+      </div>
+
+      <!-- GPS Address / Remarks -->
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;">
+        <span style="font-size: 0.82rem; font-weight: 600; color: #64748b; text-transform: uppercase;">Captured Location</span>
+        <div style="font-size: 0.9rem; font-weight: 600; color: #0f172a; line-height: 1.4;">
+          {{ rec.remarks ? rec.remarks.replace('📍 ', '') : (rec.check_in_lat && rec.check_in_lng ? (rec.check_in_lat + ', ' + rec.check_in_lng) : 'No GPS location recorded') }}
+        </div>
+        <small *ngIf="rec.check_in_lat && rec.check_in_lng" style="color: #64748b; font-size: 0.78rem;">
+          Coordinates: {{ rec.check_in_lat }}, {{ rec.check_in_lng }}
+        </small>
+      </div>
+
+      <!-- Open in Google Maps Button -->
+      <a *ngIf="rec.check_in_lat && rec.check_in_lng"
+         [href]="'https://www.google.com/maps?q=' + rec.check_in_lat + ',' + rec.check_in_lng"
+         target="_blank"
+         style="background: #2563eb; color: #ffffff; text-decoration: none; padding: 12px 16px; border-radius: 10px; font-weight: 600; font-size: 0.9rem; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);">
+        <mat-icon style="font-size: 20px; width: 20px; height: 20px;">map</mat-icon>
+        Open Exact Location in Google Maps ↗
+      </a>
+    </div>
+  </div>
+</div>

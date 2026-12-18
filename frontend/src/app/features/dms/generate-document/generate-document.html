@@ -1,0 +1,91 @@
+<div class="generate-manager">
+  <div class="page-header">
+    <div class="header-left">
+      <button class="icon-btn back-btn" routerLink="/dms/document-templates">←</button>
+      <div>
+        <h1>Generate Document</h1>
+        <p>Follow the steps to generate a personalized document.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="wizard-container glass-panel">
+    <div class="steps-indicator">
+      <div class="step" [class.active]="step >= 1"><div class="circle">1</div> <span>Select Employee</span></div>
+      <div class="step" [class.active]="step >= 2"><div class="circle">2</div> <span>Select Template</span></div>
+      <div class="step" [class.active]="step >= 3"><div class="circle">3</div> <span>Preview</span></div>
+      <div class="step" [class.active]="step >= 4"><div class="circle">4</div> <span>Release</span></div>
+    </div>
+
+    <div class="step-content">
+      <!-- Step 1 -->
+      <div *ngIf="step === 1" class="step-pane">
+        <h2>Select an Employee</h2>
+        <select class="form-control" [(ngModel)]="selectedEmployee">
+          <option value="">-- Choose Employee --</option>
+          <option *ngFor="let emp of employees" [value]="emp.id">{{ emp.name }}</option>
+        </select>
+      </div>
+
+      <!-- Step 2 -->
+      <div *ngIf="step === 2" class="step-pane">
+        <h2>Select a Template</h2>
+        <div class="form-group mb-3">
+          <label>Company Logo (Optional)</label>
+          <input type="file" class="form-control" (change)="onLogoSelected($event)" accept="image/*">
+        </div>
+        <div class="form-group mb-3">
+          <label>Digital Signature (Optional)</label>
+          <input type="file" class="form-control" (change)="onSignatureSelected($event)" accept="image/*">
+        </div>
+        <div class="form-group">
+          <label>Document Template</label>
+          <select class="form-control" [(ngModel)]="selectedTemplate" (ngModelChange)="onTemplateChange()">
+            <option value="">-- Choose Template --</option>
+            <option *ngFor="let tmpl of templates" [value]="tmpl.id">{{ tmpl.name }}</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Step 3 -->
+      <div *ngIf="step === 3" class="step-pane">
+        <h2>Document Preview</h2>
+        <div class="preview-box">
+          <div class="preview-header" *ngIf="companyLogo">
+            <img [src]="companyLogo" alt="Company Logo" class="company-logo-preview" />
+          </div>
+          <h3>{{ selectedTemplateData?.name || 'Document Preview' }}</h3>
+          <div class="form-group mb-3">
+            <label><strong>Letter Content (Edit below):</strong></label>
+            <textarea class="form-control" rows="12" [(ngModel)]="editableHtmlContent" style="font-family: monospace;"></textarea>
+            <small class="text-muted">You can use basic HTML tags like &lt;strong&gt;, &lt;p&gt;, &lt;ul&gt; for formatting.</small>
+          </div>
+          
+          <hr/>
+          <h4 class="mt-4 mb-3 text-primary">Live Content Preview</h4>
+          <div class="p-3 border rounded bg-white" [innerHTML]="editableHtmlContent"></div>
+          <div class="preview-footer" *ngIf="digitalSignature">
+            <img [src]="digitalSignature" alt="Digital Signature" class="signature-preview" />
+            <p><strong>Authorized Signatory</strong></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 4 -->
+      <div *ngIf="step === 4" class="step-pane">
+        <h2>Ready to Release</h2>
+        <div class="success-box">
+          <i class="fas fa-check-circle"></i>
+          <h3>Document Generated Successfully!</h3>
+          <p>Click Release to publish this to the employee's portal.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="wizard-footer">
+      <button class="btn-outline-primary" *ngIf="step > 1" (click)="step = step - 1">Back</button>
+      <button class="btn-primary" *ngIf="step < 4" (click)="step = step + 1">Next</button>
+      <button class="btn-success" *ngIf="step === 4" (click)="releaseDocument()">Release Document</button>
+    </div>
+  </div>
+</div>

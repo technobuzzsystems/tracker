@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+
+# Build & Coverage
+coverage/
+dist/
+.tmp/
+
+# Logs
+logs/
+*.log
+
+# Runtime uploads & storage
+uploads/
+storage/
+tmp/
+
+# Generated Test Artifacts & Reports
+artifacts/
+reports/
+FINAL_ACCEPTANCE_TEST_REPORT.md
+
+# Database dumps & backup files
+*.dump
+*.backup
+*.bak
+
+# Database SQL files (protect root/staging dumps, keep migrations and seeds trackable)
+*.sql
+!src/database/migrations/*.sql
+!src/database/seeds/*.sql

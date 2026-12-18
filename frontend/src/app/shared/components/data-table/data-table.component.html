@@ -1,0 +1,201 @@
+<div class="data-table-container" [class.data-table-container--responsive]="responsive">
+
+  <!-- Loading Overlay -->
+  <div class="data-table-loading-overlay" *ngIf="loading">
+    <app-loading-spinner [fullscreen]="false"></app-loading-spinner>
+  </div>
+
+  <!-- Table Element -->
+  <table
+    mat-table
+    [dataSource]="dataSource"
+    matSort
+    [matSortActive]="defaultSort?.active ?? ''"
+    [matSortDirection]="defaultSort?.direction ?? ''"
+    (matSortChange)="onSortChange($event)"
+    class="data-table"
+    multiTemplateDataRows
+    [trackBy]="getRowTrackByFn()">
+
+    <!-- ─── 1. Selection Column (Checkbox/Radio) ─── -->
+    <ng-container matColumnDef="select" *ngIf="selectionMode !== 'none'">
+      <!-- Header -->
+      <th mat-header-cell *matHeaderCellDef class="data-table__select-col" [class.sticky]="stickyHeader">
+        <mat-checkbox
+          *ngIf="selectionMode === 'multiple'"
+          (change)="$event ? masterToggle() : null"
+          [checked]="selection.hasValue() && isAllSelected()"
+          [indeterminate]="selection.hasValue() && !isAllSelected()"
+          [disabled]="!hasData()"
+          aria-label="Select all rows"
+          data-testid="data-table-select-all">
+        </mat-checkbox>
+      </th>
+      <!-- Cell -->
+      <td mat-cell *matCellDef="let row" class="data-table__select-col">
+        <mat-checkbox
+          *ngIf="selectionMode === 'multiple'"
+          (click)="$event.stopPropagation()"
+          (change)="$event ? toggleSelection(row) : null"
+          [checked]="selection.isSelected(row)"
+          aria-label="Select row"
+          data-testid="data-table-row-checkbox">
+        </mat-checkbox>
+        <mat-radio-button
+          *ngIf="selectionMode === 'single'"
+          (click)="$event.stopPropagation()"
+          (change)="$event ? toggleSelection(row) : null"
+          [checked]="selection.isSelected(row)"
+          aria-label="Select row"
+          data-testid="data-table-row-radio">
+        </mat-radio-button>
+      </td>
+    </ng-container>
+
+    <!-- ─── 2. Index Column ─── -->
+    <ng-container matColumnDef="index" *ngIf="showIndex">
+      <th mat-header-cell *matHeaderCellDef [class.sticky]="stickyHeader">#</th>
+      <td mat-cell *matCellDef="let row; let i = dataIndex">
+        {{ i + 1 }}
+      </td>
+    </ng-container>
+
+    <!-- ─── 3. Dynamic Data Columns ─── -->
+    <ng-container *ngFor="let col of visibleColumns(); trackBy: getColTrackByFn()" [matColumnDef]="col.key">
+      <!-- Header -->
+      <th
+        mat-header-cell
+        *matHeaderCellDef
+        mat-sort-header
+        [disabled]="!col.sortable"
+        [class.sticky]="stickyHeader"
+        [ngClass]="'data-table__align-' + (col.align || 'left')"
+        [style.width]="col.width"
+        [attr.data-testid]="'data-table-header-' + col.key">
+        {{ col.label }}
+      </th>
+      <!-- Cell -->
+      <td
+        mat-cell
+        *matCellDef="let row"
+        [ngClass]="'data-table__align-' + (col.align || 'left')"
+        [attr.data-label]="col.label"
+        [attr.data-testid]="'data-table-cell-' + col.key">
+        
+        <!-- Standard text/number rendering -->
+        <ng-container *ngIf="!col.template && col.type !== 'currency' && col.type !== 'date' && col.type !== 'boolean'">
+          {{ resolveCellValue(row, col) }}
+        </ng-container>
+
+        <!-- Built-in currency formatting -->
+        <ng-container *ngIf="col.type === 'currency'">
+          {{ resolveCellValue(row, col) | currency }}
+        </ng-container>
+
+        <!-- Built-in date formatting -->
+        <ng-container *ngIf="col.type === 'date'">
+          {{ resolveCellValue(row, col) | date:'mediumDate' }}
+        </ng-container>
+
+        <!-- Built-in boolean formatting -->
+        <ng-container *ngIf="col.type === 'boolean'">
+          <mat-icon [class.text-success]="resolveCellValue(row, col)" [class.text-disabled]="!resolveCellValue(row, col)">
+            {{ resolveCellValue(row, col) ? 'check_circle' : 'cancel' }}
+          </mat-icon>
+        </ng-container>
+
+        <!-- Custom TemplateRef injected by parent -->
+        <ng-container *ngIf="col.template">
+          <ng-container *ngTemplateOutlet="col.template; context: { $implicit: row }"></ng-container>
+        </ng-container>
+      </td>
+    </ng-container>
+
+    <!-- ─── 4. Actions Column ─── -->
+    <ng-container matColumnDef="actions" *ngIf="actions && actions.length > 0">
+      <th mat-header-cell *matHeaderCellDef class="data-table__actions-col" style="text-align: center" [class.sticky]="stickyHeader || stickyActions">
+        Actions
+      </th>
+      <td mat-cell *matCellDef="let row" class="data-table__actions-col" [class.sticky]="stickyActions" [attr.data-label]="'Actions'">
+        
+        <!-- Inline Action Buttons -->
+        <div class="data-table__actions-inline desktop-only-actions" *ngIf="!useActionsMenu">
+          <ng-container *ngFor="let action of actions">
+            <button
+              *ngIf="isActionVisible(action, row)"
+              mat-icon-button
+              [color]="action.color"
+              [disabled]="isActionDisabled(action, row)"
+              [matTooltip]="action.label"
+              [attr.data-testid]="'action-' + action.id"
+              (click)="onAction($event, action.id, row)">
+              <mat-icon>{{ action.icon }}</mat-icon>
+            </button>
+          </ng-container>
+        </div>
+
+        <!-- MatMenu Actions (More Icon) -->
+        <div class="data-table__actions-menu" [class.mobile-only-actions]="!useActionsMenu">
+          <button mat-icon-button [matMenuTriggerFor]="menu" (click)="$event.stopPropagation()">
+            <mat-icon>more_vert</mat-icon>
+          </button>
+          <mat-menu #menu="matMenu">
+            <ng-container *ngFor="let action of actions">
+              <button
+                *ngIf="isActionVisible(action, row)"
+                mat-menu-item
+                [disabled]="isActionDisabled(action, row)"
+                [attr.data-testid]="'action-' + action.id"
+                (click)="onAction($event, action.id, row)">
+                <mat-icon [color]="action.color">{{ action.icon }}</mat-icon>
+                <span>{{ action.label }}</span>
+              </button>
+            </ng-container>
+          </mat-menu>
+        </div>
+      </td>
+    </ng-container>
+
+    <!-- ─── Rows ─── -->
+    <tr mat-header-row *matHeaderRowDef="displayedColumnKeys(); sticky: stickyHeader"></tr>
+    
+    <tr
+      mat-row
+      *matRowDef="let row; columns: displayedColumnKeys();"
+      class="data-table__row"
+      [class.data-table__row--highlighted]="rowHighlightFn ? rowHighlightFn(row) : false"
+      [class.data-table__row--expanded]="expandedElement() === row"
+      (click)="onRowClick(row); toggleRowExpansion(row, $event)">
+    </tr>
+
+    <!-- ─── Expandable Detail Row ─── -->
+    <ng-container *ngIf="expandableTemplate">
+      <tr mat-row *matRowDef="let row; columns: ['expandedDetail']" class="data-table__detail-row"></tr>
+      
+      <!-- Hidden column to span full width for details -->
+      <ng-container matColumnDef="expandedDetail">
+        <td mat-cell *matCellDef="let row" [attr.colspan]="displayedColumnKeys().length">
+          <div class="data-table__detail-wrapper" [@detailExpand]="row === expandedElement() ? 'expanded' : 'collapsed'">
+            <ng-container *ngIf="row === expandedElement()">
+              <ng-container *ngTemplateOutlet="expandableTemplate; context: { $implicit: row }"></ng-container>
+            </ng-container>
+          </div>
+        </td>
+      </ng-container>
+    </ng-container>
+
+    <!-- ─── No Data Row (renders inside table structure) ─── -->
+    <tr class="mat-row data-table__empty-row" *matNoDataRow>
+      <td class="mat-cell" [attr.colspan]="displayedColumnKeys().length">
+        <app-empty-state
+          *ngIf="!loading"
+          title="No records found"
+          description="There is no data to display matching your criteria."
+          icon="search_off">
+        </app-empty-state>
+      </td>
+    </tr>
+
+  </table>
+</div>
+

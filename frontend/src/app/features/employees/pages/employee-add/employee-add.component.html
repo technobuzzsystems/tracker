@@ -1,0 +1,27 @@
+<app-page-header
+  title="Add Employee"
+  icon="person_add"
+  [showBackButton]="true"
+  (back)="onCancel()"
+  [breadcrumbs]="[
+    { label: 'Home', route: '/', icon: 'home' },
+    { label: 'Employees', route: '/employees' },
+    { label: 'Add' }
+  ]">
+</app-page-header>
+
+<div class="employee-add-container" *ngIf="!isLoading()">
+  <app-employee-form
+    [form]="form"
+    [departments]="departments()"
+    [designations]="designations()"
+    [roles]="roles()"
+    [companies]="companies()"
+    [branches]="branches()"
+    [currentUserRole]="currentUserRole"
+    [isLoading]="isSubmitting()"
+    [isEditMode]="false"
+    (formSubmit)="onFormSubmit()"
+    (cancel)="onCancel()">
+  </app-employee-form>
+</div>

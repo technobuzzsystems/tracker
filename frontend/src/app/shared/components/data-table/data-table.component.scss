@@ -1,0 +1,201 @@
+// ============================================================
+// Data Table Component Styles
+// ============================================================
+
+.data-table-container {
+  position: relative;
+  width: 100%;
+  overflow-x: auto; // Horizontal scrolling for wide tables on desktop
+  background-color: var(--card-bg);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+
+// ─── Loading Overlay ──────────────────────────────────────────
+.data-table-loading-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(255, 255, 255, 0.6);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  backdrop-filter: blur(2px);
+}
+
+// ─── Core Table Styling ───────────────────────────────────────
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+
+  // Sticky header background fix
+  th.mat-header-cell {
+    background-color: #f9fafb;
+    color: var(--text-muted);
+    font-weight: 600;
+    font-size: 15px !important;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border-color);
+    white-space: nowrap;
+    
+    // Support sticky headers
+    &.sticky {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+  }
+
+  td.mat-cell {
+    padding: 12px 16px;
+    color: var(--text-main);
+    font-size: 0.9rem;
+    border-bottom: 1px solid var(--border-color);
+    vertical-align: middle;
+    word-break: break-word;
+    white-space: normal;
+  }
+
+  // Column Alignments
+  &__align-center {
+    text-align: center;
+    justify-content: center;
+    ::ng-deep .mat-sort-header-container { justify-content: center; }
+  }
+  &__align-right { text-align: right; justify-content: flex-end; }
+  &__align-left { text-align: left; justify-content: flex-start; }
+
+  // ─── Columns ───
+  &__select-col {
+    width: 48px;
+    padding-right: 0 !important;
+  }
+
+  &__actions-col {
+    width: 1%; // Compact as possible
+    white-space: nowrap;
+
+    // Optional Sticky Action column
+    &.sticky {
+      position: sticky;
+      right: 0;
+      background-color: inherit;
+      z-index: 2;
+      box-shadow: -2px 0 4px rgba(0,0,0,0.05);
+    }
+  }
+
+  &__actions-inline {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+
+  &__actions-menu {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  // Responsive Action Visibility
+  .desktop-only-actions {
+    @media (max-width: 991px) {
+      display: none !important;
+    }
+  }
+
+  .mobile-only-actions {
+    display: none !important;
+    @media (max-width: 991px) {
+      display: flex !important;
+    }
+  }
+
+  // ─── Rows ───
+  &__row {
+    transition: var(--transition-fast);
+    background-color: var(--card-bg);
+
+    &:hover {
+      background-color: #f8fafc;
+      cursor: pointer;
+    }
+
+    &--highlighted {
+      background-color: #ebf8ff;
+      border-left: 4px solid var(--primary-color);
+    }
+
+    &--expanded {
+      background-color: #f7fafc;
+      border-bottom-color: transparent; // merge visually with detail row
+    }
+  }
+
+  // ─── Detail/Expanded Row ───
+  &__detail-row {
+    height: 0;
+    
+    td {
+      border-bottom-width: 0;
+      padding: 0;
+    }
+  }
+
+  &__detail-wrapper {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background-color: #fdfdfd;
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  // ─── Empty State ───
+  &__empty-row {
+    td {
+      border-bottom: none;
+      padding: 40px 20px;
+    }
+  }
+
+  // Formatter utilities
+  .text-success { color: #38a169; }
+  .text-disabled { color: #a0aec0; }
+}
+
+// ============================================================
+// Responsive Mobile Card View (Container Query / Media Query)
+// ============================================================
+
+@media (max-width: 991px) {
+  .data-table-container {
+    width: 100%;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+
+    .data-table {
+      th.mat-header-cell,
+      th.mat-mdc-header-cell,
+      td.mat-cell,
+      td.mat-mdc-cell {
+        white-space: nowrap;
+        padding: 10px 14px;
+      }
+
+      // Hide long GPS Location & Face column on mobile/tablet (accessible via 3-dots menu -> View Location & Face)
+      th[data-testid="data-table-header-remarks"],
+      td[data-testid="data-table-cell-remarks"] {
+        display: none !important;
+      }
+    }
+  }
+}
+
+

@@ -1,0 +1,77 @@
+<div class="expense-container">
+  <!-- Header Section -->
+  <div class="header-section">
+    <div>
+      <h1 class="page-title">Expense Policies</h1>
+      <p class="page-subtitle">Configure limits and rules for reimbursement categories</p>
+    </div>
+    <button class="btn-premium">
+      <mat-icon>add</mat-icon> New Rule
+    </button>
+  </div>
+
+  <div class="metrics-grid">
+    <div class="metric-card glass">
+      <div class="metric-icon total">
+        <mat-icon>category</mat-icon>
+      </div>
+      <div class="metric-content">
+        <p class="metric-label">Active Categories</p>
+        <h3 class="metric-value">{{ categories.length }}</h3>
+      </div>
+    </div>
+    <div class="metric-card glass">
+      <div class="metric-icon pending">
+        <mat-icon>gavel</mat-icon>
+      </div>
+      <div class="metric-content">
+        <p class="metric-label">Policy Rules</p>
+        <h3 class="metric-value">{{ policies.length }}</h3>
+      </div>
+    </div>
+  </div>
+
+  <div class="table-container glass">
+    <div class="table-header">
+      <h2>Role-Based Limits</h2>
+    </div>
+    
+    <div class="loading-state" *ngIf="isLoading">
+      <div class="spinner"></div>
+      <p>Loading policies...</p>
+    </div>
+
+    <div class="responsive-table-wrapper" *ngIf="!isLoading">
+      <table class="premium-table">
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Category</th>
+            <th>Max Limit (INR)</th>
+            <th>Requires Receipt</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let policy of policies">
+            <td><span class="emp-name">{{ policy.role_name || 'All Roles' }}</span></td>
+            <td><span class="category-badge">{{ policy.category_name }}</span></td>
+            <td class="amount-cell">{{ policy.max_limit | currency:'INR' }}</td>
+            <td>
+              <mat-icon *ngIf="policy.requires_receipt" class="status-success" style="font-size:20px;">check_circle</mat-icon>
+              <mat-icon *ngIf="!policy.requires_receipt" class="status-warning" style="font-size:20px;">remove_circle</mat-icon>
+            </td>
+            <td>
+              <button class="btn-icon" title="Edit">
+                <mat-icon>edit</mat-icon>
+              </button>
+            </td>
+          </tr>
+          <tr *ngIf="policies.length === 0">
+            <td colspan="5" class="text-center" style="padding: 32px; color: #64748b;">No policies defined yet.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

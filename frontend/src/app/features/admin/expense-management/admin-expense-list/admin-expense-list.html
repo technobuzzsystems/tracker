@@ -1,0 +1,220 @@
+<div class="expense-container">
+  <app-page-header
+    title="Review Expense Claims"
+    icon="request_quote"
+    [breadcrumbs]="[{ label: 'Home', route: '/', icon: 'home' }, { label: 'Admin Expenses' }]">
+  </app-page-header>
+
+  <!-- Metric Cards -->
+  <div class="metrics-grid">
+    <div class="metric-card glass">
+      <div class="metric-icon total">
+        <mat-icon>fact_check</mat-icon>
+      </div>
+      <div class="metric-content">
+        <p class="metric-label">Pending Requests</p>
+        <h3 class="metric-value">{{ pendingCount }} Claims</h3>
+      </div>
+    </div>
+    <div class="metric-card glass">
+      <div class="metric-icon pending">
+        <mat-icon>account_balance</mat-icon>
+      </div>
+      <div class="metric-content">
+        <p class="metric-label">Total Amount Pending</p>
+        <h3 class="metric-value">{{ totalPendingAmount | currency:'INR' }}</h3>
+      </div>
+    </div>
+  </div>
+
+  <!-- Data Table -->
+  <div class="table-container glass">
+    <div class="table-header">
+      <h2>Expense Claims History</h2>
+    </div>
+    
+    <div class="loading-state" *ngIf="isLoading">
+      <div class="spinner"></div>
+      <p>Loading pending claims...</p>
+    </div>
+
+    <div class="empty-state" *ngIf="!isLoading && claims.length === 0">
+      <mat-icon>done_all</mat-icon>
+      <h3>All Caught Up!</h3>
+      <p>There are no pending expense claims to review.</p>
+    </div>
+
+    <div class="responsive-table-wrapper" *ngIf="!isLoading && claims.length > 0">
+      <table class="premium-table">
+        <thead>
+          <tr>
+            <th>Employee</th>
+            <th>Date</th>
+            <th>Category</th>
+            <th>Description</th>
+            <th>Amount</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let claim of claims">
+              <td>
+                <div class="employee-cell">
+                  <div class="emp-avatar">{{ (claim.first_name?.[0] || 'E') | uppercase }}</div>
+                  <div class="emp-details">
+                    <span class="emp-name">{{ claim.first_name }} {{ claim.last_name }}</span>
+                    <span class="emp-code">{{ claim.employee_code }}</span>
+                  </div>
+                </div>
+              </td>
+              <td>{{ claim.expense_date | date:'mediumDate' }}</td>
+              <td>
+                <span class="category-badge">{{ claim.category_name || 'General' }}</span>
+              </td>
+              <td class="description-cell" [title]="claim.description">
+                {{ claim.description }}
+                <div *ngIf="claim.documents && claim.documents.length > 0 && claim.documents[0].file_path">
+                  <button type="button" (click)="openClaimDetail(claim)" class="view-receipt-link" style="background:none;border:none;padding:4px 0;color:#4f46e5;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
+                    <mat-icon style="font-size: 16px; width: 16px; height: 16px; vertical-align: middle;">receipt</mat-icon> View Receipt
+                  </button>
+                </div>
+              </td>
+            <td class="amount-cell">{{ claim.amount_claimed | currency:'INR' }}</td>
+            <td>
+              <span class="status-badge" [ngClass]="getStatusClass(claim.status)">
+                {{ claim.status }}
+              </span>
+            </td>
+            <td>
+              <div class="action-buttons">
+                <button class="btn-icon" (click)="openClaimDetail(claim)" title="View Expense Details & Receipt">
+                  <mat-icon style="color: #6a1b9a;">visibility</mat-icon>
+                </button>
+                <ng-container *ngIf="claim.status === 'Submitted' || claim.status === 'Under Review'">
+                  <button class="btn-icon approve" (click)="approveClaim(claim.id)" title="Approve">
+                    <mat-icon>check_circle</mat-icon>
+                  </button>
+                  <button class="btn-icon reject" (click)="rejectClaim(claim.id)" title="Reject">
+                    <mat-icon>cancel</mat-icon>
+                  </button>
+                </ng-container>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Admin Expense Claim Details & Receipt Preview Modal -->
+  <div class="claim-modal-backdrop" *ngIf="showDetailModal && selectedClaim" (click)="closeClaimDetail()">
+    <div class="claim-modal-card" (click)="$event.stopPropagation()">
+      <div class="claim-modal-header">
+        <div>
+          <h3>Expense Claim Details</h3>
+          <p class="modal-sub">{{ selectedClaim.first_name }} {{ selectedClaim.last_name }} ({{ selectedClaim.employee_code }})</p>
+        </div>
+        <button type="button" class="close-btn" (click)="closeClaimDetail()">
+          <mat-icon>close</mat-icon>
+        </button>
+      </div>
+
+      <div class="claim-modal-body">
+        <div class="claim-info-grid">
+          <div class="info-item">
+            <span class="info-label">Category</span>
+            <span class="category-badge">{{ selectedClaim.category_name || 'General' }}</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">Expense Date</span>
+            <span class="info-val">{{ selectedClaim.expense_date | date:'mediumDate' }}</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">Claimed Amount</span>
+            <span class="info-val amount-highlight">{{ selectedClaim.amount_claimed | currency:'INR' }}</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">Status</span>
+            <span class="status-badge" [ngClass]="getStatusClass(selectedClaim.status)">
+              {{ selectedClaim.status }}
+            </span>
+          </div>
+        </div>
+
+        <div class="desc-box">
+          <span class="info-label">Description</span>
+          <p>{{ selectedClaim.description || 'No description provided' }}</p>
+        </div>
+
+        <div class="receipt-preview-section" *ngIf="selectedClaim.documents && selectedClaim.documents.length > 0">
+          <div class="receipt-header">
+            <span class="info-label">Uploaded Receipt / Bill ({{ selectedClaim.documents[0].file_name || 'Receipt' }})</span>
+            <a [href]="getReceiptUrl(selectedClaim)" target="_blank" class="open-tab-link">
+              <mat-icon>open_in_new</mat-icon> Open Full Receipt
+            </a>
+          </div>
+
+          <div class="receipt-img-wrap" *ngIf="!isPdfFile(selectedClaim.documents[0].file_path)">
+            <img [src]="getReceiptUrl(selectedClaim)" alt="Uploaded Expense Receipt" class="receipt-preview-img" />
+          </div>
+
+          <div class="receipt-pdf-wrap" *ngIf="isPdfFile(selectedClaim.documents[0].file_path)">
+            <a [href]="getReceiptUrl(selectedClaim)" target="_blank" class="btn-primary">
+              <mat-icon>picture_as_pdf</mat-icon> View PDF Receipt
+            </a>
+          </div>
+        </div>
+
+        <div class="no-receipt-box" *ngIf="!selectedClaim.documents || selectedClaim.documents.length === 0">
+          <mat-icon>receipt</mat-icon>
+          <span>No receipt image attached to this claim.</span>
+        </div>
+      </div>
+
+      <div class="claim-modal-footer">
+        <button type="button" class="btn-close-modal" (click)="closeClaimDetail()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Category Management Section -->
+  <div class="table-container glass mt-4">
+    <div class="table-header">
+      <h2>Expense Categories</h2>
+      <p class="subtitle">Manage the categories available to employees for expense claims</p>
+    </div>
+    
+    <div class="category-add-form">
+      <input type="text" #catName placeholder="Category Name (e.g. Travel, Meals)" class="form-input">
+      <input type="text" #catDesc placeholder="Description (Optional)" class="form-input">
+      <button class="btn-primary" (click)="addCategory(catName.value, catDesc.value); catName.value=''; catDesc.value=''">
+        <mat-icon>add</mat-icon> Add Category
+      </button>
+    </div>
+
+    <div class="loading-state" *ngIf="isLoadingCategories">
+      <div class="spinner"></div>
+      <p>Loading categories...</p>
+    </div>
+
+    <div class="empty-state" *ngIf="!isLoadingCategories && categories.length === 0">
+      <mat-icon>category</mat-icon>
+      <h3>No Categories</h3>
+      <p>Add some expense categories above.</p>
+    </div>
+
+    <div class="categories-grid" *ngIf="!isLoadingCategories && categories.length > 0">
+      <div class="category-card" *ngFor="let cat of categories">
+        <div class="cat-info">
+          <h4>{{ cat.name }}</h4>
+          <p>{{ cat.description || 'No description provided' }}</p>
+        </div>
+        <button class="btn-icon reject" (click)="deleteCategory(cat.id)" title="Delete Category">
+          <mat-icon>delete</mat-icon>
+        </button>
+      </div>
+    </div>
+  </div>
+
+</div>

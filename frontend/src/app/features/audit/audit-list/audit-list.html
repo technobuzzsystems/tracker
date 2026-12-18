@@ -1,0 +1,185 @@
+<div class="page-container fade-in">
+  <div class="page-header">
+    <div class="header-content">
+      <h2><span class="material-icons title-icon">list_alt</span> Audit Logs</h2>
+      <p class="subtitle">Comprehensive record of all system activities and security events.</p>
+    </div>
+    <div class="header-actions">
+      <button class="btn btn-outline" routerLink="/audit/dashboard">
+        <span class="material-icons">bar_chart</span> Dashboard
+      </button>
+      <button class="btn btn-primary premium-btn" (click)="exportCSV()">
+        <span class="material-icons">file_download</span> Export CSV
+      </button>
+    </div>
+  </div>
+
+  <div class="filters-card">
+    <div class="filters-grid">
+      <div class="filter-group">
+        <label>Module</label>
+        <select class="form-control premium-input" [(ngModel)]="filters.module" (ngModelChange)="onModuleChange()">
+          <option value="">All Modules</option>
+          <option value="Employee Management">Employee Management</option>
+          <option value="Leave Management">Leave Management</option>
+          <option value="Payroll">Payroll</option>
+          <option value="Loan Management">Loan Management</option>
+          <option value="Auth">Authentication</option>
+          <option value="Settings">Settings</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>Action</label>
+        <input type="text" class="form-control premium-input" placeholder="e.g. Create Employee" [(ngModel)]="filters.action" (input)="onSearch()">
+      </div>
+      <div class="filter-group">
+        <label>Status</label>
+        <select class="form-control premium-input" [(ngModel)]="filters.status" (ngModelChange)="onDropdownChange()">
+          <option value="">All Statuses</option>
+          <option value="Success">Success</option>
+          <option value="Failed">Failed</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>From Date</label>
+        <input type="date" class="form-control premium-input" [(ngModel)]="filters.startDate" (ngModelChange)="onDropdownChange()">
+      </div>
+      <div class="filter-group">
+        <label>To Date</label>
+        <input type="date" class="form-control premium-input" [(ngModel)]="filters.endDate" (ngModelChange)="onDropdownChange()">
+      </div>
+      <div class="filter-group action-group">
+        <button class="btn btn-text clear-btn" (click)="resetFilters()">
+          <span class="material-icons">clear</span> Clear Filters
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="table-container">
+    <div *ngIf="isLoading" class="loading-overlay">
+      <span class="material-icons spinning">refresh</span> Loading...
+    </div>
+
+    <table class="table premium-table">
+      <thead>
+        <tr>
+          <th>Date & Time</th>
+          <th>User</th>
+          <th>Module</th>
+          <th>Action</th>
+          <th>Status</th>
+          <th>IP / Device</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let log of logs">
+          <td class="whitespace-nowrap">
+            <div class="text-bold">{{ log.created_at | date:'mediumDate' }}</div>
+            <div class="text-muted small flex-align">
+              <span class="material-icons sm-icon">schedule</span> {{ log.created_at | date:'shortTime' }}
+            </div>
+          </td>
+          <td>
+            <div class="user-info">
+              <span class="user-name">{{ log.first_name }} {{ log.last_name }}</span>
+              <span class="badge role-badge">{{ log.role }}</span>
+            </div>
+          </td>
+          <td>
+            <span class="module-tag">{{ log.module }}</span>
+          </td>
+          <td>
+            <div class="text-bold">{{ log.action }}</div>
+            <div class="text-muted small" *ngIf="log.record_id">ID: {{ log.record_id }}</div>
+          </td>
+          <td>
+            <span class="status-badge" [ngClass]="{'success': log.status === 'Success', 'danger': log.status === 'Failed'}">
+              <span class="material-icons status-icon">{{ log.status === 'Success' ? 'check_circle' : 'error' }}</span>
+              {{ log.status }}
+            </span>
+          </td>
+          <td>
+            <div class="text-sm flex-align"><span class="material-icons sm-icon">router</span> {{ log.ip_address || 'N/A' }}</div>
+            <div class="text-xs text-muted flex-align"><span class="material-icons sm-icon">computer</span> {{ log.device || 'N/A' }}</div>
+          </td>
+          <td>
+            <button class="btn-icon" title="View Changes" *ngIf="log.old_value || log.new_value" (click)="viewDetails(log)">
+              <span class="material-icons">visibility</span>
+            </button>
+          </td>
+        </tr>
+        <tr *ngIf="logs.length === 0 && !isLoading">
+          <td colspan="7" class="empty-state">
+            <div class="empty-content">
+              <span class="material-icons giant-icon">search_off</span>
+              <p>No audit logs found matching your criteria.</p>
+              <span class="hint">Try adjusting your filters or date range.</span>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="pagination-footer" *ngIf="totalPages > 1">
+      <div class="pagination-info">
+        Showing <strong>{{ (currentPage - 1) * pageSize + 1 }}</strong> to <strong>{{ Math.min(currentPage * pageSize, totalLogs) }}</strong> of <strong>{{ totalLogs }}</strong> entries
+      </div>
+      <div class="pagination-controls">
+        <button class="btn page-btn" [disabled]="currentPage === 1" (click)="changePage(currentPage - 1)">
+          <span class="material-icons">chevron_left</span>
+        </button>
+        <span class="page-current">Page <span class="highlight">{{ currentPage }}</span> of {{ totalPages }}</span>
+        <button class="btn page-btn" [disabled]="currentPage === totalPages" (click)="changePage(currentPage + 1)">
+          <span class="material-icons">chevron_right</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" *ngIf="selectedLog" (click)="closeDetails()">
+  <div class="modal-content fade-in-up" (click)="$event.stopPropagation()">
+    <div class="modal-header">
+      <h3><span class="material-icons title-icon">find_replace</span> Change Details</h3>
+      <button class="btn-icon close-btn" (click)="closeDetails()">
+        <span class="material-icons">close</span>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="log-meta">
+        <div class="meta-item"><strong>Module:</strong> {{ selectedLog.module }}</div>
+        <div class="meta-item"><strong>Action:</strong> {{ selectedLog.action }}</div>
+        <div class="meta-item"><strong>Record ID:</strong> {{ selectedLog.record_id || 'N/A' }}</div>
+      </div>
+      
+      <div class="diff-container">
+        <div class="diff-pane old-value" *ngIf="selectedLog.old_value">
+          <h4><span class="material-icons">remove_circle_outline</span> Old Value</h4>
+          <div class="property-list">
+            <div class="property-item" *ngFor="let prop of getParsedData(selectedLog.old_value)">
+              <span class="prop-key">{{ prop.key }}</span>
+              <span class="prop-val">{{ prop.value }}</span>
+            </div>
+            <div class="property-empty" *ngIf="getParsedData(selectedLog.old_value).length === 0">
+              No visible fields
+            </div>
+          </div>
+        </div>
+        <div class="diff-pane new-value" *ngIf="selectedLog.new_value">
+          <h4><span class="material-icons">add_circle_outline</span> New Value</h4>
+          <div class="property-list">
+            <div class="property-item" *ngFor="let prop of getParsedData(selectedLog.new_value)">
+              <span class="prop-key">{{ prop.key }}</span>
+              <span class="prop-val">{{ prop.value }}</span>
+            </div>
+            <div class="property-empty" *ngIf="getParsedData(selectedLog.new_value).length === 0">
+              No visible fields
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,160 @@
+<div class="expense-container">
+  <!-- Header Section -->
+  <div class="header-section">
+    <div>
+      <h1 class="page-title">My Expenses</h1>
+      <p class="page-subtitle">Track and manage your reimbursement claims</p>
+    </div>
+    <button class="btn-premium" routerLink="new">
+      <mat-icon>add</mat-icon> New Claim
+    </button>
+  </div>
+
+  <!-- Metric Cards -->
+  <div class="metrics-grid">
+    <div class="metric-card glass">
+      <div class="metric-icon total">
+        <mat-icon>account_balance_wallet</mat-icon>
+      </div>
+      <div class="metric-content">
+        <p class="metric-label">Total Claimed</p>
+        <h3 class="metric-value">{{ totalClaimed | currency:'INR' }}</h3>
+      </div>
+    </div>
+    <div class="metric-card glass">
+      <div class="metric-icon pending">
+        <mat-icon>hourglass_empty</mat-icon>
+      </div>
+      <div class="metric-content">
+        <p class="metric-label">Pending Approval</p>
+        <h3 class="metric-value">{{ pendingAmount | currency:'INR' }}</h3>
+      </div>
+    </div>
+  </div>
+
+  <!-- Data Table -->
+  <div class="table-container glass">
+    <div class="table-header">
+      <h2>Recent Claims</h2>
+    </div>
+    
+    <div class="loading-state" *ngIf="isLoading">
+      <div class="spinner"></div>
+      <p>Loading your claims...</p>
+    </div>
+
+    <div class="empty-state" *ngIf="!isLoading && claims.length === 0">
+      <mat-icon>receipt_long</mat-icon>
+      <h3>No claims found</h3>
+      <p>You haven't submitted any expense claims yet.</p>
+    </div>
+
+    <div class="responsive-table-wrapper" *ngIf="!isLoading && claims.length > 0">
+      <table class="premium-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Category</th>
+            <th>Description</th>
+            <th class="text-center">Amount</th>
+            <th class="text-center">Status</th>
+            <th class="text-center">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let claim of claims">
+            <td>{{ claim.expense_date | date:'mediumDate' }}</td>
+            <td><span class="category-badge">{{ claim.category_name || 'General' }}</span></td>
+            <td class="truncate" [title]="claim.description">{{ claim.description }}</td>
+            <td class="amount-cell text-center">{{ claim.amount_claimed | currency:'INR' }}</td>
+            <td class="text-center">
+              <span class="status-badge" [ngClass]="getStatusClass(claim.status)">
+                {{ claim.status }}
+              </span>
+            </td>
+            <td class="text-center">
+              <button type="button"
+                      class="btn-icon"
+                      (click)="openClaimDetail(claim)"
+                      title="View Expense Details & Receipt">
+                <mat-icon style="color: #6a1b9a;">visibility</mat-icon>
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Expense Claim Details & Receipt Preview Modal -->
+  <div class="claim-modal-backdrop" *ngIf="showDetailModal && selectedClaim" (click)="closeClaimDetail()">
+    <div class="claim-modal-card" (click)="$event.stopPropagation()">
+      <div class="claim-modal-header">
+        <div>
+          <h3>Expense Claim Details</h3>
+          <p class="modal-sub">Submitted on {{ (selectedClaim.submitted_date || selectedClaim.expense_date) | date:'mediumDate' }}</p>
+        </div>
+        <button type="button" class="close-btn" (click)="closeClaimDetail()">
+          <mat-icon>close</mat-icon>
+        </button>
+      </div>
+
+      <div class="claim-modal-body">
+        <div class="claim-info-grid">
+          <div class="info-item">
+            <span class="info-label">Category</span>
+            <span class="category-badge">{{ selectedClaim.category_name || 'General' }}</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">Expense Date</span>
+            <span class="info-val">{{ selectedClaim.expense_date | date:'mediumDate' }}</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">Claimed Amount</span>
+            <span class="info-val amount-highlight">{{ selectedClaim.amount_claimed | currency:'INR' }}</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">Status</span>
+            <span class="status-badge" [ngClass]="getStatusClass(selectedClaim.status)">
+              {{ selectedClaim.status }}
+            </span>
+          </div>
+        </div>
+
+        <div class="desc-box">
+          <span class="info-label">Description</span>
+          <p>{{ selectedClaim.description || 'No description provided' }}</p>
+        </div>
+
+        <div class="receipt-preview-section" *ngIf="selectedClaim.documents && selectedClaim.documents.length > 0">
+          <div class="receipt-header">
+            <span class="info-label">Uploaded Receipt / Bill ({{ selectedClaim.documents[0].file_name || 'Receipt' }})</span>
+            <a [href]="getReceiptUrl(selectedClaim)" target="_blank" class="open-tab-link">
+              <mat-icon>open_in_new</mat-icon> Open Full Receipt
+            </a>
+          </div>
+
+          <div class="receipt-img-wrap" *ngIf="!isPdfFile(selectedClaim.documents[0].file_path)">
+            <img [src]="getReceiptUrl(selectedClaim)" alt="Uploaded Expense Receipt" class="receipt-preview-img" />
+          </div>
+
+          <div class="receipt-pdf-wrap" *ngIf="isPdfFile(selectedClaim.documents[0].file_path)">
+            <a [href]="getReceiptUrl(selectedClaim)" target="_blank" class="btn-premium">
+              <mat-icon>picture_as_pdf</mat-icon> View PDF Receipt
+            </a>
+          </div>
+        </div>
+
+        <div class="no-receipt-box" *ngIf="!selectedClaim.documents || selectedClaim.documents.length === 0">
+          <mat-icon>receipt</mat-icon>
+          <span>No receipt image attached to this claim.</span>
+        </div>
+      </div>
+
+      <div class="claim-modal-footer">
+        <button type="button" class="btn-close-modal" (click)="closeClaimDetail()">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+

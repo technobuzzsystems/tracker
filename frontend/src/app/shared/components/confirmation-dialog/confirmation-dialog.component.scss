@@ -1,0 +1,176 @@
+// ============================================================
+// Confirmation Dialog Component Styles
+// ============================================================
+
+.confirmation-dialog {
+  position: relative;
+  box-sizing: border-box;
+
+  // ─── Close Icon (absolute top-right) ────────────────────────
+  &__close-icon {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    color: #a0aec0;
+    z-index: 1;
+
+    &:hover:not([disabled]) {
+      color: #4a5568;
+    }
+
+    &[disabled] {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+  }
+
+  // ─── Content Area ────────────────────────────────────────────
+  &__content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 32px 28px 16px !important; // override Material default
+    gap: 12px;
+    // Extra top padding to clear the close icon on narrow dialogs
+    padding-top: 40px !important;
+
+    @media (max-width: 480px) {
+      padding: 36px 20px 12px !important;
+    }
+  }
+
+  // ─── Title ───────────────────────────────────────────────────
+  &__title {
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: #1a202c;
+    margin: 0;
+    line-height: 1.4;
+    overflow-wrap: break-word;
+    word-break: break-word;
+
+    @media (max-width: 480px) {
+      font-size: 1.05rem;
+    }
+  }
+
+  // ─── Message ─────────────────────────────────────────────────
+  &__message {
+    font-size: 0.9rem;
+    color: #4a5568;
+    margin: 0;
+    line-height: 1.6;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    max-width: 380px;
+  }
+
+  // ─── Details (supplementary info) ────────────────────────────
+  &__details {
+    font-size: 0.82rem;
+    color: #718096;
+    background-color: #f7fafc;
+    border-left: 3px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 10px 14px;
+    text-align: left;
+    width: 100%;
+    box-sizing: border-box;
+    line-height: 1.6;
+    overflow-wrap: break-word;
+
+    // Style projected list content inside TemplateRef details
+    ul, ol {
+      margin: 4px 0 0 0;
+      padding-left: 18px;
+
+      li {
+        margin-bottom: 4px;
+      }
+    }
+  }
+
+  // ─── Action Buttons ──────────────────────────────────────────
+  &__actions {
+    padding: 8px 24px 20px !important; // override Material default
+    gap: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+
+    @media (max-width: 480px) {
+      flex-direction: column-reverse;
+      padding: 8px 16px 16px !important;
+
+      button {
+        width: 100%;
+      }
+    }
+  }
+
+  &__cancel-btn {
+    min-width: 90px;
+  }
+
+  &__confirm-btn {
+    min-width: 110px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    &[disabled] {
+      opacity: 0.7;
+    }
+  }
+
+  &__btn-spinner {
+    // Keep spinner inline within the button
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+// ─── Type-themed Icon Circles ────────────────────────────────────
+.dialog-icon-circle {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+
+  .confirmation-dialog__type-icon {
+    font-size: 32px;
+    width: 32px;
+    height: 32px;
+  }
+
+  // ── info ──
+  &--info {
+    background-color: #ebf8ff;
+    .confirmation-dialog__type-icon { color: #2b6cb0; }
+  }
+
+  // ── warning ──
+  &--warning {
+    background-color: #fffbeb;
+    .confirmation-dialog__type-icon { color: #b7791f; }
+  }
+
+  // ── danger ──
+  &--danger {
+    background-color: #fff5f5;
+    .confirmation-dialog__type-icon { color: #c53030; }
+  }
+
+  // ── success ──
+  &--success {
+    background-color: #f0fff4;
+    .confirmation-dialog__type-icon { color: #276749; }
+  }
+}

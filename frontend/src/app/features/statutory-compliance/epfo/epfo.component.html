@@ -1,0 +1,266 @@
+<div class="page-container">
+  <div class="page-header">
+    <div class="header-content">
+      <h1 class="page-title">EPFO Compliance</h1>
+      <p class="page-description">Generate ECR, view PF summaries, and record Challan history with ease.</p>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <div class="card mb-4 border-0">
+    <div class="card-body p-4">
+      <div class="row align-items-end">
+        <div class="col-md-4 mb-3 mb-md-0">
+          <label class="form-label fw-bold text-secondary">Wage Month</label>
+          <select class="form-select form-select-lg bg-light border-0 shadow-sm" [(ngModel)]="selectedMonth" (change)="activeTab === 'summary' ? loadSummary() : null">
+            <option *ngFor="let m of months" [value]="m.value">{{ m.label }}</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label fw-bold text-secondary">Wage Year</label>
+          <select class="form-select form-select-lg bg-light border-0 shadow-sm" [(ngModel)]="selectedYear" (change)="activeTab === 'summary' ? loadSummary() : null">
+            <option *ngFor="let y of years" [value]="y">{{ y }}</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <ul class="nav nav-tabs mb-4">
+    <li class="nav-item">
+      <a class="nav-link" [class.active]="activeTab === 'ecr'" (click)="setTab('ecr')" style="cursor:pointer">
+        <i class="fas fa-file-export me-2"></i>Generate ECR
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link" [class.active]="activeTab === 'summary'" (click)="setTab('summary')" style="cursor:pointer">
+        <i class="fas fa-chart-pie me-2"></i>PF Summary
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link" [class.active]="activeTab === 'challan'" (click)="setTab('challan')" style="cursor:pointer">
+        <i class="fas fa-receipt me-2"></i>Challan History
+      </a>
+    </li>
+  </ul>
+
+  <!-- Tab Contents -->
+  <div class="tab-content">
+    
+    <!-- ECR Generator -->
+    <div *ngIf="activeTab === 'ecr'" class="animate__animated animate__fadeIn">
+      <div class="row">
+        <div class="col-lg-6 mb-4">
+          <div class="ecr-banner h-100 d-flex flex-column justify-content-center">
+            <div class="ecr-icon-container">
+              <i class="fas fa-file-alt"></i>
+            </div>
+            <h4 class="fw-bold text-dark mb-3">Electronic Challan cum Return (.txt)</h4>
+            <p class="text-secondary mb-4 px-4">Generate the official ECR v2.0 text file conforming to the latest EPFO specifications. All statutory limits are automatically applied based on the payroll deductions.</p>
+            <div>
+              <button class="btn btn-primary btn-lg px-5 rounded-pill" (click)="generateEcr()">
+                <i class="fas fa-download me-2"></i> Download ECR File
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-6 mb-4">
+          <div class="workflow-box h-100">
+            <h5 class="workflow-title"><i class="fas fa-tasks me-2 text-primary"></i> EPFO Upload Workflow</h5>
+            <ul class="workflow-list">
+              <li>Download the ECR.txt file from this portal.</li>
+              <li>Login to the official <a href="https://unifiedportal-emp.epfindia.gov.in/epfo/" target="_blank" class="text-decoration-none fw-bold">EPFO Employer Portal</a>.</li>
+              <li>Navigate to <strong>Payments &gt; ECR Upload</strong> and select the current Wage Month.</li>
+              <li>Upload the ECR.txt file. The portal will validate UANs and formatting.</li>
+              <li>Generate the TRRN Challan and complete the payment.</li>
+              <li>Record the TRRN in the <em>Challan History</em> tab here.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PF Summary -->
+    <div *ngIf="activeTab === 'summary'" class="animate__animated animate__fadeIn">
+      <div class="card mb-4" *ngIf="pfSummary; else noData">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <h5 class="mb-0 fw-bold"><i class="fas fa-calculator me-2 text-primary"></i>Provident Fund Summary</h5>
+          <button class="btn btn-outline-primary btn-sm rounded-pill px-3" (click)="loadContributionReport()">
+            <i class="fas fa-list me-1"></i> View Detailed Report
+          </button>
+        </div>
+        <div class="card-body p-4">
+          <div class="row mb-5">
+            <div class="col-md-4 mb-3 mb-md-0">
+              <div class="stat-card stat-light">
+                <h6>Total Employees</h6>
+                <h3>{{ pfSummary.employeeCount }}</h3>
+              </div>
+            </div>
+            <div class="col-md-4 mb-3 mb-md-0">
+              <div class="stat-card stat-light">
+                <h6>Total PF Wages</h6>
+                <h3>₹{{ pfSummary.totalPfWages | number:'1.2-2' }}</h3>
+              </div>
+            </div>
+            <div class="col-md-4">
+              <div class="stat-card stat-primary">
+                <h6>Total Remittance</h6>
+                <h3>₹{{ pfSummary.totalRemittance | number:'1.2-2' }}</h3>
+              </div>
+            </div>
+          </div>
+          
+          <h6 class="fw-bold text-secondary mb-3 text-uppercase tracking-wide">Contribution Breakdown</h6>
+          <div class="table-responsive rounded border">
+            <table class="table table-hover mb-0">
+              <tbody>
+                <tr>
+                  <td><div class="d-flex align-items-center"><div class="bg-primary rounded-circle me-3" style="width: 10px; height: 10px;"></div><strong>Employee PF Contribution (12%)</strong></div></td>
+                  <td class="text-end fw-bold text-dark">₹{{ pfSummary.employeePf | number:'1.2-2' }}</td>
+                </tr>
+                <tr>
+                  <td><div class="d-flex align-items-center"><div class="bg-info rounded-circle me-3" style="width: 10px; height: 10px;"></div><strong>Employer PF Contribution (3.67%)</strong></div></td>
+                  <td class="text-end fw-bold text-dark">₹{{ pfSummary.employerPf | number:'1.2-2' }}</td>
+                </tr>
+                <tr>
+                  <td><div class="d-flex align-items-center"><div class="bg-success rounded-circle me-3" style="width: 10px; height: 10px;"></div><strong>Employer EPS Contribution (8.33%)</strong></div></td>
+                  <td class="text-end fw-bold text-dark">₹{{ pfSummary.epsContribution | number:'1.2-2' }}</td>
+                </tr>
+              </tbody>
+              <tfoot class="table-light">
+                <tr>
+                  <th class="py-3"><strong>Total Payable Amount</strong></th>
+                  <th class="text-end py-3 text-primary fs-5"><strong>₹{{ pfSummary.totalRemittance | number:'1.2-2' }}</strong></th>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Detailed Report -->
+      <div class="card mt-4" *ngIf="pfContributionReport.length > 0">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+          <h5 class="mb-0 fw-bold"><i class="fas fa-users me-2 text-primary"></i>Employee-wise Breakdown</h5>
+        </div>
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-hover mb-0 align-middle">
+              <thead class="table-light">
+                <tr>
+                  <th>Employee</th>
+                  <th>UAN Number</th>
+                  <th class="text-end">Statutory Wages</th>
+                  <th class="text-end">EE PF (12%)</th>
+                  <th class="text-end">ER PF (3.67%)</th>
+                  <th class="text-end">ER EPS (8.33%)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let r of pfContributionReport">
+                  <td>
+                    <div class="fw-bold text-dark">{{ r.employeeName }}</div>
+                    <div class="small text-muted">{{ r.employeeCode }}</div>
+                  </td>
+                  <td><span class="font-monospace text-primary bg-primary bg-opacity-10 px-2 py-1 rounded">{{ r.uan }}</span></td>
+                  <td class="text-end fw-medium">₹{{ r.pfWages | number:'1.2-2' }}</td>
+                  <td class="text-end fw-medium text-success">₹{{ r.employeePf | number:'1.2-2' }}</td>
+                  <td class="text-end fw-medium text-info">₹{{ r.employerPf | number:'1.2-2' }}</td>
+                  <td class="text-end fw-medium text-primary">₹{{ r.epsContribution | number:'1.2-2' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Challan History -->
+    <div *ngIf="activeTab === 'challan'" class="animate__animated animate__fadeIn">
+      <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center py-3 bg-white">
+          <h5 class="mb-0 fw-bold"><i class="fas fa-history me-2 text-primary"></i>Challan History</h5>
+          <button class="btn btn-primary btn-sm rounded-pill px-3" (click)="openChallanModal()">
+            <i class="fas fa-plus me-1"></i> Record Payment
+          </button>
+        </div>
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-hover mb-0 align-middle">
+              <thead class="table-light">
+                <tr>
+                  <th>Wage Month</th>
+                  <th>TRRN Number</th>
+                  <th>Amount Paid</th>
+                  <th>Status</th>
+                  <th>Payment Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngIf="challanHistory.length === 0">
+                  <td colspan="5" class="text-center py-5 text-muted">
+                    <div class="mb-3"><i class="fas fa-receipt fs-1 text-light"></i></div>
+                    No challan records found for the selected month.
+                  </td>
+                </tr>
+                <tr *ngFor="let challan of challanHistory">
+                  <td class="fw-medium">{{ challan.wage_month }}</td>
+                  <td><span class="font-monospace fw-bold text-dark bg-light px-2 py-1 rounded border">{{ challan.trrn }}</span></td>
+                  <td class="fw-bold">₹{{ challan.amount | number:'1.2-2' }}</td>
+                  <td><span class="badge bg-success bg-opacity-10 text-success border border-success"><i class="fas fa-check-circle me-1"></i>{{ challan.status }}</span></td>
+                  <td class="text-secondary">{{ challan.payment_date | date:'mediumDate' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    
+  </div>
+</div>
+
+<!-- Modal for Recording Challan -->
+<div class="modal fade" tabindex="-1" [class.show]="showChallanModal" [style.display]="showChallanModal ? 'block' : 'none'" [class.d-block]="showChallanModal">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg" style="border-radius: 16px; overflow: hidden;">
+      <div class="modal-header bg-light border-0 py-3">
+        <h5 class="modal-title fw-bold"><i class="fas fa-receipt me-2 text-primary"></i>Record TRRN Challan</h5>
+        <button type="button" class="btn-close" (click)="closeChallanModal()"></button>
+      </div>
+      <div class="modal-body p-4">
+        <div class="mb-4">
+          <label class="form-label fw-bold text-secondary">Wage Month</label>
+          <input type="text" class="form-control form-control-lg bg-light" [(ngModel)]="newChallan.wage_month" disabled>
+        </div>
+        <div class="mb-4">
+          <label class="form-label fw-bold text-secondary">TRRN Number</label>
+          <input type="text" class="form-control form-control-lg" [(ngModel)]="newChallan.trrn" placeholder="e.g. 1012308012345">
+        </div>
+        <div class="mb-4">
+          <label class="form-label fw-bold text-secondary">Amount Paid (₹)</label>
+          <input type="number" class="form-control form-control-lg" [(ngModel)]="newChallan.amount" placeholder="0.00">
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-bold text-secondary">Payment Date</label>
+          <input type="date" class="form-control form-control-lg" [(ngModel)]="newChallan.payment_date">
+        </div>
+      </div>
+      <div class="modal-footer border-0 bg-light py-3">
+        <button type="button" class="btn btn-link text-secondary text-decoration-none" (click)="closeChallanModal()">Cancel</button>
+        <button type="button" class="btn btn-primary px-4 rounded-pill" (click)="saveChallan()">Save Record</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div *ngIf="showChallanModal" class="modal-backdrop fade show"></div>
+
+<ng-template #noData>
+  <div class="text-center p-5 rounded bg-white shadow-sm border border-light mt-4">
+    <div class="mb-3"><i class="fas fa-box-open fs-1 text-light"></i></div>
+    <h5 class="fw-bold text-dark mb-2">No Data Available</h5>
+    <p class="text-secondary mb-0">Please ensure payroll is processed and finalized for <strong>{{ selectedMonth }}/{{ selectedYear }}</strong>.</p>
+  </div>
+</ng-template>

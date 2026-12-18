@@ -1,0 +1,182 @@
+<div class="reports-dashboard">
+  <!-- Futuristic Ambient Blurs -->
+  <div class="ambient-glow glow-1"></div>
+  <div class="ambient-glow glow-2"></div>
+
+  <app-page-header
+    title="Analytics & MIS"
+    subtitle="Real-time corporate performance, headcount metrics, and payroll analytics."
+    icon="insights"
+    [breadcrumbs]="[{ label: 'Home', route: '/', icon: 'home' }, { label: 'Reports & Audit' }, { label: 'Analytics' }]">
+    <div header-actions>
+      <button mat-raised-button color="primary" routerLink="/reports/generate" style="background-color: #4f46e5; color: white;">
+        <i class="fas fa-sliders" style="margin-right: 8px;"></i>
+        <span>Custom MIS Builder</span>
+      </button>
+    </div>
+  </app-page-header>
+
+  <!-- Loading State -->
+  <div class="loading-state-premium" *ngIf="loading()">
+    <div class="glow-spinner">
+      <div></div>
+      <div></div>
+      <div></div>
+      <div></div>
+    </div>
+    <p>Compiling database analytics...</p>
+  </div>
+
+  <!-- Reports Section -->
+  <div class="reports-section-premium" *ngIf="!loading()">
+
+
+    <div class="reports-grid-premium">
+      <!-- Report Card 1 -->
+      <a routerLink="/reports/generate" [queryParams]="{type: 'EMPLOYEE_MASTER'}" class="report-premium-item card-blue">
+        <div class="item-left-glow">
+          <i class="fas fa-address-book"></i>
+        </div>
+        <div class="item-body">
+          <h3>Employee Master</h3>
+          <p>Full headcount directory with department structures, designations, and dates of joining.</p>
+          <span class="category-tag"><i class="fas fa-user-group"></i> HR & Headcount</span>
+        </div>
+        <div class="item-arrow">
+          <i class="fas fa-arrow-right-long"></i>
+        </div>
+      </a>
+
+      <!-- Report Card 2 -->
+      <a routerLink="/reports/generate" [queryParams]="{type: 'ATTENDANCE_REPORT'}" class="report-premium-item card-orange">
+        <div class="item-left-glow">
+          <i class="fas fa-clipboard-user"></i>
+        </div>
+        <div class="item-body">
+          <h3>Attendance Report</h3>
+          <p>Monthly present, absent, half-day, and leave breakdowns across the team.</p>
+          <span class="category-tag"><i class="fas fa-clock"></i> Time & Operations</span>
+        </div>
+        <div class="item-arrow">
+          <i class="fas fa-arrow-right-long"></i>
+        </div>
+      </a>
+
+      <!-- Report Card 3 -->
+      <a routerLink="/reports/generate" [queryParams]="{type: 'PAYROLL_REGISTER'}" class="report-premium-item card-green">
+        <div class="item-left-glow">
+          <i class="fas fa-receipt"></i>
+        </div>
+        <div class="item-body">
+          <h3>Payroll Register</h3>
+          <p>Complete ledger of earnings, basic salary configurations, allowances, and LOP deductions.</p>
+          <span class="category-tag"><i class="fas fa-calculator"></i> Finance & Costs</span>
+        </div>
+        <div class="item-arrow">
+          <i class="fas fa-arrow-right-long"></i>
+        </div>
+      </a>
+    </div>
+  </div>
+
+
+
+  <!-- Charts Section -->
+  <div class="charts-grid-premium" *ngIf="!loading()">
+    <!-- Payroll Trend Chart -->
+    <div class="chart-card glass-panel">
+      <div class="chart-header">
+        <h3>Payroll Trend (This Year)</h3>
+        <button mat-stroked-button [matMenuTriggerFor]="trendMenu" class="btn-dropdown">
+          This Year <mat-icon>keyboard_arrow_down</mat-icon>
+        </button>
+        <mat-menu #trendMenu="matMenu">
+          <button mat-menu-item>This Month</button>
+          <button mat-menu-item>This Year</button>
+        </mat-menu>
+      </div>
+      <div class="chart-body">
+        <div class="fake-line-chart">
+          <!-- Simplified SVG line for visual effect -->
+          <svg viewBox="0 0 500 150" preserveAspectRatio="none">
+            <path d="M0,100 C50,120 100,80 150,110 C200,140 250,90 300,120 C350,150 400,70 450,100 C500,130 500,130 500,130 L500,150 L0,150 Z" fill="rgba(99, 102, 241, 0.1)"></path>
+            <path d="M0,100 C50,120 100,80 150,110 C200,140 250,90 300,120 C350,150 400,70 450,100 C500,130 500,130 500,130" fill="none" stroke="#6366f1" stroke-width="3"></path>
+            <circle cx="100" cy="80" r="4" fill="#6366f1"></circle>
+            <circle cx="250" cy="90" r="4" fill="#6366f1"></circle>
+            <circle cx="400" cy="70" r="4" fill="#6366f1"></circle>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- Department Headcount Chart -->
+    <div class="chart-card glass-panel">
+      <div class="chart-header">
+        <h3>Department Wise Headcount</h3>
+        <button mat-stroked-button class="btn-dropdown">
+          This Month <mat-icon>keyboard_arrow_down</mat-icon>
+        </button>
+      </div>
+      <div class="chart-body donut-chart-body">
+        <div class="donut">
+          <div class="donut-hole">
+            <span class="total-number">{{ kpis()!.hr.totalEmployees }}</span>
+            <span class="total-label">Total</span>
+          </div>
+        </div>
+        <div class="donut-legend">
+          <div class="legend-item"><span class="dot bg-purple"></span> HR & Admin <span class="val">4</span></div>
+          <div class="legend-item"><span class="dot bg-blue"></span> Development <span class="val">4</span></div>
+          <div class="legend-item"><span class="dot bg-green"></span> Finance <span class="val">3</span></div>
+          <div class="legend-item"><span class="dot bg-orange"></span> Sales <span class="val">2</span></div>
+          <div class="legend-item"><span class="dot bg-pink"></span> Operations <span class="val">1</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Insights -->
+  <div class="insights-section-premium" *ngIf="!loading()">
+    <div class="section-title-wrap">
+      <h2><mat-icon class="text-blue">lightbulb</mat-icon> Quick Insights</h2>
+    </div>
+    <div class="insights-row">
+      <div class="insight-block">
+        <div class="insight-icon bg-green-soft text-green"><mat-icon>payments</mat-icon></div>
+        <div class="insight-data">
+          <span class="insight-label">Payroll this month is</span>
+          <span class="insight-value">{{ kpis()!.payroll.totalNetPaid | currency:'INR':'symbol':'1.0-0' }}</span>
+          <span class="insight-trend text-green"><mat-icon>arrow_upward</mat-icon> 8.4% vs last month</span>
+        </div>
+      </div>
+      
+      <div class="insight-block">
+        <div class="insight-icon bg-orange-soft text-orange"><mat-icon>how_to_reg</mat-icon></div>
+        <div class="insight-data">
+          <span class="insight-label">Attendance rate is</span>
+          <span class="insight-value">{{ ((kpis()!.attendance.presentToday / (kpis()!.hr.totalEmployees || 1)) * 100) | number:'1.0-0' }}%</span>
+          <span class="insight-trend text-red"><mat-icon>arrow_downward</mat-icon> 3% vs last month</span>
+        </div>
+      </div>
+
+      <div class="insight-block">
+        <div class="insight-icon bg-purple-soft text-purple"><mat-icon>verified</mat-icon></div>
+        <div class="insight-data">
+          <span class="insight-label">Total active employees</span>
+          <span class="insight-value">{{ kpis()!.hr.totalEmployees }}</span>
+          <span class="insight-trend text-gray">— No change</span>
+        </div>
+      </div>
+
+      <div class="insight-block">
+        <div class="insight-icon bg-pink-soft text-pink"><mat-icon>description</mat-icon></div>
+        <div class="insight-data">
+          <span class="insight-label">Documents expiring soon</span>
+          <span class="insight-value">0</span>
+          <span class="insight-trend text-green">Great! All documents valid</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>

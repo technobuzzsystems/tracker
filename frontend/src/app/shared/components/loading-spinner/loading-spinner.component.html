@@ -1,0 +1,23 @@
+<!-- Overlay / Fullscreen mode -->
+<div
+  *ngIf="isLoading && isOverlay"
+  class="spinner-overlay"
+  role="status"
+  aria-label="Loading, please wait"
+  aria-live="polite">
+  <div class="spinner-overlay__content">
+    <mat-spinner [color]="color" [diameter]="diameter"></mat-spinner>
+    <p *ngIf="message" class="spinner-overlay__message">{{ message }}</p>
+  </div>
+</div>
+
+<!-- Inline mode (inside a parent container) -->
+<div
+  *ngIf="isLoading && !isOverlay"
+  class="spinner-inline"
+  role="status"
+  aria-label="Loading"
+  aria-live="polite">
+  <mat-spinner [color]="color" [diameter]="diameter"></mat-spinner>
+  <span *ngIf="message" class="spinner-inline__message">{{ message }}</span>
+</div>
