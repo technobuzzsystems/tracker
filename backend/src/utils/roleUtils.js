@@ -4,7 +4,9 @@
  */
 const normalizeRole = (role) => {
   if (!role || typeof role !== 'string') return '';
-  return role.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  const norm = role.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (norm === 'SUPERVISOR') return 'BRANCH_ADMIN';
+  return norm;
 };
 
 const SUPER_ADMIN_ROLES = ['SUPER_ADMIN', 'SUPERADMIN'];

@@ -84,7 +84,7 @@ export const APP_NAVIGATION: NavigationItem[] = [
         label: 'Branches',
         icon: 'store',
         route: '/branches',
-        allowedRoles: ['Super Admin', 'Company Admin', 'Branch Admin', 'Admin', 'SUPER_ADMIN', 'COMPANY_ADMIN', 'BRANCH_ADMIN'],
+        allowedRoles: ['Super Admin', 'Company Admin', 'Admin', 'SUPER_ADMIN', 'COMPANY_ADMIN'],
       },
       {
         id: 'departments',
@@ -98,7 +98,7 @@ export const APP_NAVIGATION: NavigationItem[] = [
         label: 'Designations',
         icon: 'badge',
         route: '/designations',
-        allowedRoles: ['admin', 'hr', 'Admin', 'HR', 'SUPER_ADMIN', 'COMPANY_ADMIN', 'BRANCH_ADMIN'],
+        allowedRoles: ['admin', 'hr', 'Admin', 'HR', 'SUPER_ADMIN', 'COMPANY_ADMIN'],
       }
     ]
   },

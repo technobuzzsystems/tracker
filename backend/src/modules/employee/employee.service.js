@@ -372,10 +372,17 @@ exports.getAllEmployees = async (query, userCtx) => {
     conditions.push(`e.company_id = $${paramCount}`);
     values.push(userCtx.companyId);
     paramCount++;
-    if ((userCtx.roleName === 'BRANCH_ADMIN' || userCtx.roleName === 'Branch Admin') && userCtx.branchId) {
-      conditions.push(`e.branch_id = $${paramCount}`);
-      values.push(userCtx.branchId);
-      paramCount++;
+    if (userCtx.roleName === 'BRANCH_ADMIN' || userCtx.roleName === 'Branch Admin' || userCtx.roleName === 'Supervisor') {
+      if (userCtx.branchId) {
+        conditions.push(`e.branch_id = $${paramCount}`);
+        values.push(userCtx.branchId);
+        paramCount++;
+      }
+      if (userCtx.userId) {
+        conditions.push(`e.created_by = $${paramCount}`);
+        values.push(userCtx.userId);
+        paramCount++;
+      }
     }
   } else if (query.companyId) {
     conditions.push(`e.company_id = $${paramCount}`);

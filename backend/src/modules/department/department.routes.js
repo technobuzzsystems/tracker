@@ -61,7 +61,7 @@ router.use(authMiddleware.protect);
  *       200:
  *         description: Departments retrieved successfully
  */
-router.get('/', authMiddleware.restrictTo('Admin', 'HR', 'Manager'), departmentController.getAllDepartments);
+router.get('/', authMiddleware.restrictTo('Admin', 'HR', 'Manager', 'BRANCH_ADMIN'), departmentController.getAllDepartments);
 
 /**
  * @swagger
@@ -84,7 +84,7 @@ router.get('/', authMiddleware.restrictTo('Admin', 'HR', 'Manager'), departmentC
  *       404:
  *         description: Department not found
  */
-router.get('/:id', authMiddleware.restrictTo('Admin', 'HR', 'Manager'), validateDepartmentId, departmentController.getDepartment);
+router.get('/:id', authMiddleware.restrictTo('Admin', 'HR', 'Manager', 'BRANCH_ADMIN'), validateDepartmentId, departmentController.getDepartment);
 
 /**
  * @swagger
@@ -115,7 +115,7 @@ router.get('/:id', authMiddleware.restrictTo('Admin', 'HR', 'Manager'), validate
  *       409:
  *         description: Conflict - Department code or name already exists
  */
-router.post('/', authMiddleware.restrictTo('Admin', 'HR'), validateCreateDepartment, departmentController.createDepartment);
+router.post('/', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), validateCreateDepartment, departmentController.createDepartment);
 
 /**
  * @swagger
@@ -153,7 +153,7 @@ router.post('/', authMiddleware.restrictTo('Admin', 'HR'), validateCreateDepartm
  *       409:
  *         description: Conflict - Department code or name already exists
  */
-router.patch('/:id', authMiddleware.restrictTo('Admin', 'HR'), validateUpdateDepartment, departmentController.updateDepartment);
+router.patch('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), validateUpdateDepartment, departmentController.updateDepartment);
 
 /**
  * @swagger
@@ -176,6 +176,6 @@ router.patch('/:id', authMiddleware.restrictTo('Admin', 'HR'), validateUpdateDep
  *       404:
  *         description: Department not found
  */
-router.delete('/:id', authMiddleware.restrictTo('Admin', 'HR'), validateDepartmentId, departmentController.deleteDepartment);
+router.delete('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), validateDepartmentId, departmentController.deleteDepartment);
 
 module.exports = router;

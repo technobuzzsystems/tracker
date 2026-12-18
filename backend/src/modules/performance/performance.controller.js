@@ -85,7 +85,7 @@ exports.getBranchDashboard = catchAsync(async (req, res, next) => {
 });
 
 exports.getBranchEmployees = catchAsync(async (req, res, next) => {
-  const employees = await performanceService.getBranchEmployees(req.user.branch_id, req.query.cycleId);
+  const employees = await performanceService.getBranchEmployees(req.user.branch_id, req.query.cycleId, req.user.id);
   res.status(200).json({ status: 'success', data: { employees } });
 });
 

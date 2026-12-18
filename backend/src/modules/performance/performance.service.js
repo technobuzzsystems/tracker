@@ -213,13 +213,13 @@ exports.getBranchDashboard = async (branchId, cycleId) => {
   };
 };
 
-exports.getBranchEmployees = async (branchId, cycleId) => {
+exports.getBranchEmployees = async (branchId, cycleId, createdBy = null) => {
   const result = await db.query(`
     SELECT e.id, e.first_name, e.last_name, e.employee_code as emp_code, ep.id as performance_id, ep.status, ep.branch_rating
     FROM employees e
     LEFT JOIN employee_performances ep ON e.id = ep.employee_id AND ($2::uuid IS NULL OR ep.cycle_id = $2)
-    WHERE e.branch_id = $1 AND e.deleted_at IS NULL
-  `, [branchId, cycleId || null]);
+    WHERE e.branch_id = $1 AND e.deleted_at IS NULL AND ($3::uuid IS NULL OR e.created_by = $3)
+  `, [branchId, cycleId || null, createdBy || null]);
   
   return result.rows;
 };

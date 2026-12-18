@@ -12,7 +12,9 @@ export enum Roles {
 /** Normalize any role string to UPPER_SNAKE for comparisons */
 export function normalizeRole(role: string | null | undefined): string {
   if (!role) return '';
-  return role.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  const norm = role.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (norm === 'SUPERVISOR') return Roles.BRANCH_ADMIN;
+  return norm;
 }
 
 export const MANAGEMENT_ROLES = [
