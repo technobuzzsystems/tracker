@@ -370,4 +370,42 @@ export class EmployeeListComponent implements OnInit, OnDestroy {
       this.faceStatusText.set(err.message || 'Face scan error');
     }
   }
+
+  isPendingApproval(emp: Employee): boolean {
+    return (emp.status as string) === 'pending_approval';
+  }
+
+  canApprove(): boolean {
+    try {
+      const user = JSON.parse(localStorage.getItem('user') || '{}');
+      const role = (user?.role || '').toUpperCase().replace(/[\s-]+/g, '_');
+      return ['COMPANY_ADMIN', 'ADMIN', 'HR', 'SUPER_ADMIN', 'SUPERADMIN'].includes(role);
+    } catch {
+      return false;
+    }
+  }
+
+  approveEmployee(emp: Employee): void {
+    this.employeeService.approve(emp.id).subscribe({
+      next: () => {
+        this.snackBar.open(`${emp.first_name} ${emp.last_name} approved!`, 'Close', { duration: 3000 });
+        this.loadEmployees(this.queryParams());
+      },
+      error: (err) => {
+        this.snackBar.open(err?.error?.message || 'Failed to approve employee', 'Close', { duration: 3500 });
+      }
+    });
+  }
+
+  rejectEmployee(emp: Employee): void {
+    this.employeeService.reject(emp.id).subscribe({
+      next: () => {
+        this.snackBar.open(`${emp.first_name} ${emp.last_name} rejected.`, 'Close', { duration: 3000 });
+        this.loadEmployees(this.queryParams());
+      },
+      error: (err) => {
+        this.snackBar.open(err?.error?.message || 'Failed to reject employee', 'Close', { duration: 3500 });
+      }
+    });
+  }
 }

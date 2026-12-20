@@ -22,7 +22,7 @@ exports.createEmployee = catchAsync(async (req, res, next) => {
   const employeeData = req.body;
   const createdBy = req.user.id;
 
-  const userCtx = { userId: req.user.id, roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
+  const userCtx = { id: req.user.id, roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
   const newEmployee = await employeeService.createEmployee(employeeData, createdBy, userCtx, req);
 
   res.status(201).json({
@@ -44,7 +44,7 @@ exports.getNextEmployeeCode = catchAsync(async (req, res, next) => {
 });
 
 exports.getAllEmployees = catchAsync(async (req, res, next) => {
-  const userCtx = { userId: req.user.id, roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
+  const userCtx = { id: req.user.id, roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
   const result = await employeeService.getAllEmployees(req.query, userCtx);
 
   res.status(200).json({
@@ -56,7 +56,7 @@ exports.getAllEmployees = catchAsync(async (req, res, next) => {
 
 exports.getEmployee = catchAsync(async (req, res, next) => {
   if (checkValidation(req, next)) return;
-  const userCtx = { userId: req.user.id, roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
+  const userCtx = { id: req.user.id, roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
   const employee = await employeeService.getEmployeeById(req.params.id, userCtx);
 
   res.status(200).json({
@@ -156,3 +156,30 @@ exports.getImportHistory = catchAsync(async (req, res, next) => {
   });
 });
 
+
+
+exports.approveEmployee = catchAsync(async (req, res, next) => {
+  const updated = await employeeService.approveEmployee(req.params.id, {
+    id: req.user.id,
+    roleName: req.user.role,
+    companyId: req.user.company_id
+  });
+  res.status(200).json({
+    success: true,
+    message: 'Employee approved successfully',
+    data: updated
+  });
+});
+
+exports.rejectEmployee = catchAsync(async (req, res, next) => {
+  const updated = await employeeService.rejectEmployee(req.params.id, {
+    id: req.user.id,
+    roleName: req.user.role,
+    companyId: req.user.company_id
+  });
+  res.status(200).json({
+    success: true,
+    message: 'Employee rejected successfully',
+    data: updated
+  });
+});

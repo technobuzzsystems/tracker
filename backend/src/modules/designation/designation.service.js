@@ -1,5 +1,6 @@
 const db = require('../../config/database');
 const AppError = require('../../utils/AppError');
+const { isBranchAdmin } = require('../../utils/roleUtils');
 
 /**
  * Creates a designation record
@@ -107,6 +108,11 @@ exports.getAllDesignations = async (queryParam, userCtx) => {
   const values = [];
   let paramCount = 1;
   const conditions = ['des.deleted_at IS NULL'];
+  if (userCtx && isBranchAdmin(userCtx.roleName) && userCtx.id) {
+    conditions.push(`des.created_by = $${paramCount}`);
+    values.push(userCtx.id);
+    paramCount++;
+  }
 
   // 1) Search
   if (search) {

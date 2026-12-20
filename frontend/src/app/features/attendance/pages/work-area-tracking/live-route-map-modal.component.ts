@@ -56,24 +56,26 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
             <button
               type="button"
               class="emp-filter-chip"
-              [class.active]="selectedEmployeeId() === 'ALL'"
-              (click)="selectEmployee('ALL')">
+              [class.active]="zoneFilter() === 'ALL' && selectedEmployeeId() === 'ALL'"
+              (click)="setZoneFilter('ALL')">
               All Live ({{ sessions.length }})
             </button>
-
-            @for (s of sessions; track s.id) {
-              <button
-                type="button"
-                class="emp-filter-chip"
-                [class.active]="selectedEmployeeId() === s.employee_id"
-                [class.chip-red]="s.current_zone_status === 'outside'"
-                [class.chip-green]="s.current_zone_status !== 'outside'"
-                (click)="selectEmployee(s.employee_id)">
-                <span class="status-dot" [class.dot-red]="s.current_zone_status === 'outside'" [class.dot-green]="s.current_zone_status !== 'outside'"></span>
-                <span>{{ s.employee_name }}</span>
-                <small>({{ s.current_zone_status === 'outside' ? 'OUTSIDE' : 'INSIDE' }})</small>
-              </button>
-            }
+            <button
+              type="button"
+              class="emp-filter-chip chip-green"
+              [class.active]="zoneFilter() === 'INSIDE'"
+              (click)="setZoneFilter('INSIDE')">
+              <span class="status-dot dot-green"></span>
+              Inside ({{ insideCount() }})
+            </button>
+            <button
+              type="button"
+              class="emp-filter-chip chip-red"
+              [class.active]="zoneFilter() === 'OUTSIDE'"
+              (click)="setZoneFilter('OUTSIDE')">
+              <span class="status-dot dot-red"></span>
+              Outside ({{ outsideCount() }})
+            </button>
           </div>
 
           <label class="toggle-idle-routes">
@@ -111,6 +113,133 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
               <p>Turn on "Show non-tracking routes too" above to inspect assigned routes, or wait for an employee to Start Tracking from ESS.</p>
             </div>
           }
+
+          @if (selectedSession(); as sel) {
+            <div style="position:absolute;top:12px;right:12px;z-index:1000;width:300px;background:#fff;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,0.18);padding:14px;font-family:Inter,sans-serif;font-size:12.5px;color:#0f172a;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">
+                <div>
+                  <div style="font-weight:800;font-size:14px;">{{ sel.employee_name }}</div>
+                  <div style="color:#64748b;font-size:11px;">{{ sel.employee_code }} • Sup: <b>{{ sel.supervisor_name || 'Admin' }}</b></div>
+                </div>
+                <button type="button" (click)="selectEmployee('ALL')" style="border:none;background:#f1f5f9;border-radius:6px;padding:2px 7px;cursor:pointer;font-weight:700;color:#475569;">← All</button>
+              </div>
+
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                <span style="padding:3px 9px;border-radius:999px;font-weight:800;font-size:11px;"
+                      [style.background]="sel.current_zone_status === 'outside' ? '#fee2e2' : '#dcfce7'"
+                      [style.color]="sel.current_zone_status === 'outside' ? '#b91c1c' : '#15803d'">
+                  {{ sel.current_zone_status === 'outside' ? '🚨 OUTSIDE ROUTE' : '✅ INSIDE ROUTE' }}
+                </span>
+                <span style="font-weight:700;color:#475569;">{{ sel.last_distance_m ?? 0 }} m away</span>
+              </div>
+
+              @if (sel.current_zone_status === 'outside') {
+                <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+                  <div style="font-size:11px;color:#991b1b;font-weight:700;">⏱️ Time Outside: {{ formatOutsideDuration(sel) }}</div>
+                  <div style="font-size:11px;color:#7f1d1d;margin-top:2px;">Reason: <b>{{ sel.active_exit_reason || 'Reason Pending' }}</b></div>
+                </div>
+              }
+
+              <div style="margin-bottom:8px;">
+                <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:2px;">📍 Exact Current Location</div>
+                <div style="font-weight:600;line-height:1.4;">{{ sel.last_address || (sel.last_lat + ', ' + sel.last_lng) }}</div>
+                @if (sel.last_lat && sel.last_lng) {
+                  <div style="font-size:11px;color:#64748b;margin-top:2px;">
+                    {{ sel.last_lat }}, {{ sel.last_lng }}
+                    <a [href]="'https://www.google.com/maps?q=' + sel.last_lat + ',' + sel.last_lng" target="_blank" style="margin-left:6px;color:#2563eb;font-weight:600;text-decoration:none;">Open Map ↗</a>
+                  </div>
+                }
+              </div>
+
+              <div style="display:flex;justify-content:space-between;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px;">
+                <span>Last Ping: <b>{{ sel.last_ping_at ? (sel.last_ping_at | date:'shortTime') : '—' }}</b></span>
+                <span>{{ sel.device_name || 'Unknown' }}</span>
+              </div>
+
+              @if (sel.before_work_photo || sel.after_work_photo) {
+                <div style="margin-top:10px;border-top:1px solid #e2e8f0;padding-top:8px;">
+                  <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:6px;">📸 Work Location Photos</div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    @if (sel.before_work_photo) {
+                      <div>
+                        <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:2px;">Before Work {{ sel.before_work_at ? '(' + (sel.before_work_at | date:'shortTime') + ')' : '' }}</div>
+                        <img [src]="sel.before_work_photo" alt="Before Work" style="width:100%;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;" />
+                        @if (sel.before_work_address || sel.before_work_lat) {
+                          <div style="font-size:9.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                            📍 {{ sel.before_work_address || (sel.before_work_lat + ', ' + sel.before_work_lng) }}
+                          </div>
+                        }
+                      </div>
+                    }
+                    @if (sel.after_work_photo) {
+                      <div>
+                        <div style="font-size:10px;font-weight:700;color:#15803d;margin-bottom:2px;">After Work {{ sel.after_work_at ? '(' + (sel.after_work_at | date:'shortTime') + ')' : '' }}</div>
+                        <img [src]="sel.after_work_photo" alt="After Work" style="width:100%;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;" />
+                        @if (sel.after_work_address || sel.after_work_lat) {
+                          <div style="font-size:9.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                            📍 {{ sel.after_work_address || (sel.after_work_lat + ', ' + sel.after_work_lng) }}
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+
+              @if (sel.trail && sel.trail.length > 0) {
+                <div style="margin-top:10px;border-top:1px solid #e2e8f0;padding-top:8px;">
+                  <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:4px;">
+                    🕒 Recent Locations ({{ sel.trail.length }})
+                  </div>
+                  <div style="max-height:130px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">
+                    @for (pt of sel.trail.slice().reverse().slice(0, 15); track $index) {
+                      <div style="font-size:11px;padding:4px 6px;border-radius:6px;background:#f8fafc;border-left:3px solid;"
+                           [style.borderLeftColor]="pt.is_outside ? '#dc2626' : '#16a34a'">
+                        <div style="display:flex;justify-content:space-between;font-weight:600;color:#0f172a;">
+                          <span>{{ pt.is_outside ? '🚨 Outside' : '✅ Inside' }}</span>
+                          <span style="color:#64748b;">{{ pt.recorded_at | date:'shortTime' }}</span>
+                        </div>
+                        <div style="color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                          {{ pt.address || (pt.latitude + ', ' + pt.longitude) }}
+                        </div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          } @else if (filteredSessions().length > 0) {
+            <div style="position:absolute;top:12px;right:12px;z-index:1000;width:280px;max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,0.18);padding:12px;font-family:Inter,sans-serif;font-size:12px;color:#0f172a;">
+              <div style="font-weight:800;font-size:13px;margin-bottom:8px;border-bottom:1px solid #e2e8f0;padding-bottom:6px;display:flex;justify-content:space-between;">
+                <span>Live Employees ({{ filteredSessions().length }})</span>
+                <span style="font-size:11px;color:#64748b;font-weight:600;">Click to inspect</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                @for (s of filteredSessions(); track s.id) {
+                  <button type="button" (click)="selectEmployee(s.employee_id)"
+                          style="text-align:left;width:100%;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer;background:#f8fafc;display:flex;flex-direction:column;gap:3px;"
+                          [style.borderLeft]="'4px solid ' + (s.current_zone_status === 'outside' ? '#dc2626' : getSupervisorColor(s.supervisor_id).main)">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <strong style="font-size:12.5px;color:#0f172a;">{{ s.employee_name }}</strong>
+                      <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;"
+                            [style.background]="s.current_zone_status === 'outside' ? '#fee2e2' : '#dcfce7'"
+                            [style.color]="s.current_zone_status === 'outside' ? '#b91c1c' : '#15803d'">
+                        {{ s.current_zone_status === 'outside' ? 'OUTSIDE' : 'INSIDE' }}
+                      </span>
+                    </div>
+                    <div style="font-size:11px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                      📍 {{ s.last_address || (s.last_lat + ', ' + s.last_lng) }}
+                    </div>
+                    @if (s.current_zone_status === 'outside') {
+                      <div style="font-size:10.5px;color:#b91c1c;font-weight:700;">
+                        ⏱️ Outside: {{ formatOutsideDuration(s) }} • {{ s.last_distance_m ?? 0 }}m
+                      </div>
+                    }
+                  </button>
+                }
+              </div>
+            </div>
+          }
         </div>
       </div>
     </div>
@@ -118,12 +247,12 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
   styles: [`
     .live-map-backdrop {
       position: fixed; inset: 0; background: rgba(15, 23, 42, 0.78);
-      z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 14px;
+      z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 0;
     }
     .live-map-modal {
-      background: #fff; width: 96vw; max-width: 1320px; height: 90vh;
-      border-radius: 18px; overflow: hidden; display: flex; flex-direction: column;
-      box-shadow: 0 28px 70px rgba(15, 23, 42, 0.45);
+      background: #fff; width: 100vw; max-width: 100vw; height: 100vh;
+      border-radius: 0; overflow: hidden; display: flex; flex-direction: column;
+      box-shadow: none;
     }
     .lm-head {
       padding: 13px 20px; background: #0f172a; color: #fff;
@@ -228,7 +357,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
 
   visibleSessions = computed(() => {
     const sel = this.selectedEmployeeId();
-    if (sel === 'ALL') return this.sessions || [];
+    if (sel === 'ALL') return this.filteredSessions();
     return (this.sessions || []).filter((s) => String(s.employee_id) === String(sel));
   });
 
@@ -264,6 +393,47 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     }
   }
 
+  zoneFilter = signal<'ALL' | 'INSIDE' | 'OUTSIDE'>('ALL');
+
+  insideCount(): number {
+    return this.sessions.filter((s: any) => s.current_zone_status !== 'outside').length;
+  }
+
+  outsideCount(): number {
+    return this.sessions.filter((s: any) => s.current_zone_status === 'outside').length;
+  }
+
+  filteredSessions(): any[] {
+    const zf = this.zoneFilter();
+    if (zf === 'INSIDE') return this.sessions.filter((s: any) => s.current_zone_status !== 'outside');
+    if (zf === 'OUTSIDE') return this.sessions.filter((s: any) => s.current_zone_status === 'outside');
+    return this.sessions;
+  }
+
+  setZoneFilter(filter: 'ALL' | 'INSIDE' | 'OUTSIDE'): void {
+    this.zoneFilter.set(filter);
+    this.selectedEmployeeId.set('ALL');
+    this.renderMapLayers(true);
+  }
+
+  selectedSession = computed(() => {
+    const id = this.selectedEmployeeId();
+    if (!id || id === 'ALL') return null;
+    return this.sessions.find((s: any) => s.employee_id === id) || null;
+  });
+
+  formatOutsideDuration(s: any): string {
+    let mins = Number(s?.active_exit_duration || 0);
+    if (!mins && s?.active_exit_time) {
+      const diffMs = Date.now() - new Date(s.active_exit_time).getTime();
+      if (diffMs > 0) mins = Math.floor(diffMs / 60000);
+    }
+    if (mins < 1) return 'Just now (< 1 min)';
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return hrs > 0 ? `${hrs}h ${rem}m` : `${rem} min`;
+  }
+
   selectEmployee(empId: string): void {
     this.selectedEmployeeId.set(empId);
     this.renderMapLayers(true);
@@ -281,18 +451,36 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       zoomControl: true
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
+    L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      maxZoom: 20,
+      attribution: '&copy; Google Maps'
     }).addTo(this.map);
 
     this.layerGroup = L.layerGroup().addTo(this.map);
     setTimeout(() => this.map.invalidateSize(), 150);
   }
 
-  private createEmployeeBadgeIcon(name: string, isOutside: boolean, distanceM: number, deviceChanged: boolean): L.DivIcon {
-    const bg = isOutside ? '#dc2626' : '#16a34a';
-    const border = isOutside ? '#7f1d1d' : '#14532d';
+  private readonly SUPERVISOR_PALETTE = [
+    { main: '#16a34a', fill: '#22c55e', bg: '#f0fdf4' }, // Green
+    { main: '#9333ea', fill: '#a855f7', bg: '#faf5ff' }, // Purple
+    { main: '#d97706', fill: '#f59e0b', bg: '#fffbeb' }, // Amber/Orange
+    { main: '#0284c7', fill: '#0ea5e9', bg: '#f0f9ff' }, // Sky Blue
+    { main: '#db2777', fill: '#ec4899', bg: '#fdf2f8' }, // Pink
+    { main: '#0d9488', fill: '#14b8a6', bg: '#f0fdfa' }  // Teal
+  ];
+
+  getSupervisorColor(supervisorId: string | null | undefined): { main: string; fill: string; bg: string } {
+    if (!supervisorId) return this.SUPERVISOR_PALETTE[0];
+    let hash = 0;
+    for (let i = 0; i < supervisorId.length; i++) {
+      hash = ((hash << 5) - hash + supervisorId.charCodeAt(i)) | 0;
+    }
+    return this.SUPERVISOR_PALETTE[Math.abs(hash) % this.SUPERVISOR_PALETTE.length];
+  }
+
+  private createEmployeeBadgeIcon(name: string, isOutside: boolean, distanceM: number, deviceChanged: boolean, insideColor = '#16a34a'): L.DivIcon {
+    const bg = isOutside ? '#dc2626' : insideColor;
+    const border = isOutside ? '#7f1d1d' : '#1e293b';
     const statusText = isOutside
       ? `OUTSIDE • ${Math.round(distanceM || 0)}m`
       : 'INSIDE ROUTE';
@@ -365,10 +553,11 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       activeEmpIds.add(String(s.employee_id));
       const isOutside = s.current_zone_status === 'outside';
 
-      // GREEN for Inside Assigned Route, RED for Outside Assigned Route!
-      const mainColor = isOutside ? '#dc2626' : '#16a34a';
-      const fillColor = isOutside ? '#ef4444' : '#22c55e';
-      const labelBg = isOutside ? '#fef2f2' : '#f0fdf4';
+      // Supervisor-specific color for Inside Assigned Route, compulsory RED for Outside Assigned Route!
+      const supColor = this.getSupervisorColor(s.supervisor_id);
+      const mainColor = isOutside ? '#dc2626' : supColor.main;
+      const fillColor = isOutside ? '#ef4444' : supColor.fill;
+      const labelBg = isOutside ? '#fef2f2' : supColor.bg;
 
       // Determine all routes assigned to this employee (from session enrichment OR fallback to allRoutes)
       const empRoutes: any[] =
@@ -567,7 +756,8 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
             s.employee_name || 'Employee',
             isOutside,
             Number(s.last_distance_m || 0),
-            Boolean(s.device_changed)
+            Boolean(s.device_changed),
+            supColor.main
           ),
           zIndexOffset: isOutside ? 1000 : 500
         })
@@ -578,6 +768,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
                 ${isOutside ? '🚨' : '✅'} ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})
               </div>
               <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${isOutside ? 'OUTSIDE ASSIGNED ROUTE' : 'INSIDE ASSIGNED ROUTE'}</span><br/>
+              <b>Supervisor:</b> ${this.escapeHtml(s.supervisor_name || 'Admin')}<br/>
               <b>Assigned Routes:</b> ${empRoutes.map((r) => this.escapeHtml(r.route_name)).join(', ') || 'Assigned Area'}<br/>
               <b>Distance:</b> ${Math.round(Number(s.last_distance_m || 0))} m<br/>
               <b>Location:</b> ${this.escapeHtml(s.last_address || `${empLat}, ${empLng}`)}<br/>

@@ -79,8 +79,28 @@ export class SidebarComponent {
    *  - allowedRoles contains at least one of the user's roles
    */
   readonly visibleNavItems = computed<NavigationItem[]>(() => {
+    const user: any = this.authService.getCurrentUser()();
     const role = this.currentUserRole();
-    return this.filterItems(this.rawNavItems(), role);
+    let items = this.filterItems(this.rawNavItems(), role);
+
+    const companyName = (user?.company_name || user?.companyName || '').toLowerCase();
+    if (companyName.includes('siddhivinayak')) {
+      const allowedLabels = ['live tracking', 'organization', 'employees', 'attendance & leave'];
+      const hiddenAttendanceChildren = ['shift management', 'overtime', 'comp-off', 'monthly summary', 'company policies'];
+      items = items
+        .filter(item => allowedLabels.includes((item.label || '').toLowerCase()))
+        .map(item => {
+          if ((item.label || '').toLowerCase() === 'attendance & leave' && item.children) {
+            return {
+              ...item,
+              children: item.children.filter(c => !hiddenAttendanceChildren.includes((c.label || '').toLowerCase()))
+            };
+          }
+          return item;
+        });
+    }
+
+    return items;
   });
 
   toggleSubmenu(item: NavigationItem): void {

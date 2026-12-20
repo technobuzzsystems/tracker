@@ -137,8 +137,16 @@ import {
               @if (!attendance()?.hasPunchedIn) {
                 <button type="button" class="btn-punch-in" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
                   <mat-icon>fingerprint</mat-icon>
-                  <span>{{ isSubmitting() ? 'Capturing GPS & Punching In...' : 'Punch In & Start Live Tracking' }}</span>
+                  <span>{{ isSubmitting() ? 'Capturing Face & GPS...' : 'Face Punch In & Start Live Tracking' }}</span>
                 </button>
+                @if (showPunchFaceCam()) {
+                  <div style="margin-top:10px;border-radius:12px;overflow:hidden;border:2px solid #10b981;background:#0f172a;max-width:340px;">
+                    <video id="trackerFacePunchVideo" autoplay muted playsinline style="width:100%;max-height:200px;object-fit:cover;display:block;"></video>
+                    <div style="padding:6px 10px;background:rgba(15,23,42,0.85);color:#e2e8f0;font-size:11.5px;text-align:center;">
+                      {{ punchFaceStatus() }}
+                    </div>
+                  </div>
+                }
               } @else if (!isTrackingActive() && !attendance()?.hasPunchedOut) {
                 <button type="button" class="btn-punch-in" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
                   <mat-icon>play_arrow</mat-icon>
@@ -157,6 +165,14 @@ import {
                   <mat-icon>alt_route</mat-icon>
                   <span>Mention Route Shortcut</span>
                 </button>
+                <label style="cursor:pointer;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;">
+                  📷 Before Work Photo
+                  <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'before_work')" />
+                </label>
+                <label style="cursor:pointer;background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;">
+                  📷 After Work Photo
+                  <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'after_work')" />
+                </label>
                 <button type="button" class="btn-punch-out" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
                   <mat-icon>stop_circle</mat-icon>
                   <span>{{ isSubmitting() ? 'Stopping...' : 'Stop Tracking & Punch Out' }}</span>
@@ -732,9 +748,36 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     });
   }
 
+  showPunchFaceCam = signal(false);
+  punchFaceStatus = signal('Starting camera...');
+
   async punchInAndTrack(): Promise<void> {
     this.isSubmitting.set(true);
+    this.showPunchFaceCam.set(true);
+    this.punchFaceStatus.set('Loading face models & camera...');
+    let stream: MediaStream | null = null;
     try {
+      await this.faceService.ensureModelsLoaded();
+      const video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
+      if (!video) throw new Error('Camera element not ready.');
+      stream = await this.faceService.startCamera(video, 'user');
+      await new Promise((r) => setTimeout(r, 900));
+
+      this.punchFaceStatus.set('Please blink your eyes...');
+      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.punchFaceStatus.set(m));
+      if (!blinked) {
+        throw new Error('Eye blink not detected. Please blink your eyes clearly in front of the camera.');
+      }
+
+      this.punchFaceStatus.set('Scanning your face...');
+      const det = await this.faceService.extractFaceDescriptor(video);
+      if (!det || !det.descriptor) {
+        throw new Error('No face detected. Please look directly at the camera.');
+      }
+      const faceDescriptor: number[] = Array.from(det.descriptor as ArrayLike<number>);
+      stream.getTracks().forEach((t) => t.stop());
+      this.showPunchFaceCam.set(false);
+
       const pos = await this.faceService.getCurrentPosition(true);
       this.lastGpsLat.set(pos.latitude);
       this.lastGpsLng.set(pos.longitude);
@@ -746,15 +789,16 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
           longitude: pos.longitude,
           accuracy: pos.accuracy,
           address: pos.address,
+          faceDescriptor,
           deviceId: this.currentDevice.deviceId,
           deviceName: this.currentDevice.deviceName,
           devicePlatform: this.currentDevice.devicePlatform,
           userAgent: this.currentDevice.userAgent
-        })
+        } as any)
         .subscribe({
           next: (res) => {
             this.isSubmitting.set(false);
-            this.snackBar.open(res?.message || 'Punched In & Live Tracking Started!', 'OK', { duration: 3500 });
+            this.snackBar.open(res?.message || 'Face Verified, Punched In & Live Tracking Started!', 'OK', { duration: 3500 });
             this.loadStatus();
           },
           error: (err) => {
@@ -763,8 +807,10 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
           }
         });
     } catch (e: any) {
+      stream?.getTracks().forEach((t) => t.stop());
+      this.showPunchFaceCam.set(false);
       this.isSubmitting.set(false);
-      this.snackBar.open(e?.message || 'Please enable GPS/Location permission to Punch In.', 'OK', { duration: 4000 });
+      this.snackBar.open(e?.message || 'Please allow camera & GPS permission to Punch In.', 'OK', { duration: 4000 });
     }
   }
 
@@ -942,6 +988,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
         .subscribe({
           next: (res) => {
             this.isPinging.set(false);
+            this.flushOfflinePings();
             if (res?.success && res.data?.session) {
               this.activeSession.set(res.data.session);
               if (res.data.openExit !== undefined) this.openExit.set(res.data.openExit);
@@ -951,11 +998,41 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
               }
             }
           },
-          error: () => this.isPinging.set(false)
+          error: () => {
+            this.isPinging.set(false);
+            this.queueOfflinePing({
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+              accuracy: pos.accuracy,
+              address: pos.address,
+              deviceId: this.currentDevice.deviceId,
+              deviceName: this.currentDevice.deviceName
+            });
+          }
         });
     } catch {
       this.isPinging.set(false);
     }
+  }
+
+  private queueOfflinePing(ping: any): void {
+    try {
+      const q = JSON.parse(localStorage.getItem('wat_offline_pings') || '[]');
+      q.push(ping);
+      if (q.length > 50) q.shift();
+      localStorage.setItem('wat_offline_pings', JSON.stringify(q));
+    } catch {}
+  }
+
+  private flushOfflinePings(): void {
+    try {
+      const q: any[] = JSON.parse(localStorage.getItem('wat_offline_pings') || '[]');
+      if (q.length === 0) return;
+      localStorage.removeItem('wat_offline_pings');
+      for (const p of q) {
+        this.trackingService.recordPing(p).subscribe({ error: () => {} });
+      }
+    } catch {}
   }
 
   submitOutsideReason(): void {
@@ -1161,21 +1238,43 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     }
   }
 
+  onWorkPhotoSelected(event: Event, photoType: 'before_work' | 'after_work' | 'face_punch_in'): void {
+    const input = event.target as HTMLInputElement;
+    const file = input?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const base64 = String(reader.result || '');
+      if (!base64) return;
+      let location: { latitude?: number; longitude?: number; address?: string } = {};
+      try {
+        const pos = await this.faceService.getCurrentPosition(true);
+        location = { latitude: pos.latitude, longitude: pos.longitude, address: pos.address };
+        this.lastGpsLat.set(pos.latitude);
+        this.lastGpsLng.set(pos.longitude);
+      } catch {}
+
+      this.trackingService.uploadWorkPhoto(photoType, base64, location).subscribe({
+        next: () => {
+          this.snackBar.open(
+            photoType === 'before_work' ? 'Before Work photo & live location uploaded!' : 'After Work photo & live location uploaded!',
+            'OK',
+            { duration: 3000 }
+          );
+          this.loadStatus();
+        },
+        error: (err) => {
+          this.snackBar.open(err?.error?.message || 'Failed to upload photo.', 'OK', { duration: 3500 });
+        }
+      });
+    };
+    reader.readAsDataURL(file);
+    input.value = '';
+  }
+
   logout(): void {
     this.stopPingLoop();
-    const finishLogout = () => {
-      this.authService.logout();
-      this.router.navigateByUrl('/auth/field-login');
-    };
-    if (this.isTrackingActive()) {
-      const lat = this.lastGpsLat() ?? undefined;
-      const lng = this.lastGpsLng() ?? undefined;
-      this.trackingService.stopTracking({ latitude: lat, longitude: lng }).subscribe({
-        next: () => finishLogout(),
-        error: () => finishLogout()
-      });
-    } else {
-      finishLogout();
-    }
+    this.authService.logout();
+    this.router.navigateByUrl('/auth/field-login');
   }
 }

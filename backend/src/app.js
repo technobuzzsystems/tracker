@@ -160,6 +160,7 @@ app.use(`${API_VERSION}/chat`, chatRoutes);
 app.use(`${API_VERSION}/face-attendance`, faceAttendanceRoutes);
 app.use(`${API_VERSION}/work-locations`, workLocationRoutes);
 app.use(`${API_VERSION}/work-area-tracking`, workAreaTrackingRoutes);
+app.use(`${API_VERSION}/field-operations`, require('./modules/fieldOperations/fieldOperations.routes'));
 
 // Handle unhandled routes
 app.use((req, res, next) => {

@@ -98,7 +98,7 @@ export const APP_NAVIGATION: NavigationItem[] = [
         label: 'Designations',
         icon: 'badge',
         route: '/designations',
-        allowedRoles: ['admin', 'hr', 'Admin', 'HR', 'SUPER_ADMIN', 'COMPANY_ADMIN'],
+        allowedRoles: ['admin', 'hr', 'Admin', 'HR', 'SUPER_ADMIN', 'COMPANY_ADMIN', 'BRANCH_ADMIN', 'SUPERVISOR', 'BRANCH_SUPERVISOR'],
       }
     ]
   },

@@ -390,3 +390,16 @@ exports.revokeTrackerAccess = catchAsync(async (req, res) => {
     data
   });
 });
+
+
+exports.uploadWorkPhoto = catchAsync(async (req, res) => {
+  const data = await service.uploadWorkPhoto(req.user, req.body);
+  res.status(200).json({ success: true, data });
+});
+
+
+exports.fieldEmployeeFaceLogin = catchAsync(async (req, res) => {
+  const io = req.app.get('io');
+  const data = await service.fieldEmployeeFaceLogin(req.body, io);
+  res.status(200).json({ success: true, data });
+});

@@ -108,18 +108,6 @@ export interface KioskScanLog {
         <button
           type="button"
           class="mode-tab"
-          [class.active]="activeTab() === 'group'"
-          (click)="switchTab('group')">
-          <mat-icon>diversity_3</mat-icon>
-          <div class="tab-txt">
-            <strong>2. Group Photo Multi-Face Scan</strong>
-            <span>Take 1 Group Photo → Scan All Faces & Mark Attendance</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          class="mode-tab"
           [class.active]="activeTab() === 'bulk'"
           (click)="switchTab('bulk')">
           <mat-icon>groups</mat-icon>

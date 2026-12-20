@@ -17,7 +17,7 @@ exports.createDepartment = catchAsync(async (req, res, next) => {
   const departmentData = req.body;
   const createdBy = req.user.id;
 
-  const userCtx = { roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
+  const userCtx = { id: req.user.id, roleName: req.user.role, companyId: req.user.company_id, branchId: req.user.branch_id };
   const newDepartment = await departmentService.createDepartment(departmentData, createdBy, userCtx);
 
   res.status(201).json({

@@ -435,6 +435,8 @@ router.post('/', authMiddleware.restrictTo('Admin', 'HR'), validateCreateEmploye
  *       404:
  *         description: Employee not found
  */
+router.patch('/:id/approve', authMiddleware.restrictTo('Company Admin', 'Admin', 'HR', 'Super Admin'), employeeController.approveEmployee);
+router.patch('/:id/reject', authMiddleware.restrictTo('Company Admin', 'Admin', 'HR', 'Super Admin'), employeeController.rejectEmployee);
 router.patch('/:id', authMiddleware.restrictTo('Admin', 'HR'), validateUpdateEmployee, employeeController.updateEmployee);
 
 /**

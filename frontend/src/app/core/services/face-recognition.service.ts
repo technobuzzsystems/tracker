@@ -51,6 +51,12 @@ export class FaceRecognitionService {
           await this.loadExternalScript(this.SCRIPT_URL);
         }
         if (typeof faceapi !== 'undefined') {
+          try {
+            if (faceapi.tf?.setBackend) {
+              await faceapi.tf.setBackend('cpu');
+              await faceapi.tf.ready();
+            }
+          } catch {}
           await Promise.all([
             faceapi.nets.tinyFaceDetector.loadFromUri(this.MODEL_URL),
             faceapi.nets.ssdMobilenetv1.loadFromUri(this.MODEL_URL),
@@ -130,6 +136,48 @@ export class FaceRecognitionService {
    * Detects face from live video element, draws bounding box + landmarks on canvas overlay,
    * captures a compact base64 JPEG snapshot, and returns the 128D face descriptor array.
    */
+  async waitForEyeBlink(
+    videoElement: HTMLVideoElement,
+    onStatus?: (msg: string) => void,
+    timeoutMs = 10000
+  ): Promise<boolean> {
+    await this.ensureModelsLoaded();
+    if (typeof faceapi === 'undefined') return true;
+
+    const ear = (eye: any[]) => {
+      if (!eye || eye.length < 6) return 0.3;
+      const dist = (a: any, b: any) => Math.hypot(a.x - b.x, a.y - b.y);
+      const v1 = dist(eye[1], eye[5]);
+      const v2 = dist(eye[2], eye[4]);
+      const h = dist(eye[0], eye[3]) || 1;
+      return (v1 + v2) / (2.0 * h);
+    };
+
+    const start = Date.now();
+    let sawClosed = false;
+    onStatus?.('Please blink your eyes to verify...');
+
+    while (Date.now() - start < timeoutMs) {
+      try {
+        const det = await faceapi
+          .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions())
+          .withFaceLandmarks(true);
+        if (det?.landmarks) {
+          const avgEar = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
+          if (avgEar < 0.23) {
+            sawClosed = true;
+            onStatus?.('Blink detected! Opening eyes...');
+          } else if (sawClosed && avgEar >= 0.25) {
+            onStatus?.('Liveness verified!');
+            return true;
+          }
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 180));
+    }
+    return false;
+  }
+
   async extractFaceDescriptor(
     videoElement: HTMLVideoElement,
     overlayCanvas?: HTMLCanvasElement | null

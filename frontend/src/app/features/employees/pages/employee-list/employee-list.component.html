@@ -140,6 +140,14 @@
                   <span style="color: #6d28d9; font-weight: 600;">Register / Update Face ID</span>
                 </button>
                 <mat-divider></mat-divider>
+                <button mat-menu-item *ngIf="isPendingApproval(emp) && canApprove()" (click)="approveEmployee(emp)" style="color: #16a34a;">
+                  <mat-icon style="color: #16a34a;">check_circle</mat-icon>
+                  <span>Approve Employee</span>
+                </button>
+                <button mat-menu-item *ngIf="isPendingApproval(emp) && canApprove()" (click)="rejectEmployee(emp)" style="color: #ef4444;">
+                  <mat-icon style="color: #ef4444;">cancel</mat-icon>
+                  <span>Reject Employee</span>
+                </button>
                 <button mat-menu-item (click)="deleteEmployee(emp)" class="text-danger" style="color: #ef4444;">
                   <mat-icon style="color: #ef4444;">delete_outline</mat-icon>
                   <span>Delete Employee</span>

@@ -1,5 +1,6 @@
 const db = require('../../config/database');
 const AppError = require('../../utils/AppError');
+const { isBranchAdmin } = require('../../utils/roleUtils');
 
 /**
  * Creates a department record
@@ -107,6 +108,11 @@ exports.getAllDepartments = async (queryParam, userCtx) => {
     conditions.push(`company_id = $${paramCount}`);
     values.push(userCtx.companyId);
     paramCount++;
+    if (isBranchAdmin(userCtx.roleName) && userCtx.id) {
+      conditions.push(`created_by = $${paramCount}`);
+      values.push(userCtx.id);
+      paramCount++;
+    }
   } else if (queryParam.companyId) {
     conditions.push(`company_id = $${paramCount}`);
     values.push(queryParam.companyId);

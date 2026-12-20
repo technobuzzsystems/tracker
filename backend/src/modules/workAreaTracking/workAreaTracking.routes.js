@@ -4,7 +4,7 @@ const controller = require('./workAreaTracking.controller');
 const service = require('./workAreaTracking.service');
 const authMiddleware = require('../../middlewares/authMiddleware');
 const AppError = require('../../utils/AppError');
-const { isSuperAdmin, isTrackerAdmin, normalizeRole } = require('../../utils/roleUtils');
+const { isSuperAdmin, isTrackerAdmin, isManagement, normalizeRole } = require('../../utils/roleUtils');
 
 // Ensure schema, Tracker Admin role, and default tracker@technobuzz.com login exist on startup
 service.ensureSchema().catch((err) => {
@@ -16,6 +16,7 @@ router.post('/field-login', controller.fieldEmployeeLogin);
 router.post('/field-login/request-otp', controller.requestFieldLoginOtp);
 router.post('/field-login/verify-otp', controller.verifyFieldLoginOtp);
 router.post('/field-login/firebase-verify', controller.verifyFirebaseFieldLogin);
+router.post('/field-login/face', controller.fieldEmployeeFaceLogin);
 
 router.use(authMiddleware.protect);
 
@@ -30,6 +31,7 @@ router.post('/stop', controller.stopTracking);
 router.post('/rides/start', controller.startRide);
 router.post('/rides/complete', controller.completeRide);
 router.post('/shortcuts', controller.submitShortcut);
+router.post('/work-photo', controller.uploadWorkPhoto);
 router.get('/my-shortcuts', controller.listMyShortcuts);
 
 // ─── Tracker Portal Admin Guard ─────────────────────────────────────────────
@@ -37,46 +39,48 @@ router.get('/my-shortcuts', controller.listMyShortcuts);
 // explicitly granted Tracker Admin Access by Tracker Admin!
 const trackerAdminOnly = (req, res, next) => {
   const role = normalizeRole(req.user?.role);
-  if (
-    isSuperAdmin(role) ||
-    isTrackerAdmin(role) ||
-    role === 'COMPANY_ADMIN' ||
-    role === 'BRANCH_ADMIN' ||
-    role === 'ADMIN' ||
-    req.user?.has_tracker_admin_access
-  ) {
+  if (isSuperAdmin(role) || isTrackerAdmin(role) || req.user?.has_tracker_admin_access) {
     return next();
   }
   return next(new AppError('You do not have Tracker Admin access. Ask your Tracker Admin to grant access.', 403));
 };
 
-router.get('/dashboard', trackerAdminOnly, controller.getDashboard);
-router.get('/employees', trackerAdminOnly, controller.listTrackingEmployees);
+// Allows Management (Super Admin, Company Admin, Branch Admin, HR) + Tracker Admin + delegated access
+const managementOrTrackerAdmin = (req, res, next) => {
+  const role = normalizeRole(req.user?.role);
+  if (isManagement(role) || isTrackerAdmin(role) || req.user?.has_tracker_admin_access) {
+    return next();
+  }
+  return next(new AppError('You do not have access to view tracking data.', 403));
+};
 
-router.get('/routes', trackerAdminOnly, controller.listRoutes);
-router.post('/routes', trackerAdminOnly, controller.createRoute);
-router.patch('/routes/:id', trackerAdminOnly, controller.updateRoute);
-router.delete('/routes/:id', trackerAdminOnly, controller.deleteRoute);
+router.get('/dashboard', managementOrTrackerAdmin, controller.getDashboard);
+router.get('/employees', managementOrTrackerAdmin, controller.listTrackingEmployees);
 
-router.get('/rides', trackerAdminOnly, controller.listRideSchedules);
-router.post('/rides', trackerAdminOnly, controller.createRideSchedule);
-router.patch('/rides/:id', trackerAdminOnly, controller.updateRideSchedule);
-router.delete('/rides/:id', trackerAdminOnly, controller.deleteRideSchedule);
-router.get('/rides-report', trackerAdminOnly, controller.getRidesReport);
+router.get('/routes', managementOrTrackerAdmin, controller.listRoutes);
+router.post('/routes', managementOrTrackerAdmin, controller.createRoute);
+router.patch('/routes/:id', managementOrTrackerAdmin, controller.updateRoute);
+router.delete('/routes/:id', managementOrTrackerAdmin, controller.deleteRoute);
 
-router.get('/live-monitor', trackerAdminOnly, controller.getLiveMonitor);
-router.get('/report', trackerAdminOnly, controller.getReport);
-router.get('/exits/:id/trail', trackerAdminOnly, controller.getExitTrail);
-router.patch('/exits/:id/review', trackerAdminOnly, controller.reviewExit);
+router.get('/rides', managementOrTrackerAdmin, controller.listRideSchedules);
+router.post('/rides', managementOrTrackerAdmin, controller.createRideSchedule);
+router.patch('/rides/:id', managementOrTrackerAdmin, controller.updateRideSchedule);
+router.delete('/rides/:id', managementOrTrackerAdmin, controller.deleteRideSchedule);
+router.get('/rides-report', managementOrTrackerAdmin, controller.getRidesReport);
 
-router.get('/shortcuts', trackerAdminOnly, controller.listShortcuts);
-router.patch('/shortcuts/:id/review', trackerAdminOnly, controller.reviewShortcut);
+router.get('/live-monitor', managementOrTrackerAdmin, controller.getLiveMonitor);
+router.get('/report', managementOrTrackerAdmin, controller.getReport);
+router.get('/exits/:id/trail', managementOrTrackerAdmin, controller.getExitTrail);
+router.patch('/exits/:id/review', managementOrTrackerAdmin, controller.reviewExit);
 
-router.get('/device-alerts', trackerAdminOnly, controller.listDeviceAlerts);
-router.patch('/device-alerts/:id/resolve', trackerAdminOnly, controller.resolveDeviceAlert);
-router.delete('/employees/:employeeId/device', trackerAdminOnly, controller.resetEmployeeDevice);
+router.get('/shortcuts', managementOrTrackerAdmin, controller.listShortcuts);
+router.patch('/shortcuts/:id/review', managementOrTrackerAdmin, controller.reviewShortcut);
 
-router.get('/branches', trackerAdminOnly, controller.listCompanyBranches);
+router.get('/device-alerts', managementOrTrackerAdmin, controller.listDeviceAlerts);
+router.patch('/device-alerts/:id/resolve', managementOrTrackerAdmin, controller.resolveDeviceAlert);
+router.delete('/employees/:employeeId/device', managementOrTrackerAdmin, controller.resetEmployeeDevice);
+
+router.get('/branches', managementOrTrackerAdmin, controller.listCompanyBranches);
 router.get('/tracker-admins', trackerAdminOnly, controller.listTrackerAdmins);
 router.post('/tracker-admins', trackerAdminOnly, controller.createTrackerAdmin);
 router.patch('/tracker-admins/:id/status', trackerAdminOnly, controller.toggleTrackerAdminStatus);

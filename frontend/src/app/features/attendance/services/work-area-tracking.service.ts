@@ -212,6 +212,14 @@ export class WorkAreaTrackingService {
     return this.http.get<any>(`${this.baseUrl}/live-monitor`);
   }
 
+  uploadWorkPhoto(
+    photoType: 'face_punch_in' | 'before_work' | 'after_work',
+    photoData: string,
+    location?: { latitude?: number; longitude?: number; address?: string }
+  ): Observable<any> {
+    return this.http.post<any>(`${this.baseUrl}/work-photo`, { photoType, photoData, ...(location || {}) });
+  }
+
   getReport(filters: {
     startDate?: string;
     endDate?: string;

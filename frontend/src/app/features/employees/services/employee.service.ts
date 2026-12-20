@@ -49,4 +49,12 @@ export class EmployeeService {
   delete(id: string): Observable<ApiResponse<null>> {
     return this.http.delete<ApiResponse<null>>(`${this.apiUrl}/employees/${id}`);
   }
+
+  approve(id: string): Observable<EmployeeResponse> {
+    return this.http.patch<EmployeeResponse>(`${this.apiUrl}/employees/${id}/approve`, {});
+  }
+
+  reject(id: string): Observable<EmployeeResponse> {
+    return this.http.patch<EmployeeResponse>(`${this.apiUrl}/employees/${id}/reject`, {});
+  }
 }

@@ -122,6 +122,24 @@ export class AuthService {
     );
   }
 
+  fieldEmployeeFaceLogin(payload: {
+    descriptor: number[];
+    latitude?: number;
+    longitude?: number;
+    accuracy?: number;
+  }): Observable<LoginResponse> {
+    const url = `${environment.apiBaseUrl}/work-area-tracking/field-login/face`;
+    return this.http.post<LoginResponse>(url, payload).pipe(
+      tap((response: LoginResponse) => {
+        const authUser = this.mapToAuthenticatedUser(response.data.user);
+        this.setToken(response.data.token, true);
+        this.currentUserSignal.set(authUser);
+        this.authInitialized.set(true);
+      }),
+      catchError(this.handleAuthError)
+    );
+  }
+
   requestFieldEmployeeOtp(identifier: string): Observable<{
     success: boolean;
     message: string;

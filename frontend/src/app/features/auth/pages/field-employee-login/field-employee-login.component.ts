@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 
 import { AuthService } from '../../../../core/services/auth.service';
+import { FaceRecognitionService } from '../../../../core/services/face-recognition.service';
 
 @Component({
   selector: 'app-field-employee-login',
@@ -186,6 +187,22 @@ import { AuthService } from '../../../../core/services/auth.service';
                 }
               </button>
             </form>
+
+            <div style="margin-top:14px;padding-top:14px;border-top:1px dashed #cbd5e1;">
+              <button type="button" (click)="startFaceLogin()" [disabled]="isLoading() || faceScanning()"
+                      style="width:100%;border:none;background:linear-gradient(135deg,#059669,#10b981);color:#fff;padding:12px 16px;border-radius:12px;font-weight:700;font-size:0.92rem;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 6px 16px rgba(16,185,129,0.28);">
+                <mat-icon>face</mat-icon>
+                <span>{{ faceScanning() ? 'Scanning Face & Starting Tracking...' : 'Login with Face (Auto Punch-In & Track)' }}</span>
+              </button>
+              @if (showFaceCam()) {
+                <div style="margin-top:10px;border-radius:12px;overflow:hidden;border:2px solid #10b981;background:#0f172a;position:relative;">
+                  <video id="fieldFaceLoginVideo" autoplay muted playsinline style="width:100%;max-height:220px;object-fit:cover;display:block;"></video>
+                  <div style="padding:6px 10px;background:rgba(15,23,42,0.85);color:#e2e8f0;font-size:11.5px;text-align:center;">
+                    {{ faceStatus() }}
+                  </div>
+                </div>
+              }
+            </div>
           }
 
           <div class="fl-footer-links">
@@ -319,6 +336,7 @@ import { AuthService } from '../../../../core/services/auth.service';
 export class FieldEmployeeLoginComponent {
   private fb = inject(FormBuilder);
   private authService = inject(AuthService);
+  private faceService = inject(FaceRecognitionService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
 
@@ -420,6 +438,67 @@ export class FieldEmployeeLoginComponent {
         this.isLoading.set(false);
       }
     });
+  }
+
+  showFaceCam = signal(false);
+  faceScanning = signal(false);
+  faceStatus = signal('Starting camera...');
+
+  async startFaceLogin(): Promise<void> {
+    this.errorMessage.set(null);
+    this.showFaceCam.set(true);
+    this.faceScanning.set(true);
+    this.faceStatus.set('Loading face models & camera...');
+    let stream: MediaStream | null = null;
+    try {
+      await this.faceService.ensureModelsLoaded();
+      const video = document.getElementById('fieldFaceLoginVideo') as HTMLVideoElement | null;
+      if (!video) throw new Error('Camera element not ready.');
+      stream = await this.faceService.startCamera(video, 'user');
+      await new Promise((r) => setTimeout(r, 900));
+
+      this.faceStatus.set('Please blink your eyes...');
+      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.faceStatus.set(m));
+      if (!blinked) {
+        throw new Error('Eye blink not detected. Please blink your eyes clearly in front of the camera.');
+      }
+
+      this.faceStatus.set('Scanning your face...');
+      const det = await this.faceService.extractFaceDescriptor(video);
+      if (!det || !det.descriptor) {
+        throw new Error('No face detected. Please look directly at the camera.');
+      }
+      const descriptor: number[] = Array.from(det.descriptor as ArrayLike<number>);
+
+      this.faceStatus.set('Capturing GPS & logging in...');
+      let coords: { latitude?: number; longitude?: number; accuracy?: number } = {};
+      try {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 8000 })
+        );
+        coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
+      } catch {}
+
+      this.authService.fieldEmployeeFaceLogin({ descriptor, ...coords }).subscribe({
+        next: () => {
+          stream?.getTracks().forEach((t) => t.stop());
+          this.faceScanning.set(false);
+          this.showFaceCam.set(false);
+          this.router.navigateByUrl('/field-tracker');
+        },
+        error: (err) => {
+          stream?.getTracks().forEach((t) => t.stop());
+          this.faceScanning.set(false);
+          this.showFaceCam.set(false);
+          this.errorMessage.set(err?.error?.message || err?.message || 'Your face is not registered yet.');
+        }
+      });
+    } catch (err: any) {
+      stream?.getTracks().forEach((t) => t.stop());
+      this.faceScanning.set(false);
+      this.showFaceCam.set(false);
+      this.errorMessage.set(err?.message || 'Could not access camera or detect face.');
+    }
   }
 
   onSubmit(): void {

@@ -324,6 +324,25 @@ async function ensureWorkAreaTrackingSchema() {
     console.warn('[WorkAreaTracking] Tracker Admin seed check warning:', seedErr.message);
   }
 
+  // Performance indexes for 5,000+ concurrent tracked employees
+  await db.query(`
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS face_punch_in_photo TEXT;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS before_work_photo TEXT;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS before_work_lat DOUBLE PRECISION;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS before_work_lng DOUBLE PRECISION;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS before_work_address TEXT;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS before_work_at TIMESTAMPTZ;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_at TIMESTAMPTZ;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_photo TEXT;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_lat DOUBLE PRECISION;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_lng DOUBLE PRECISION;
+    ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_address TEXT;
+    CREATE INDEX IF NOT EXISTS idx_wat_sessions_status_emp ON work_area_tracking_sessions (status, employee_id);
+    CREATE INDEX IF NOT EXISTS idx_emp_loc_logs_session_time ON employee_location_logs (session_id, recorded_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_emp_work_areas_emp_active ON employee_work_areas (employee_id, is_active);
+    CREATE INDEX IF NOT EXISTS idx_employees_company_created_status ON employees (company_id, created_by, status) WHERE deleted_at IS NULL;
+  `).catch(() => {});
+
   schemaEnsured = true;
 }
 
@@ -1549,7 +1568,17 @@ exports.stopTracking = async (user, data = {}, io) => {
 function buildTenantFilter(user, empAlias = 'e', values = []) {
   const role = normalizeRole(user.role);
   const conds = [`${empAlias}.deleted_at IS NULL`];
-  if (isTrackerAdmin(role) || user.has_tracker_admin_access) {
+  if (isBranchAdmin(role)) {
+    if (user.id) {
+      values.push(user.id);
+      conds.push(`${empAlias}.created_by = $${values.length}`);
+    } else if (user.branch_id) {
+      values.push(user.branch_id);
+      conds.push(`${empAlias}.branch_id = $${values.length}`);
+    } else {
+      conds.push('1 = 0');
+    }
+  } else if (isTrackerAdmin(role) || user.has_tracker_admin_access) {
     const compId = user.has_tracker_admin_access
       ? (user.tracker_company_id || user.assigned_company_id || user.company_id)
       : (user.assigned_company_id || user.company_id);
@@ -1589,6 +1618,8 @@ exports.getLiveMonitor = async (user) => {
   const { rows: activeSessions } = await db.query(
     `SELECT s.*,
             e.employee_code,
+            e.created_by AS supervisor_id,
+            COALESCE(NULLIF(TRIM(COALESCE(sup.first_name, '') || ' ' || COALESCE(sup.last_name, '')), ''), sup.email, 'Admin') AS supervisor_name,
             TRIM(COALESCE(e.first_name, '') || ' ' || COALESCE(e.last_name, '')) AS employee_name,
             d.name AS department_name,
             b.branch_name,
@@ -1599,6 +1630,7 @@ exports.getLiveMonitor = async (user) => {
             (SELECT ex.duration_minutes FROM work_area_exits ex WHERE ex.session_id = s.id AND ex.return_time IS NULL ORDER BY ex.exit_time DESC LIMIT 1) AS active_exit_duration
      FROM work_area_tracking_sessions s
      JOIN employees e ON s.employee_id = e.id
+     LEFT JOIN users sup ON e.created_by = sup.id
      LEFT JOIN departments d ON e.department_id = d.id
      LEFT JOIN branches b ON e.branch_id = b.id
      LEFT JOIN employee_work_areas w ON s.work_area_id = w.id
@@ -1622,8 +1654,13 @@ exports.getLiveMonitor = async (user) => {
       ),
       db.query(
         `SELECT session_id, latitude, longitude, is_outside, distance_from_area_m, address, recorded_at
-         FROM employee_location_logs
-         WHERE session_id = ANY($1::uuid[])
+         FROM (
+           SELECT session_id, latitude, longitude, is_outside, distance_from_area_m, address, recorded_at,
+                  ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY recorded_at DESC) AS rn
+           FROM employee_location_logs
+           WHERE session_id = ANY($1::uuid[])
+         ) ranked
+         WHERE rn <= 60
          ORDER BY recorded_at ASC`,
         [sessIds]
       )
@@ -3283,6 +3320,25 @@ exports.verifyFirebaseFieldLogin = async (idToken) => {
 exports.punchInAndStartTracking = async (user, data, io) => {
   await ensureWorkAreaTrackingSchema();
   const emp = await getEmployeeProfile(user);
+
+  // Verify employee face if faceDescriptor is provided
+  if (Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
+    let stored = emp.face_descriptor;
+    if (typeof stored === 'string') {
+      try { stored = JSON.parse(stored); } catch { stored = null; }
+    }
+    if (!Array.isArray(stored) || stored.length !== 128) {
+      throw new AppError('Your face cannot be registered yet. Please ask your Admin or Supervisor to register your face first.', 401);
+    }
+    let sum = 0;
+    for (let i = 0; i < 128; i++) {
+      const diff = Number(data.faceDescriptor[i]) - Number(stored[i]);
+      sum += diff * diff;
+    }
+    if (Math.sqrt(sum) > 0.40) {
+      throw new AppError('Face verification failed! Your face does not match your registered profile (75%+ match required).', 401);
+    }
+  }
   const today = getISTToday();
   const nowTime = moment().tz(TZ).format('HH:mm:ss');
 
@@ -3876,3 +3932,130 @@ exports.revokeTrackerAccess = async (user, targetUserId) => {
 };
 
 exports.ensureSchema = ensureWorkAreaTrackingSchema;
+
+
+exports.uploadWorkPhoto = async (user, { photoType, photoData, latitude, longitude, address }) => {
+  await ensureWorkAreaTrackingSchema();
+  const emp = await getEmployeeProfile(user);
+  const colMap = {
+    face_punch_in: { photo: 'face_punch_in_photo' },
+    before_work: { photo: 'before_work_photo', lat: 'before_work_lat', lng: 'before_work_lng', addr: 'before_work_address', at: 'before_work_at' },
+    after_work: { photo: 'after_work_photo', lat: 'after_work_lat', lng: 'after_work_lng', addr: 'after_work_address', at: 'after_work_at' }
+  };
+  const cols = colMap[photoType];
+  if (!cols) throw new AppError('Invalid photoType. Use face_punch_in, before_work, or after_work.', 400);
+  if (!photoData || typeof photoData !== 'string') throw new AppError('photoData is required.', 400);
+
+  let query = `UPDATE work_area_tracking_sessions SET ${cols.photo} = $1`;
+  const params = [photoData];
+  if (cols.at) {
+    query += `, ${cols.at} = NOW()`;
+  }
+  if (cols.lat && latitude != null && longitude != null) {
+    params.push(Number(latitude), Number(longitude), address || null);
+    query += `, ${cols.lat} = $2, ${cols.lng} = $3, ${cols.addr} = $4`;
+  }
+  params.push(emp.id);
+  query += ` WHERE id = (SELECT id FROM work_area_tracking_sessions WHERE employee_id = $${params.length} ORDER BY started_at DESC LIMIT 1) RETURNING id, ${cols.photo}`;
+
+  const { rows } = await db.query(query, params);
+  if (rows.length === 0) {
+    throw new AppError('Please Punch In first before uploading work photos.', 400);
+  }
+  return rows[0];
+};
+
+
+exports.fieldEmployeeFaceLogin = async ({ descriptor, latitude, longitude, accuracy, address, deviceFingerprint, deviceName }, io) => {
+  await ensureWorkAreaTrackingSchema();
+  if (!Array.isArray(descriptor) || descriptor.length !== 128) {
+    throw new AppError('Valid 128D face descriptor is required.', 400);
+  }
+
+  const { rows: candidates } = await db.query(
+    `SELECT e.id AS emp_id, e.employee_code, e.first_name, e.last_name,
+            e.company_id, e.branch_id, e.face_descriptor,
+            u.id AS user_id, u.email, u.is_active
+     FROM employees e
+     JOIN users u ON e.user_id = u.id
+     WHERE e.deleted_at IS NULL
+       AND e.status = 'active'
+       AND u.deleted_at IS NULL
+       AND u.is_active = true
+       AND e.face_descriptor IS NOT NULL`
+  );
+
+  let best = null;
+  let minDist = 999;
+  for (const c of candidates) {
+    let stored = c.face_descriptor;
+    if (typeof stored === 'string') {
+      try { stored = JSON.parse(stored); } catch { stored = null; }
+    }
+    if (!Array.isArray(stored) || stored.length !== 128) continue;
+    let sum = 0;
+    for (let i = 0; i < 128; i++) {
+      const diff = Number(descriptor[i]) - Number(stored[i]);
+      sum += diff * diff;
+    }
+    const dist = Math.sqrt(sum);
+    if (dist < minDist) {
+      minDist = dist;
+      best = c;
+    }
+  }
+
+  if (!best || minDist > 0.40) {
+    throw new AppError('Your face cannot be registered yet or does not match (75%+ match required). Please ask your Admin or Supervisor to register your face first.', 401);
+  }
+
+  const jwt = require('jsonwebtoken');
+  const token = jwt.sign(
+    {
+      id: best.user_id,
+      email: best.email,
+      role: 'EMPLOYEE',
+      company_id: best.company_id,
+      branch_id: best.branch_id,
+      employee_id: best.emp_id
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+  );
+
+  const userObj = {
+    id: best.user_id,
+    email: best.email,
+    role: 'EMPLOYEE',
+    company_id: best.company_id,
+    branch_id: best.branch_id,
+    employee_id: best.emp_id,
+    firstName: best.first_name,
+    lastName: best.last_name
+  };
+
+  // Auto Punch-In & Start Live Tracking
+  let trackingStarted = false;
+  if (latitude != null && longitude != null) {
+    try {
+      await exports.punchInAndStartTracking(
+        userObj,
+        {
+          workAreaId: 'ALL',
+          latitude: Number(latitude),
+          longitude: Number(longitude),
+          accuracy: accuracy ? Number(accuracy) : undefined,
+          address,
+          deviceFingerprint,
+          deviceName
+        },
+        io
+      );
+      trackingStarted = true;
+    } catch (err) {
+      console.warn('[FaceLogin] Auto punch-in/track warning:', err.message);
+    }
+  }
+
+  return { token, user: userObj, trackingStarted };
+};

@@ -422,11 +422,15 @@ exports.getBranchEmployeesForFaceAttendance = async (user, query = {}) => {
   const conditions = ['e.deleted_at IS NULL', "e.status = 'active'"];
 
   if (isBranchAdmin(role)) {
-    if (!user.branch_id) {
+    if (user.id) {
+      values.push(user.id);
+      conditions.push(`e.created_by = $${values.length}`);
+    } else if (user.branch_id) {
+      values.push(user.branch_id);
+      conditions.push(`e.branch_id = $${values.length}`);
+    } else {
       throw new AppError('Branch Admin has no assigned branch.', 400);
     }
-    values.push(user.branch_id);
-    conditions.push(`e.branch_id = $${values.length}`);
   } else if (isCompanyAdmin(role) || !isSuperAdmin(role)) {
     if (user.company_id) {
       values.push(user.company_id);

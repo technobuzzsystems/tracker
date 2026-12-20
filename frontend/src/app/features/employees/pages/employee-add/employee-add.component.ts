@@ -95,10 +95,10 @@ export class EmployeeAddComponent implements OnInit {
       : of({ data: [] });
 
     forkJoin({
-      roles: this.orgService.getRoles(),
-      departments: this.orgService.getDepartments(),
-      designations: this.orgService.getDesignations(),
-      nextCode: this.employeeService.getNextEmployeeCode(),
+      roles: this.orgService.getRoles().pipe(catchError(() => of({ data: [] }))),
+      departments: this.orgService.getDepartments().pipe(catchError(() => of({ data: [] }))),
+      designations: this.orgService.getDesignations().pipe(catchError(() => of({ data: [] }))),
+      nextCode: this.employeeService.getNextEmployeeCode().pipe(catchError(() => of({ data: { nextCode: '' } }))),
       companies: companies$,
       branches: branches$
     })

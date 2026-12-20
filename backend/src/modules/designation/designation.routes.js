@@ -66,7 +66,7 @@ router.use(authMiddleware.protect);
  *       200:
  *         description: Designations retrieved successfully
  */
-router.get('/', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), designationController.getAllDesignations);
+router.get('/', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN', 'SUPERVISOR', 'BRANCH_SUPERVISOR'), designationController.getAllDesignations);
 
 /**
  * @swagger
@@ -89,7 +89,7 @@ router.get('/', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), design
  *       404:
  *         description: Designation not found
  */
-router.get('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), validateDesignationId, designationController.getDesignation);
+router.get('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN', 'SUPERVISOR', 'BRANCH_SUPERVISOR'), validateDesignationId, designationController.getDesignation);
 
 /**
  * @swagger
@@ -124,7 +124,7 @@ router.get('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), val
  *       409:
  *         description: Conflict - Designation code or title already exists
  */
-router.post('/', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), validateCreateDesignation, designationController.createDesignation);
+router.post('/', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN', 'SUPERVISOR', 'BRANCH_SUPERVISOR'), validateCreateDesignation, designationController.createDesignation);
 
 /**
  * @swagger
@@ -163,7 +163,7 @@ router.post('/', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), valid
  *       409:
  *         description: Conflict - Designation code or title already exists
  */
-router.patch('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), validateUpdateDesignation, designationController.updateDesignation);
+router.patch('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN', 'SUPERVISOR', 'BRANCH_SUPERVISOR'), validateUpdateDesignation, designationController.updateDesignation);
 
 /**
  * @swagger
@@ -186,6 +186,6 @@ router.patch('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), v
  *       404:
  *         description: Designation not found
  */
-router.delete('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN'), validateDesignationId, designationController.deleteDesignation);
+router.delete('/:id', authMiddleware.restrictTo('Admin', 'HR', 'BRANCH_ADMIN', 'SUPERVISOR', 'BRANCH_SUPERVISOR'), validateDesignationId, designationController.deleteDesignation);
 
 module.exports = router;

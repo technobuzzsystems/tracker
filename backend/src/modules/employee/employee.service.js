@@ -2,6 +2,7 @@ const bcrypt = require('bcrypt');
 const db = require('../../config/database');
 const AppError = require('../../utils/AppError');
 const auditService = require('../audit/audit.service');
+const { isBranchAdmin } = require('../../utils/roleUtils');
 
 /**
  * Generates the next sequential Employee Code (e.g. EMP_A016, EMP004).
@@ -76,6 +77,9 @@ exports.createEmployee = async (data, createdBy, userCtx, req) => {
     pfNumber,
     esiNumber
   } = data;
+
+  // Supervisor (Branch Admin) created employees require Company Admin approval
+  const effectiveStatus = isBranchAdmin(userCtx?.roleName) ? 'pending_approval' : status;
 
   const client = await db.pool.connect();
 
@@ -300,7 +304,7 @@ exports.createEmployee = async (data, createdBy, userCtx, req) => {
           employmentType,                // $15 employment_type
           salaryType,                    // $16 salary_type
           baseSalary || 1,               // $17 base_salary
-          status,                        // $18 status
+          effectiveStatus,               // $18 status
           address || null,               // $19 address
           bankAccountNumber || null,     // $20 bank_account_number
           bankIfsc || null,              // $21 bank_ifsc
@@ -372,17 +376,16 @@ exports.getAllEmployees = async (query, userCtx) => {
     conditions.push(`e.company_id = $${paramCount}`);
     values.push(userCtx.companyId);
     paramCount++;
-    if (userCtx.roleName === 'BRANCH_ADMIN' || userCtx.roleName === 'Branch Admin' || userCtx.roleName === 'Supervisor') {
-      if (userCtx.branchId) {
-        conditions.push(`e.branch_id = $${paramCount}`);
-        values.push(userCtx.branchId);
-        paramCount++;
-      }
-      if (userCtx.userId) {
-        conditions.push(`e.created_by = $${paramCount}`);
-        values.push(userCtx.userId);
-        paramCount++;
-      }
+    if (isBranchAdmin(userCtx.roleName) && userCtx.id) {
+      conditions.push(`e.created_by = $${paramCount}`);
+      values.push(userCtx.id);
+      paramCount++;
+      conditions.push(`e.status = 'active'`);
+    } else if (isBranchAdmin(userCtx.roleName) && userCtx.branchId) {
+      conditions.push(`e.branch_id = $${paramCount}`);
+      values.push(userCtx.branchId);
+      paramCount++;
+      conditions.push(`e.status = 'active'`);
     }
   } else if (query.companyId) {
     conditions.push(`e.company_id = $${paramCount}`);
@@ -698,4 +701,33 @@ exports.deleteEmployee = async (id, updatedBy, userCtx, req) => {
   } finally {
     client.release();
   }
+};
+
+
+exports.approveEmployee = async (id, userCtx) => {
+  const { rows } = await db.query(
+    `UPDATE employees
+     SET status = 'active', updated_by = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND deleted_at IS NULL
+     RETURNING *`,
+    [userCtx?.id || null, id]
+  );
+  if (rows.length === 0) {
+    throw new AppError('Employee not found', 404);
+  }
+  return rows[0];
+};
+
+exports.rejectEmployee = async (id, userCtx) => {
+  const { rows } = await db.query(
+    `UPDATE employees
+     SET status = 'rejected', deleted_at = CURRENT_TIMESTAMP, updated_by = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND deleted_at IS NULL
+     RETURNING *`,
+    [userCtx?.id || null, id]
+  );
+  if (rows.length === 0) {
+    throw new AppError('Employee not found', 404);
+  }
+  return rows[0];
 };
