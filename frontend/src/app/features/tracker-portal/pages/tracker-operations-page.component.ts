@@ -8,6 +8,7 @@ import { ActivatedRoute } from '@angular/router';
 import { FieldOperationsService } from '../../../core/services/field-operations.service';
 import { WorkAreaTrackingService } from '../../attendance/services/work-area-tracking.service';
 import { FaceRecognitionService } from '../../../core/services/face-recognition.service';
+import * as L from 'leaflet';
 
 @Component({
   selector: 'app-tracker-operations-page',
@@ -104,7 +105,7 @@ import { FaceRecognitionService } from '../../../core/services/face-recognition.
                   <th>Employee</th>
                   <th>Registered Face</th>
                   <th>Status</th>
-                  <th>Face Punch-In Photo &amp; GPS</th>
+                  <th>Face Punch-In / Out Photo &amp; GPS</th>
                   <th>Before / After Work Photos</th>
                   <th>Face &amp; Session Actions</th>
                 </tr>
@@ -149,23 +150,36 @@ import { FaceRecognitionService } from '../../../core/services/face-recognition.
                       }
                     </td>
                     <td>
-                      @if (row.check_in_photo) {
-                        <div style="display:flex;align-items:center;gap:8px;">
-                          <img [src]="row.check_in_photo" (click)="previewPhoto.set(row.check_in_photo)" alt="Punch-In Face" style="width:52px;height:52px;object-fit:cover;border-radius:8px;cursor:pointer;border:2px solid #16a34a;" />
-                          <div>
-                            <small class="d-block"><b>{{ row.check_in || '—' }}</b></small>
-                            @if (row.check_in_lat && row.check_in_lng) {
-                              <a [href]="'https://www.google.com/maps?q=' + row.check_in_lat + ',' + row.check_in_lng" target="_blank" style="color:#2563eb;font-size:0.72rem;font-weight:700;text-decoration:none;">
-                                📍 {{ row.check_in_address ? (row.check_in_address.slice(0,22) + '…') : 'View Map' }} ↗
-                              </a>
+                      <div style="display:flex;flex-direction:column;gap:6px;">
+                        @if (row.check_in_photo || (row.check_in_lat && row.check_in_lng)) {
+                          <div style="display:flex;align-items:center;gap:6px;">
+                            @if (row.check_in_photo) {
+                              <img [src]="row.check_in_photo" (click)="previewPhoto.set(row.check_in_photo)" alt="In Face" style="width:40px;height:40px;object-fit:cover;border-radius:7px;cursor:pointer;border:2px solid #16a34a;" />
                             }
+                            <div style="font-size:0.72rem;line-height:1.25;">
+                              <b style="color:#15803d;">IN: {{ row.check_in || '—' }}</b>
+                              @if (row.check_in_lat && row.check_in_lng) {
+                                <a [href]="'https://www.google.com/maps?q=' + row.check_in_lat + ',' + row.check_in_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;text-decoration:none;">📍 In Map ↗</a>
+                              }
+                            </div>
                           </div>
-                        </div>
-                      } @else if (row.check_in_lat && row.check_in_lng) {
-                        <a [href]="'https://www.google.com/maps?q=' + row.check_in_lat + ',' + row.check_in_lng" target="_blank" style="color:#2563eb;font-size:0.74rem;font-weight:700;">📍 Punch-In Location ↗</a>
-                      } @else {
-                        <span class="text-muted">No face punch-in photo</span>
-                      }
+                        } @else {
+                          <small class="text-muted">No Punch-In photo</small>
+                        }
+                        @if (row.check_out_photo || (row.check_out_lat && row.check_out_lng)) {
+                          <div style="display:flex;align-items:center;gap:6px;">
+                            @if (row.check_out_photo) {
+                              <img [src]="row.check_out_photo" (click)="previewPhoto.set(row.check_out_photo)" alt="Out Face" style="width:40px;height:40px;object-fit:cover;border-radius:7px;cursor:pointer;border:2px solid #dc2626;" />
+                            }
+                            <div style="font-size:0.72rem;line-height:1.25;">
+                              <b style="color:#b91c1c;">OUT: {{ row.check_out || '—' }}</b>
+                              @if (row.check_out_lat && row.check_out_lng) {
+                                <a [href]="'https://www.google.com/maps?q=' + row.check_out_lat + ',' + row.check_out_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;text-decoration:none;">📍 Out Map ↗</a>
+                              }
+                            </div>
+                          </div>
+                        }
+                      </div>
                     </td>
                     <td>
                       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
@@ -189,6 +203,7 @@ import { FaceRecognitionService } from '../../../core/services/face-recognition.
                     <td class="act-cell">
                       <button type="button" class="btn-sm btn-blue" (click)="openEmpFaceModal(row, 'scan_verify')">Scan Face</button>
                       <button type="button" class="btn-sm btn-amber" (click)="openEmpFaceModal(row, 'direct_enroll')">{{ row.has_face_descriptor ? 'Re-Register Face' : 'Register Face' }}</button>
+                      <button type="button" class="btn-sm" style="background:#e0e7ff;color:#3730a3;font-weight:700;" (click)="openHistoryTrail(row)">🗺 Full Path</button>
                       <button type="button" class="btn-sm btn-green" (click)="markAtt(row, 'mark_present')">Present</button>
                       <button type="button" class="btn-sm btn-blue" (click)="markAtt(row, 'check_out')">Out</button>
                       @if (row.has_active_session) {
@@ -865,6 +880,49 @@ import { FaceRecognitionService } from '../../../core/services/face-recognition.
           </div>
         </div>
       }
+      <!-- FULL MOVEMENT HISTORY MAP MODAL (WORKS AFTER PUNCH-OUT & FOR ANY PAST DATE!) -->
+      @if (historyData(); as hd) {
+        <div style="position:fixed;inset:0;background:rgba(15,23,42,0.82);z-index:2100;display:flex;align-items:center;justify-content:center;padding:16px;">
+          <div style="background:#fff;border-radius:16px;max-width:980px;width:100%;max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.45);">
+            <div style="padding:14px 20px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;border-radius:16px 16px 0 0;">
+              <div>
+                <h3 style="margin:0;color:#fff;">🗺 Full Movement History — {{ hd.employee?.employee_name }} ({{ hd.employee?.employee_code }})</h3>
+                <small style="color:#cbd5e1;">Date: <b>{{ hd.date }}</b> • {{ hd.trail?.length || 0 }} GPS points • {{ (hd.total_walked_m || 0) >= 1000 ? ((hd.total_walked_m/1000).toFixed(2) + ' km') : ((hd.total_walked_m || 0) + ' m') }} walked • {{ hd.outside_points_count || 0 }} outside pts</small>
+              </div>
+              <button type="button" (click)="closeHistoryTrail()" style="border:none;background:rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:800;">✕ Close</button>
+            </div>
+            <div style="padding:14px 18px;display:grid;grid-template-columns:1fr 1fr;gap:12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+              <div style="display:flex;gap:10px;align-items:center;">
+                @if (hd.attendance?.check_in_photo) {
+                  <img [src]="hd.attendance.check_in_photo" (click)="previewPhoto.set(hd.attendance.check_in_photo)" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:2px solid #16a34a;cursor:pointer;" />
+                }
+                <div style="font-size:0.8rem;">
+                  <strong style="color:#15803d;">🟢 Punch In: {{ hd.attendance?.check_in || '—' }}</strong>
+                  @if (hd.attendance?.check_in_lat) {
+                    <a [href]="'https://www.google.com/maps?q=' + hd.attendance.check_in_lat + ',' + hd.attendance.check_in_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;">📍 {{ hd.attendance.check_in_address || 'Open Map' }} ↗</a>
+                  }
+                </div>
+              </div>
+              <div style="display:flex;gap:10px;align-items:center;">
+                @if (hd.attendance?.check_out_photo) {
+                  <img [src]="hd.attendance.check_out_photo" (click)="previewPhoto.set(hd.attendance.check_out_photo)" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:2px solid #dc2626;cursor:pointer;" />
+                }
+                <div style="font-size:0.8rem;">
+                  <strong style="color:#b91c1c;">🔴 Punch Out: {{ hd.attendance?.check_out || 'Still Active / Not Out' }}</strong>
+                  @if (hd.attendance?.check_out_lat) {
+                    <a [href]="'https://www.google.com/maps?q=' + hd.attendance.check_out_lat + ',' + hd.attendance.check_out_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;">📍 {{ hd.attendance.check_out_address || 'Open Map' }} ↗</a>
+                  }
+                </div>
+              </div>
+            </div>
+            <div id="histTrailMap" style="height:400px;width:100%;background:#e2e8f0;"></div>
+            @if ((hd.trail || []).length === 0) {
+              <div style="padding:14px;text-align:center;color:#64748b;font-weight:600;">No GPS movement points recorded on {{ hd.date }}.</div>
+            }
+          </div>
+        </div>
+      }
+
       <!-- INLINE LIVE EYE-BLINK CAMERA MODAL FOR ADMIN / SUPERVISOR -->
       @if (empFaceModalEmp()) {
         <div style="position:fixed;inset:0;background:rgba(15,23,42,0.75);z-index:2000;display:flex;align-items:center;justify-content:center;padding:16px;">
@@ -1004,6 +1062,8 @@ export class TrackerOperationsPageComponent implements OnInit {
   attendanceData = signal<any>(null);
   faceLogsData = signal<any>(null);
   previewPhoto = signal<string | null>(null);
+  historyData = signal<any>(null);
+  private histMap: L.Map | null = null;
   empFaceModalEmp = signal<any>(null);
   empFaceModalMode = signal<'scan_verify' | 'direct_enroll'>('scan_verify');
   empFaceModalStatus = signal<string>('Tap "Start Scan" to open camera (Back/Front switch available)');
@@ -1037,12 +1097,15 @@ export class TrackerOperationsPageComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadCommon();
-    const initialTab = this.route.snapshot.queryParams['tab'];
-    if (initialTab === 'staff' || initialTab === 'attendance') {
-      this.setTab(initialTab);
-    } else {
-      this.loadControlRoom();
-    }
+    this.route.queryParams.subscribe((params) => {
+      const t = params['tab'];
+      const valid = ['control', 'attendance', 'face-logs', 'staff', 'roster', 'approvals', 'team', 'inspections', 'disputes'];
+      if (t && valid.includes(t)) {
+        this.setTab(t);
+      } else {
+        this.loadControlRoom();
+      }
+    });
   }
 
   setTab(t: any): void {
@@ -1065,6 +1128,71 @@ export class TrackerOperationsPageComponent implements OnInit {
 
   loadAttendance(): void {
     this.ops.getAttendanceRegister(this.attendanceDate).subscribe({ next: (r: any) => this.attendanceData.set(r?.data || null) });
+  }
+
+  openHistoryTrail(row: any): void {
+    this.tracking.getHistoryTrail(row.employee_id, this.attendanceDate).subscribe({
+      next: (r: any) => {
+        this.historyData.set(r?.data || null);
+        setTimeout(() => this.renderHistoryMap(r?.data), 120);
+      },
+      error: (e) => this.snack.open(e?.error?.message || 'Failed to load history trail', 'OK', { duration: 3500 }),
+    });
+  }
+
+  closeHistoryTrail(): void {
+    if (this.histMap) {
+      this.histMap.remove();
+      this.histMap = null;
+    }
+    this.historyData.set(null);
+  }
+
+  private renderHistoryMap(hd: any): void {
+    const el = document.getElementById('histTrailMap');
+    if (!el || !hd) return;
+    if (this.histMap) {
+      this.histMap.remove();
+      this.histMap = null;
+    }
+    this.histMap = L.map(el, { center: [18.5204, 73.8567], zoom: 14 });
+    L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }).addTo(this.histMap);
+    const bounds = L.latLngBounds([]);
+
+    // Assigned route(s)
+    for (const rt of hd.routes || []) {
+      if (rt.route_type === 'path' && Array.isArray(rt.path_points) && rt.path_points.length >= 2) {
+        const pts: L.LatLngExpression[] = rt.path_points.map((p: any) => [Number(p.lat), Number(p.lng)]);
+        L.polyline(pts, { color: '#f59e0b', weight: 4, opacity: 0.8 }).addTo(this.histMap);
+        pts.forEach((p) => bounds.extend(p));
+      } else if (Number.isFinite(rt.latitude) && Number.isFinite(rt.longitude)) {
+        L.circle([rt.latitude, rt.longitude], { radius: rt.radius_m || 250, color: '#0284c7', fillOpacity: 0.12 }).addTo(this.histMap);
+        bounds.extend([rt.latitude, rt.longitude]);
+      }
+    }
+
+    const trail: any[] = hd.trail || [];
+    if (trail.length > 0) {
+      for (let i = 1; i < trail.length; i++) {
+        const p = trail[i - 1], c = trail[i];
+        const out = Boolean(c.is_outside || p.is_outside);
+        L.polyline([[p.latitude, p.longitude], [c.latitude, c.longitude]], { color: '#fff', weight: 7, opacity: 0.8 }).addTo(this.histMap);
+        L.polyline([[p.latitude, p.longitude], [c.latitude, c.longitude]], { color: out ? '#dc2626' : '#16a34a', weight: 4, dashArray: out ? '8 5' : undefined }).addTo(this.histMap);
+      }
+      trail.forEach((pt, idx) => {
+        bounds.extend([pt.latitude, pt.longitude]);
+        if (idx === 0 || idx === trail.length - 1 || idx % 5 === 0 || pt.is_outside !== trail[idx - 1]?.is_outside) {
+          const tm = new Date(pt.recorded_at).toLocaleTimeString('en-IN');
+          L.circleMarker([pt.latitude, pt.longitude], {
+            radius: idx === 0 || idx === trail.length - 1 ? 7 : 4,
+            color: '#fff', weight: 2,
+            fillColor: idx === 0 ? '#059669' : (idx === trail.length - 1 ? '#dc2626' : (pt.is_outside ? '#dc2626' : '#16a34a')),
+            fillOpacity: 1
+          }).addTo(this.histMap!).bindPopup(`<b>${idx === 0 ? '▶ START' : (idx === trail.length - 1 ? '🏁 END' : (pt.is_outside ? '🚨 OUTSIDE' : '✅ INSIDE'))}</b><br/>Time: ${tm}<br/>Dist: ${Math.round(pt.distance_from_area_m || 0)}m<br/><a href="https://www.google.com/maps?q=${pt.latitude},${pt.longitude}" target="_blank">Open Map ↗</a>`);
+        }
+      });
+    }
+    if (bounds.isValid()) this.histMap.fitBounds(bounds, { padding: [45, 45], maxZoom: 17 });
   }
 
   loadFaceLogs(): void {

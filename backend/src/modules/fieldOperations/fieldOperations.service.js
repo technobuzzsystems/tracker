@@ -356,6 +356,7 @@ exports.getAttendanceRegister = async (user, { date } = {}) => {
             COALESCE(a.status::text, CASE WHEN r.is_leave THEN 'on_leave' ELSE 'absent' END) AS attendance_status,
             a.check_in, a.check_out, a.work_hours,
             a.check_in_photo, a.check_in_lat, a.check_in_lng, a.check_in_address,
+            a.check_out_photo, a.check_out_lat, a.check_out_lng, a.check_out_address,
             COALESCE(a.verification_source, '—') AS verification_source,
             COALESCE(a.is_manual_correction, false) AS is_manual_correction,
             a.remarks,
@@ -798,8 +799,13 @@ exports.createRoster = async (user, body) => {
     weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     isLeave = false, isCancelled = false, isPublished = true, notes,
   } = body;
-  if (!employeeId || !startDate) throw new AppError('employeeId and startDate are required.', 400);
-  if (rosterType === 'temporary' && !endDate) {
+  const cleanUuid = (v) => (v && String(v).trim() !== '' ? String(v).trim() : null);
+  const cleanDate = (v) => (v && String(v).trim() !== '' ? String(v).trim() : null);
+  const safeEmpId = cleanUuid(employeeId);
+  const safeStartDate = cleanDate(startDate);
+  const safeEndDate = cleanDate(endDate);
+  if (!safeEmpId || !safeStartDate) throw new AppError('employeeId and startDate are required.', 400);
+  if (rosterType === 'temporary' && !safeEndDate) {
     throw new AppError('Temporary reassignment requires an end date so it expires back to the normal street.', 400);
   }
   const { rows } = await db.query(
@@ -807,16 +813,16 @@ exports.createRoster = async (user, body) => {
       (company_id, employee_id, supervisor_id, work_area_id, zone_id, ward_id,
        roster_type, start_date, end_date, shift_name, shift_start, shift_end,
        weekdays, is_leave, is_cancelled, is_published, published_at, published_by, status, notes, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-             CASE WHEN $16 THEN NOW() ELSE NULL END,
-             CASE WHEN $16 THEN $18 ELSE NULL END,
-             CASE WHEN $16 THEN 'published' ELSE 'draft' END, $17, $18)
+     VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8::date,$9::date,$10,$11,$12,$13,$14::boolean,$15::boolean,$16::boolean,
+             CASE WHEN $16::boolean THEN NOW() ELSE NULL END,
+             CASE WHEN $16::boolean THEN $18::uuid ELSE NULL END,
+             CASE WHEN $16::boolean THEN 'published' ELSE 'draft' END, $17, $18::uuid)
      RETURNING *`,
     [
-      user.company_id, employeeId, supervisorId || user.id,
-      workAreaId || null, zoneId || null, wardId || null,
-      rosterType, startDate, endDate || null,
-      shiftName, shiftStart, shiftEnd,
+      user.company_id, safeEmpId, cleanUuid(supervisorId) || user.id,
+      cleanUuid(workAreaId), cleanUuid(zoneId), cleanUuid(wardId),
+      rosterType, safeStartDate, safeEndDate,
+      shiftName || 'Morning', shiftStart || '08:00', shiftEnd || '16:30',
       Array.isArray(weekdays) && weekdays.length ? weekdays : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
       Boolean(isLeave), Boolean(isCancelled), Boolean(isPublished),
       notes || null, user.id,
@@ -830,7 +836,7 @@ exports.publishRosterDate = async (user, { date }) => {
   const comp = getCompFilter(user);
   const { rows } = await db.query(
     `UPDATE street_rosters
-     SET is_published = true, status = 'published', published_at = NOW(), published_by = $2, updated_at = NOW()
+     SET is_published = true, status = 'published', published_at = NOW(), published_by = $2::uuid, updated_at = NOW()
      WHERE ($1::uuid IS NULL OR company_id = $1)
        AND start_date <= $3::date AND (end_date IS NULL OR end_date >= $3::date)
      RETURNING id`,
@@ -846,33 +852,79 @@ exports.listPreviousRoutes = async (user, { employeeId, beforeDate } = {}) => {
   const supId = canManageAll(user) ? null : user.id;
 
   const { rows } = await db.query(
-    `SELECT DISTINCT ON (r.employee_id, r.work_area_id)
-            r.id AS roster_id,
-            r.employee_id,
-            e.employee_code,
-            TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name,
-            r.work_area_id,
-            w.route_name AS street_name,
-            w.radius_m,
-            w.route_type,
-            r.zone_id, z.name AS zone_name,
-            r.ward_id, wd.name AS ward_name,
-            r.supervisor_id,
-            r.shift_name, r.shift_start, r.shift_end,
-            r.roster_type,
-            r.start_date AS last_assigned_date,
-            r.end_date
-     FROM street_rosters r
-     JOIN employees e ON r.employee_id = e.id AND e.deleted_at IS NULL
-     LEFT JOIN employee_work_areas w ON r.work_area_id = w.id
-     LEFT JOIN street_zones z ON r.zone_id = z.id
-     LEFT JOIN street_wards wd ON r.ward_id = wd.id
-     WHERE ($1::uuid IS NULL OR r.company_id = $1)
-       AND ($2::uuid IS NULL OR r.employee_id = $2)
-       AND ($3::uuid IS NULL OR r.supervisor_id = $3 OR e.created_by = $3)
-       AND r.work_area_id IS NOT NULL
-       AND r.start_date <= $4::date
-     ORDER BY r.employee_id, r.work_area_id, r.start_date DESC, r.created_at DESC`,
+    `WITH combined AS (
+       SELECT r.id AS roster_id,
+              r.employee_id,
+              e.employee_code,
+              TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name,
+              r.work_area_id,
+              w.route_name AS street_name,
+              w.radius_m,
+              w.route_type::text AS route_type,
+              COALESCE(r.zone_id, w.zone_id) AS zone_id,
+              z.name AS zone_name,
+              COALESCE(r.ward_id, w.ward_id) AS ward_id,
+              wd.name AS ward_name,
+              COALESCE(r.supervisor_id, e.created_by) AS supervisor_id,
+              r.shift_name::text AS shift_name,
+              r.shift_start::text AS shift_start,
+              r.shift_end::text AS shift_end,
+              r.roster_type::text AS roster_type,
+              r.start_date::date AS last_assigned_date,
+              r.end_date::date AS end_date,
+              0 AS src_priority,
+              r.created_at::timestamptz AS sort_ts
+       FROM street_rosters r
+       JOIN employees e ON r.employee_id = e.id AND e.deleted_at IS NULL
+       LEFT JOIN employee_work_areas w ON r.work_area_id = w.id
+       LEFT JOIN street_zones z ON COALESCE(r.zone_id, w.zone_id) = z.id
+       LEFT JOIN street_wards wd ON COALESCE(r.ward_id, w.ward_id) = wd.id
+       WHERE ($1::uuid IS NULL OR r.company_id = $1::uuid)
+         AND ($2::uuid IS NULL OR r.employee_id = $2::uuid)
+         AND ($3::uuid IS NULL OR r.supervisor_id = $3::uuid OR e.created_by = $3::uuid)
+         AND r.work_area_id IS NOT NULL
+         AND r.start_date <= $4::date
+
+       UNION ALL
+
+       SELECT w.id AS roster_id,
+              w.employee_id,
+              e.employee_code,
+              TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name,
+              w.id AS work_area_id,
+              w.route_name AS street_name,
+              w.radius_m,
+              w.route_type::text AS route_type,
+              w.zone_id,
+              z.name AS zone_name,
+              w.ward_id,
+              wd.name AS ward_name,
+              e.created_by AS supervisor_id,
+              COALESCE(w.shift_name, 'Morning Shift')::text AS shift_name,
+              '07:00'::text AS shift_start,
+              '15:00'::text AS shift_end,
+              'recurring'::text AS roster_type,
+              COALESCE(w.updated_at, w.created_at)::date AS last_assigned_date,
+              NULL::date AS end_date,
+              1 AS src_priority,
+              COALESCE(w.updated_at, w.created_at)::timestamptz AS sort_ts
+       FROM employee_work_areas w
+       JOIN employees e ON w.employee_id = e.id AND e.deleted_at IS NULL
+       LEFT JOIN street_zones z ON w.zone_id = z.id
+       LEFT JOIN street_wards wd ON w.ward_id = wd.id
+       WHERE ($1::uuid IS NULL OR COALESCE(w.company_id, e.company_id) = $1::uuid)
+         AND ($2::uuid IS NULL OR w.employee_id = $2::uuid)
+         AND ($3::uuid IS NULL OR e.created_by = $3::uuid)
+         AND w.employee_id IS NOT NULL
+     )
+     SELECT DISTINCT ON (employee_id, work_area_id)
+            roster_id, employee_id, employee_code, employee_name,
+            work_area_id, street_name, radius_m, route_type,
+            zone_id, zone_name, ward_id, ward_name, supervisor_id,
+            shift_name, shift_start, shift_end, roster_type,
+            last_assigned_date, end_date
+     FROM combined
+     ORDER BY employee_id, work_area_id, src_priority ASC, last_assigned_date DESC, sort_ts DESC`,
     [comp, employeeId || null, supId, refDate]
   );
 
@@ -912,8 +964,8 @@ exports.reassignPreviousRoute = async (user, { employeeId, workAreaId, targetDat
       await db.query(
         `INSERT INTO street_rosters
            (company_id, employee_id, supervisor_id, work_area_id, zone_id, ward_id,
-            roster_type, start_date, end_date, shift_name, shift_start, shift_end, weekdays, is_published, status, notes, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,'temporary',$7::date,$7::date,$8,$9,$10,$11,true,'published',$12,$13)`,
+            roster_type, start_date, end_date, shift_name, shift_start, shift_end, weekdays, is_published, published_at, published_by, status, notes, created_by)
+         VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,'temporary',$7::date,$7::date,$8,$9,$10,$11,true,NOW(),$13::uuid,'published',$12,$13::uuid)`,
         [
           sr.company_id, sr.employee_id, sr.supervisor_id || user.id, sr.work_area_id, sr.zone_id, sr.ward_id,
           destDate, sr.shift_name, sr.shift_start, sr.shift_end,
@@ -930,28 +982,30 @@ exports.reassignPreviousRoute = async (user, { employeeId, workAreaId, targetDat
     throw new AppError('employeeId and workAreaId are required to re-assign a previous route.', 400);
   }
   const prevRes = await db.query(
-    `SELECT * FROM street_rosters WHERE employee_id = $1 AND work_area_id = $2 ORDER BY start_date DESC, created_at DESC LIMIT 1`,
+    `SELECT * FROM street_rosters WHERE employee_id = $1::uuid AND work_area_id = $2::uuid ORDER BY start_date DESC, created_at DESC LIMIT 1`,
     [employeeId, workAreaId]
   );
-  const empRes = await db.query(`SELECT company_id, created_by FROM employees WHERE id = $1 LIMIT 1`, [employeeId]);
+  const empRes = await db.query(`SELECT company_id, created_by FROM employees WHERE id = $1::uuid LIMIT 1`, [employeeId]);
+  const waRes = await db.query(`SELECT company_id, zone_id, ward_id, shift_name FROM employee_work_areas WHERE id = $1::uuid LIMIT 1`, [workAreaId]);
   const prev = prevRes.rows[0] || {};
   const emp = empRes.rows[0] || {};
+  const wa = waRes.rows[0] || {};
 
   const { rows } = await db.query(
     `INSERT INTO street_rosters
        (company_id, employee_id, supervisor_id, work_area_id, zone_id, ward_id,
-        roster_type, start_date, end_date, shift_name, shift_start, shift_end, weekdays, is_published, status, notes, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,'temporary',$7::date,$7::date,$8,$9,$10,$11,true,'published',$12,$13)
+        roster_type, start_date, end_date, shift_name, shift_start, shift_end, weekdays, is_published, published_at, published_by, status, notes, created_by)
+     VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,'temporary',$7::date,$7::date,$8,$9,$10,$11,true,NOW(),$13::uuid,'published',$12,$13::uuid)
      RETURNING *`,
     [
-      prev.company_id || emp.company_id || user.company_id,
+      prev.company_id || wa.company_id || emp.company_id || user.company_id,
       employeeId,
       prev.supervisor_id || emp.created_by || user.id,
       workAreaId,
-      prev.zone_id || null,
-      prev.ward_id || null,
+      prev.zone_id || wa.zone_id || null,
+      prev.ward_id || wa.ward_id || null,
       destDate,
-      prev.shift_name || 'Morning Shift',
+      prev.shift_name || wa.shift_name || 'Morning Shift',
       prev.shift_start || '07:00',
       prev.shift_end || '15:00',
       ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -1895,7 +1949,7 @@ exports.createInspection = async (user, { workAreaId, zoneId, wardId, segmentCod
     `INSERT INTO cleaning_inspections
       (company_id, work_area_id, zone_id, ward_id, segment_code, employee_id, inspector_id,
        outcome, notes, rework_required, rework_notes, reinspection_of, status, closed_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $8 = 'pass' THEN NOW() ELSE NULL END)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text,$9,$10,$11,$12,$13,CASE WHEN $8::text = 'pass' THEN NOW() ELSE NULL END)
      RETURNING *`,
     [
       user.company_id, workAreaId || null, zoneId || null, wardId || null, segmentCode || null,
@@ -2043,8 +2097,8 @@ exports.reviewDispute = async (user, id, { supervisorNote, reviewerDecision, rev
      SET supervisor_note = COALESCE($1, supervisor_note),
          reviewer_decision = COALESCE($2, reviewer_decision),
          reviewer_reason = COALESCE($3, reviewer_reason),
-         reviewer_id = CASE WHEN $2 IS NOT NULL THEN $4 ELSE reviewer_id END,
-         reviewer_decided_at = CASE WHEN $2 IS NOT NULL THEN NOW() ELSE reviewer_decided_at END,
+         reviewer_id = CASE WHEN $2::text IS NOT NULL THEN $4::uuid ELSE reviewer_id END,
+         reviewer_decided_at = CASE WHEN $2::text IS NOT NULL THEN NOW() ELSE reviewer_decided_at END,
          manual_correction_type = COALESCE($5, manual_correction_type),
          updated_at = NOW()
      WHERE id = $6
@@ -2604,9 +2658,10 @@ exports.exportReportFile = async (user, query, format = 'excel') => {
     };
   }
 
-  // PDF generation using pdfkit
+  // PDF generation using pdfkit (dynamic column widths, measured row heights, zero overlap)
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
+    const margin = 32;
+    const doc = new PDFDocument({ margin, size: 'A4', layout: 'landscape', bufferPages: true });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve({
@@ -2616,35 +2671,135 @@ exports.exportReportFile = async (user, query, format = 'excel') => {
     }));
     doc.on('error', reject);
 
-    doc.fontSize(16).fillColor('#064e3b').text(`Siddhivinayak Group — ${data.code}: ${data.name}`);
-    doc.fontSize(9).fillColor('#475569').text(`Period: ${data.period.startDate} to ${data.period.endDate}  |  Revision: v${data.revision}  |  Generated: ${moment().tz(TZ).format('DD MMM YYYY HH:mm')} IST`);
-    doc.fontSize(8).fillColor('#b45309').text(data.privacyNotice);
-    doc.moveDown(0.8);
+    const pageWidth = doc.page.width - margin * 2;
+    const pageBottom = doc.page.height - margin - 18;
+    const cols = data.columns && data.columns.length ? data.columns : ['notice'];
+    const rowsToPrint = safeRows.slice(0, 500);
+    const padX = 4;
+    const padY = 4;
 
-    const colWidth = Math.max(60, Math.floor(760 / Math.max(1, data.columns.length)));
-    let y = doc.y;
-
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a');
-    data.columns.forEach((col, i) => {
-      doc.text(col.replace(/_/g, ' ').toUpperCase(), 36 + i * colWidth, y, { width: colWidth - 4, ellipsis: true });
-    });
-    y += 16;
-    doc.moveTo(36, y - 3).lineTo(36 + colWidth * data.columns.length, y - 3).strokeColor('#cbd5e1').stroke();
-
-    doc.font('Helvetica').fontSize(7.5).fillColor('#1e293b');
-    for (const row of safeRows.slice(0, 80)) {
-      if (y > 540) {
-        doc.addPage({ size: 'A4', layout: 'landscape', margin: 36 });
-        y = 40;
-      }
-      data.columns.forEach((col, i) => {
-        doc.text(row[col] || '—', 36 + i * colWidth, y, { width: colWidth - 4, ellipsis: true });
-      });
-      y += 14;
+    // Header title block
+    doc.font('Helvetica-Bold').fontSize(15).fillColor('#064e3b')
+      .text(`Siddhivinayak Group — ${data.code}: ${data.name}`, margin, margin, { width: pageWidth });
+    doc.font('Helvetica').fontSize(8.5).fillColor('#475569')
+      .text(`Period: ${data.period.startDate} to ${data.period.endDate}  |  Revision: v${data.revision}  |  Generated: ${moment().tz(TZ).format('DD MMM YYYY HH:mm')} IST  |  Rows: ${safeRows.length}`, margin, doc.y + 2, { width: pageWidth });
+    if (data.privacyNotice) {
+      doc.font('Helvetica').fontSize(7.5).fillColor('#b45309')
+        .text(data.privacyNotice, margin, doc.y + 2, { width: pageWidth });
     }
 
+    // Proportional column widths based on header & sample cell content
+    const fontSize = cols.length > 10 ? 6.5 : 7.2;
+    const hdrFontSize = cols.length > 10 ? 6.5 : 7;
+    const labels = cols.map((c) => c.replace(/_/g, ' ').toUpperCase());
+
+    const weights = cols.map((col, idx) => {
+      let maxLen = Math.min(28, Math.max(8, labels[idx].length));
+      for (const r of rowsToPrint.slice(0, 60)) {
+        const len = String(r[col] || '').length;
+        if (len > maxLen) maxLen = Math.min(34, len);
+      }
+      // Slightly tighten long column names while keeping text-heavy fields spacious
+      return Math.max(8, Math.min(34, maxLen));
+    });
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+    let colWidths = weights.map((w) => (w / totalWeight) * pageWidth);
+    const minColW = Math.min(48, pageWidth / cols.length);
+    colWidths = colWidths.map((w) => Math.max(minColW, w));
+    const sumW = colWidths.reduce((a, b) => a + b, 0);
+    colWidths = colWidths.map((w) => (w / sumW) * pageWidth);
+
+    const colXs = [];
+    let curX = margin;
+    for (const w of colWidths) {
+      colXs.push(curX);
+      curX += w;
+    }
+
+    let y = doc.y + 10;
+
+    const drawTableHeader = () => {
+      doc.font('Helvetica-Bold').fontSize(hdrFontSize);
+      let hdrH = 14;
+      cols.forEach((col, i) => {
+        const h = doc.heightOfString(labels[i], { width: colWidths[i] - padX * 2, lineGap: 1 });
+        if (h + padY * 2 > hdrH) hdrH = h + padY * 2;
+      });
+
+      doc.save().rect(margin, y, pageWidth, hdrH).fill('#0f172a').restore();
+      doc.font('Helvetica-Bold').fontSize(hdrFontSize).fillColor('#ffffff');
+      cols.forEach((col, i) => {
+        doc.text(labels[i], colXs[i] + padX, y + padY, {
+          width: colWidths[i] - padX * 2,
+          lineGap: 1,
+        });
+      });
+      y += hdrH;
+    };
+
+    drawTableHeader();
+
+    rowsToPrint.forEach((row, rIdx) => {
+      doc.font('Helvetica').fontSize(fontSize);
+      const cellTexts = cols.map((col) => {
+        const v = row[col];
+        return v === null || v === undefined || String(v).trim() === '' ? '—' : String(v).trim();
+      });
+
+      let rowH = 14;
+      cols.forEach((col, i) => {
+        const h = doc.heightOfString(cellTexts[i], { width: colWidths[i] - padX * 2, lineGap: 1.2 });
+        if (h + padY * 2 > rowH) rowH = h + padY * 2;
+      });
+
+      if (y + rowH > pageBottom) {
+        doc.addPage({ size: 'A4', layout: 'landscape', margin });
+        y = margin;
+        drawTableHeader();
+        doc.font('Helvetica').fontSize(fontSize);
+      }
+
+      if (rIdx % 2 === 1) {
+        doc.save().rect(margin, y, pageWidth, rowH).fill('#f8fafc').restore();
+      }
+      doc.save()
+        .moveTo(margin, y + rowH)
+        .lineTo(margin + pageWidth, y + rowH)
+        .lineWidth(0.4)
+        .strokeColor('#cbd5e1')
+        .stroke()
+        .restore();
+
+      doc.fillColor('#1e293b');
+      cols.forEach((col, i) => {
+        doc.text(cellTexts[i], colXs[i] + padX, y + padY, {
+          width: colWidths[i] - padX * 2,
+          lineGap: 1.2,
+        });
+      });
+
+      y += rowH;
+    });
+
     if (safeRows.length === 0) {
-      doc.fontSize(10).fillColor('#64748b').text('No records found for the selected filters.', 36, y + 10);
+      doc.font('Helvetica').fontSize(10).fillColor('#64748b')
+        .text('No records found for the selected filters.', margin, y + 14, { width: pageWidth });
+    } else if (safeRows.length > rowsToPrint.length) {
+      doc.font('Helvetica-Oblique').fontSize(7.5).fillColor('#64748b')
+        .text(`Showing first ${rowsToPrint.length} of ${safeRows.length} rows. Export Excel for the complete dataset.`, margin, y + 8, { width: pageWidth });
+    }
+
+    // Add page footers cleanly without triggering auto-page-breaks
+    const range = doc.bufferedPageRange();
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const savedBottom = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
+      const fy = doc.page.height - margin + 4;
+      doc.font('Helvetica').fontSize(7).fillColor('#64748b')
+        .text(`Siddhivinayak Group Field Operations  •  ${data.code} (v${data.revision})`, margin, fy, { width: pageWidth / 2, lineBreak: false });
+      doc.text(`Page ${i + 1} of ${range.count}`, margin + pageWidth / 2, fy, { width: pageWidth / 2, align: 'right', lineBreak: false });
+      doc.page.margins.bottom = savedBottom;
     }
 
     doc.end();

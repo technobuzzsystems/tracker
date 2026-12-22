@@ -657,41 +657,45 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     return this.SUPERVISOR_PALETTE[Math.abs(hash) % this.SUPERVISOR_PALETTE.length];
   }
 
-  private createEmployeeBadgeIcon(name: string, zoneState: 'outside' | 'checking' | 'inside', distanceM: number, deviceChanged: boolean, insideColor = '#16a34a'): L.DivIcon {
+  private createEmployeeBadgeIcon(
+    name: string,
+    zoneState: 'outside' | 'checking' | 'inside',
+    distanceM: number,
+    deviceChanged: boolean,
+    insideColor = '#16a34a',
+    isSingleSelected = false
+  ): L.DivIcon {
     const isOutside = zoneState === 'outside';
     const isChecking = zoneState === 'checking';
     const bg = isOutside ? '#dc2626' : (isChecking ? '#d97706' : insideColor);
-    const border = isOutside ? '#7f1d1d' : (isChecking ? '#78350f' : '#1e293b');
+    const parts = (name || 'E').trim().split(/\s+/);
+    const initials = (parts.length > 1 ? (parts[0][0] + parts[parts.length - 1][0]) : (parts[0] || 'E').slice(0, 2)).toUpperCase();
     const statusText = isOutside
-      ? `OUTSIDE • ${Math.round(distanceM || 0)}m`
-      : (isChecking ? `CHECKING • ${Math.round(distanceM || 0)}m` : 'INSIDE ROUTE');
-    const warnPrefix = deviceChanged ? '📱⚠️ ' : '';
-    const iconEmoji = isOutside ? '🚨' : (isChecking ? '⚠️' : '✅');
+      ? `OUT ${Math.round(distanceM || 0)}m`
+      : (isChecking ? `CHK ${Math.round(distanceM || 0)}m` : 'IN');
+
+    // Clean Google-Maps-style Teardrop Location Pin SVG!
+    const pinSvg = `
+      <svg width="36" height="44" viewBox="0 0 36 44" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 3px 6px rgba(0,0,0,0.45));display:block;">
+        <path d="M18 1C8.6 1 1 8.5 1 17.8C1 29.8 18 42.5 18 42.5C18 42.5 35 29.8 35 17.8C35 8.5 27.4 1 18 1Z" fill="${bg}" stroke="#ffffff" stroke-width="2.5"/>
+        <circle cx="18" cy="17.5" r="11" fill="rgba(255,255,255,0.2)"/>
+        <text x="18" y="21.5" text-anchor="middle" fill="#ffffff" font-family="Inter,Arial,sans-serif" font-size="11" font-weight="800">${this.escapeHtml(initials)}</text>
+      </svg>
+    `;
+
+    // Show compact name label ONLY when zoomed to 1 employee — keeps multi-employee clusters super clean!
+    const labelHtml = isSingleSelected
+      ? `<div style="position:absolute;bottom:46px;left:50%;transform:translateX(-50%);background:${bg};color:#fff;border:1.5px solid #fff;border-radius:8px;padding:2px 8px;white-space:nowrap;font-family:Inter,sans-serif;font-size:11px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,0.3);">
+           ${deviceChanged ? '📱⚠️ ' : ''}${this.escapeHtml(name)} • ${statusText}
+         </div>`
+      : (deviceChanged ? `<div style="position:absolute;top:-5px;right:-5px;font-size:12px;">⚠️</div>` : '');
 
     return L.divIcon({
-      className: 'emp-live-map-marker',
-      html: `
-        <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);pointer-events:auto;">
-          <div style="
-            background:${bg};color:#fff;border:2px solid #fff;
-            border-radius:10px;padding:4px 10px;white-space:nowrap;
-            font-family:Inter,sans-serif;font-size:12px;font-weight:700;
-            box-shadow:0 6px 18px rgba(0,0,0,0.32);display:flex;align-items:center;gap:5px;
-          ">
-            <span>${iconEmoji}</span>
-            <span>${warnPrefix}${this.escapeHtml(name)}</span>
-            <span style="background:rgba(0,0,0,0.22);padding:1px 6px;border-radius:6px;font-size:10px;font-weight:800;">
-              ${statusText}
-            </span>
-          </div>
-          <div style="
-            width:14px;height:14px;border-radius:50%;background:${bg};
-            border:3px solid #fff;box-shadow:0 0 0 3px ${border}55;margin-top:3px;
-          "></div>
-        </div>
-      `,
-      iconSize: [0, 0],
-      iconAnchor: [0, 0]
+      className: 'emp-location-pin-marker',
+      html: `<div style="position:relative;width:36px;height:44px;cursor:pointer;">${labelHtml}${pinSvg}</div>`,
+      iconSize: [36, 44],
+      iconAnchor: [18, 42],
+      popupAnchor: [0, -40]
     });
   }
 
@@ -728,6 +732,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
 
     const bounds = L.latLngBounds([]);
     const activeEmpIds = new Set<string>();
+    const pinQueue: any[] = [];
     const sessionsToDraw = this.visibleSessions();
 
     for (const s of sessionsToDraw) {
@@ -890,8 +895,9 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       }
 
       // 3. Draw Delivery-Boy Style Glowing Live GPS Movement Trail (Green = Inside, Red = Outside!)
+      const isSingleView = this.selectedEmployeeId() !== 'ALL';
       const trail: any[] = Array.isArray(s.live_trail) ? s.live_trail : [];
-      if (this.showMovementTrail() && trail.length > 0) {
+      if (this.showMovementTrail() && trail.length > 0 && isSingleView) {
         // Start pin where the employee began today's tracking
         const startPt = trail[0];
         if (Number.isFinite(Number(startPt.latitude)) && Number.isFinite(Number(startPt.longitude))) {
@@ -984,9 +990,56 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
         }).addTo(this.layerGroup);
       }
 
-      // 5. Draw Employee Live Pin with Permanent Name + Status Badge
+      // 5. Collect Employee Live Pins and smart-spread overlapping pins in a neat ring (zero overlap!)
       if (hasEmpPos) {
         bounds.extend([empLat, empLng]);
+        pinQueue.push({ s, empRoutes, empLat, empLng, zoneState, isOutside, isChecking, mainColor, supColor });
+      }
+    }
+
+    // Group nearby pins (< ~35m apart) so multiple workers at the exact same site fan out cleanly!
+    const isSingleViewAll = this.selectedEmployeeId() !== 'ALL';
+    const clusters: any[][] = [];
+    for (const item of pinQueue) {
+      let placed = false;
+      for (const cl of clusters) {
+        const ref = cl[0];
+        if (Math.abs(item.empLat - ref.empLat) < 0.00032 && Math.abs(item.empLng - ref.empLng) < 0.00032) {
+          cl.push(item);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) clusters.push([item]);
+    }
+
+    for (const cl of clusters) {
+      const n = cl.length;
+      if (n > 1) {
+        L.circleMarker([cl[0].empLat, cl[0].empLng], {
+          radius: 5, color: '#ffffff', weight: 2, fillColor: '#0f172a', fillOpacity: 0.9
+        }).addTo(this.layerGroup).bindTooltip(`${n} employees at this location`, { direction: 'bottom' });
+      }
+      const zoom = this.map?.getZoom() || 15;
+      const spreadDeg = Math.max(0.00022, 0.00065 * Math.pow(2, 16 - zoom));
+      const ringDist = n <= 6 ? spreadDeg : spreadDeg * 1.4;
+
+      cl.forEach((item, idx) => {
+        const { s, empRoutes, empLat, empLng, zoneState, isOutside, isChecking, mainColor, supColor } = item;
+        let plotLat = empLat;
+        let plotLng = empLng;
+        if (n > 1) {
+          const angle = (2 * Math.PI * idx) / n - Math.PI / 2;
+          plotLat = empLat + Math.sin(angle) * ringDist;
+          plotLng = empLng + Math.cos(angle) * (ringDist * 1.15);
+          L.polyline([[empLat, empLng], [plotLat, plotLng]], {
+            color: '#ffffff', weight: 2.5, opacity: 0.85, dashArray: '3 3'
+          }).addTo(this.layerGroup);
+          L.polyline([[empLat, empLng], [plotLat, plotLng]], {
+            color: mainColor, weight: 1.5, opacity: 0.95, dashArray: '3 3'
+          }).addTo(this.layerGroup);
+        }
+
         const pingTime = s.last_ping_at ? new Date(s.last_ping_at).toLocaleTimeString('en-IN') : 'Just now';
         const reasonLine = isOutside
           ? `<br/><b>Reason:</b> ${s.active_exit_reason ? this.escapeHtml(s.active_exit_reason) : '<span style="color:#dc2626;">Reason Pending</span>'}`
@@ -999,17 +1052,21 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
           ? 'OUTSIDE ASSIGNED ROUTE'
           : (isChecking ? 'OUTSIDE (VERIFYING)' : 'INSIDE ASSIGNED ROUTE');
 
-        L.marker([empLat, empLng], {
+        const marker = L.marker([plotLat, plotLng], {
           icon: this.createEmployeeBadgeIcon(
             s.employee_name || 'Employee',
             zoneState,
             Number(s.last_distance_m || 0),
             Boolean(s.device_changed),
-            supColor.main
+            supColor.main,
+            isSingleViewAll
           ),
-          zIndexOffset: isOutside ? 1000 : (isChecking ? 900 : 500)
+          zIndexOffset: isOutside ? 1000 + idx : (isChecking ? 900 + idx : 500 + idx)
         })
           .addTo(this.layerGroup)
+          .bindTooltip(`${popupEmoji} ${s.employee_name} (${Math.round(Number(s.last_distance_m || 0))}m)`, {
+            direction: 'top', offset: [0, -40]
+          })
           .bindPopup(`
             <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.5;min-width:210px;">
               <div style="font-weight:800;font-size:13.5px;color:${mainColor};margin-bottom:4px;">
@@ -1017,14 +1074,15 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
               </div>
               <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${popupStatusLabel}</span><br/>
               <b>Supervisor:</b> ${this.escapeHtml(s.supervisor_name || 'Admin')}<br/>
-              <b>Assigned Routes:</b> ${empRoutes.map((r) => this.escapeHtml(r.route_name)).join(', ') || 'Assigned Area'}<br/>
+              <b>Assigned Routes:</b> ${empRoutes.map((r: any) => this.escapeHtml(r.route_name)).join(', ') || 'Assigned Area'}<br/>
               <b>Distance:</b> ${Math.round(Number(s.last_distance_m || 0))} m<br/>
               <b>Location:</b> ${this.escapeHtml(s.last_address || `${empLat}, ${empLng}`)}<br/>
               <b>Device:</b> ${this.escapeHtml(s.device_name || 'Unknown')}${devWarn}${reasonLine}<br/>
               <b>Last Ping:</b> ${pingTime}
             </div>
           `);
-      }
+        marker.on('click', () => this.selectEmployee(s.employee_id));
+      });
     }
 
     // Optional: Show assigned routes of employees who haven't started tracking yet

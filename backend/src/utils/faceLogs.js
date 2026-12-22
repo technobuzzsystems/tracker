@@ -36,6 +36,10 @@ async function ensureFaceAndSessionSchema() {
     ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_in_lat NUMERIC(10, 7);
     ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_in_lng NUMERIC(10, 7);
     ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_in_address TEXT;
+    ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_out_photo TEXT;
+    ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_out_lat NUMERIC(10, 7);
+    ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_out_lng NUMERIC(10, 7);
+    ALTER TABLE attendance ADD COLUMN IF NOT EXISTS check_out_address TEXT;
     ALTER TABLE attendance ADD COLUMN IF NOT EXISTS is_reviewed BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE attendance ADD COLUMN IF NOT EXISTS overtime_hours NUMERIC(6, 2) DEFAULT 0;
     ALTER TABLE attendance ADD COLUMN IF NOT EXISTS updated_by UUID;
@@ -130,9 +134,21 @@ async function checkAndClaimActiveSession(employeeId, deviceId, deviceName) {
     if (cur && cur.active_session_id && cur.active_device_id && cur.active_device_id !== incomingDevId) {
       const startedMs = cur.active_session_started_at ? new Date(cur.active_session_started_at).getTime() : 0;
       const ageDays = startedMs ? (Date.now() - startedMs) / (1000 * 60 * 60 * 24) : 0;
-      if (ageDays < 30) {
+      if (ageDays < 365) {
+        // Record pending device-change request so Admin sees it and can approve/reset in Devices & Face tab
+        try {
+          const empInfo = await db.query(`SELECT company_id, branch_id FROM employees WHERE id = $1 LIMIT 1`, [employeeId]);
+          const ei = empInfo.rows[0] || {};
+          await db.query(
+            `INSERT INTO work_area_device_alerts
+               (employee_id, company_id, branch_id, previous_device_id, previous_device_name,
+                new_device_id, new_device_name, status)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'unreviewed')`,
+            [employeeId, ei.company_id || null, ei.branch_id || null, cur.active_device_id, cur.active_device_name, incomingDevId, incomingDevName]
+          );
+        } catch (_) {}
         throw new AppError(
-          `Already logged in on another device (${cur.active_device_name || 'Unknown Device'}). एकाच वेळी 2 device वर login करता येत नाही. Please logout from that device first or ask Admin to reset your session.`,
+          `Already registered/logged in on another device (${cur.active_device_name || 'Unknown Device'}). नवीन device वर login करण्यासाठी Admin चे approval गरजेचे आहे (request Admin कडे पाठवली आहे).`,
           403
         );
       }

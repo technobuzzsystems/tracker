@@ -32,9 +32,8 @@ export const trackerPortalRoutes: Routes = [
   },
   {
     path: 'rides',
-    loadComponent: () =>
-      import('./pages/tracker-rides-page.component').then((m) => m.TrackerRidesPageComponent),
-    title: 'Assign & Track Rides – Tracker Portal'
+    redirectTo: 'dashboard',
+    pathMatch: 'full'
   },
   {
     path: 'reports',

@@ -200,7 +200,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                 </label>
                 <button type="button" class="btn-punch-out" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
                   <mat-icon>stop_circle</mat-icon>
-                  <span>{{ isSubmitting() ? 'Stopping...' : 'Stop Tracking & Punch Out' }}</span>
+                  <span>{{ isSubmitting() ? 'Scanning Face...' : 'Stop Tracking & Face Punch Out' }}</span>
                 </button>
               } @else {
                 <div class="done-shift-msg">
@@ -310,54 +310,8 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
               }
             </section>
 
-            <!-- Right Column: Rides + Route Shortcuts -->
+            <!-- Right Column: Route Shortcuts -->
             <div class="ft-col-stack">
-              <!-- Today's Assigned Rides -->
-              <section class="ft-card">
-                <div class="card-head">
-                  <div>
-                    <span class="eyebrow">TODAY'S SCHEDULED RIDES</span>
-                    <h3>My Rides ({{ todayRideSchedules().length }})</h3>
-                  </div>
-                </div>
-
-                @if (todayRideSchedules().length === 0) {
-                  <div class="empty-note">No rides scheduled for today.</div>
-                } @else {
-                  <div class="ride-list">
-                    @for (sc of todayRideSchedules(); track sc.id) {
-                      <div class="ride-item" [class.ride-done]="sc.all_completed">
-                        <div class="ride-top">
-                          <div>
-                            <strong>🏍️ {{ sc.route_name }}</strong>
-                            <small class="d-block">Window: {{ sc.allowed_start_time }} – {{ sc.allowed_end_time }}</small>
-                          </div>
-                          <span class="prog-chip">{{ sc.completed_rides }}/{{ sc.target_rides }}</span>
-                        </div>
-                        <div class="prog-bar">
-                          <div class="prog-fill" [style.width.%]="(sc.completed_rides / (sc.target_rides || 1)) * 100"></div>
-                        </div>
-                        <div class="ride-btn-row">
-                          @if (sc.all_completed) {
-                            <span class="all-done-txt">🎉 All Rides Completed ({{ sc.total_route_minutes }}m)</span>
-                          } @else if (sc.active_ride) {
-                            <button type="button" class="btn-ride-done" [disabled]="rideBusyId() === sc.id" (click)="completeRide(sc)">
-                              <mat-icon>check_circle</mat-icon>
-                              Complete Ride #{{ sc.active_ride.ride_number }}
-                            </button>
-                          } @else {
-                            <button type="button" class="btn-ride-start" [disabled]="rideBusyId() === sc.id" (click)="startRide(sc)">
-                              <mat-icon>play_circle</mat-icon>
-                              Start Ride #{{ sc.completed_rides + 1 }}
-                            </button>
-                          }
-                        </div>
-                      </div>
-                    }
-                  </div>
-                }
-              </section>
-
               <!-- Mention Route Shortcuts Card -->
               <section class="ft-card shortcut-card">
                 <div class="card-head">
@@ -936,26 +890,89 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   }
 
   async stopAndPunchOut(): Promise<void> {
-    if (!confirm('Stop Live Route Tracking and Punch Out for today?')) return;
+    if (!confirm('Stop Live Route Tracking and Face Punch Out for today?')) return;
     this.isSubmitting.set(true);
+    let faceDescriptor: number[] | undefined;
+    let facePhoto: string | undefined;
+    let livenessVerified = false;
+    let stream: MediaStream | null = null;
+
+    try {
+      // Capture live Face Punch-Out scan (with fast eye-blink + front/back camera switch!)
+      this.showPunchFaceCam.set(true);
+      this.punchFaceStatus.set('Loading camera for Face Punch Out...');
+      await this.faceService.ensureModelsLoaded();
+      let video: HTMLVideoElement | null = null;
+      for (let i = 0; i < 25; i++) {
+        video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
+        if (video) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      if (!video) throw new Error('Camera preview could not initialize.');
+      stream = await this.faceService.startCamera(video, this.punchFacingMode());
+      this.activePunchStream = stream;
+      await new Promise((r) => setTimeout(r, 500));
+
+      this.punchFaceStatus.set('Look straight & blink once to Punch Out...');
+      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.punchFaceStatus.set(m), 10000);
+      if (!blinked) {
+        const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
+        const token = this.authService.getToken();
+        fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({
+            attemptType: 'self_punch_out', status: 'liveness_failed', livenessVerified: false,
+            photoData: failPhoto, deviceId: this.currentDevice.deviceId, deviceName: this.currentDevice.deviceName,
+            reason: 'Face / blink not detected during punch-out'
+          })
+        }).catch(() => {});
+        throw new Error('Face not detected clearly for Punch Out. चांगल्या प्रकाशात पुन्हा try करा.');
+      }
+
+      this.punchFaceStatus.set('Verifying face for Punch Out...');
+      const det = await this.faceService.extractFaceDescriptor(video);
+      if (!det || !det.descriptor) throw new Error('No face detected. Please look directly at the camera.');
+      faceDescriptor = Array.from(det.descriptor as ArrayLike<number>);
+      facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
+      livenessVerified = true;
+      stream.getTracks().forEach((t) => t.stop());
+      this.activePunchStream = null;
+      this.showPunchFaceCam.set(false);
+    } catch (e: any) {
+      stream?.getTracks().forEach((t) => t.stop());
+      this.activePunchStream = null;
+      this.showPunchFaceCam.set(false);
+      this.isSubmitting.set(false);
+      this.snackBar.open(e?.message || 'Face scan required for Punch Out.', 'OK', { duration: 4000 });
+      return;
+    }
+
     let coords: any = {};
     try {
-      const pos = await this.faceService.getCurrentPosition(false);
-      coords = { latitude: pos.latitude, longitude: pos.longitude, address: pos.address };
+      const pos = await this.getGpsWithFallback(true);
+      coords = { latitude: pos.latitude, longitude: pos.longitude, accuracy: pos.accuracy, address: pos.address };
     } catch {
       // proceed even if GPS fails on punch-out
     }
 
-    this.trackingService.stopTrackingAndPunchOut(coords).subscribe({
+    this.trackingService.stopTrackingAndPunchOut({
+      ...coords,
+      faceDescriptor,
+      facePhoto,
+      livenessVerified,
+      deviceId: this.currentDevice.deviceId,
+      deviceName: this.currentDevice.deviceName
+    } as any).subscribe({
       next: (res) => {
         this.isSubmitting.set(false);
         this.stopPingLoop();
-        this.snackBar.open(res?.message || 'Tracking Stopped & Punched Out!', 'OK', { duration: 3500 });
+        this.snackBar.open(res?.message || 'Face Verified, Tracking Stopped & Punched Out!', 'OK', { duration: 4000 });
         this.loadStatus();
       },
       error: (err) => {
         this.isSubmitting.set(false);
-        this.snackBar.open(err?.error?.message || 'Failed to Punch Out.', 'OK', { duration: 3500 });
+        this.snackBar.open(err?.error?.message || 'Failed to Punch Out.', 'OK', { duration: 4500 });
       }
     });
   }

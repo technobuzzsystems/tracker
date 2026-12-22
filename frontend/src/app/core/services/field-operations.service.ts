@@ -255,14 +255,18 @@ export class FieldOperationsService {
     return this.http.get<{ success: boolean; data: ReportResponse }>(`${this.base}/reports`, { params });
   }
 
-  downloadReport(filters: Record<string, any>, format: 'excel' | 'pdf'): void {
+  fetchReportBlob(filters: Record<string, any>, format: 'excel' | 'pdf'): Observable<Blob> {
     let params = new HttpParams().set('format', format);
     Object.entries(filters || {}).forEach(([k, v]) => {
       if (v !== undefined && v !== null && String(v).trim() !== '') {
         params = params.set(k, String(v));
       }
     });
-    this.http.get(`${this.base}/reports/export`, { params, responseType: 'blob' }).subscribe({
+    return this.http.get(`${this.base}/reports/export`, { params, responseType: 'blob' });
+  }
+
+  downloadReport(filters: Record<string, any>, format: 'excel' | 'pdf'): void {
+    this.fetchReportBlob(filters, format).subscribe({
       next: (blob) => {
         const ext = format === 'pdf' ? 'pdf' : 'xlsx';
         const url = window.URL.createObjectURL(blob);

@@ -33,49 +33,50 @@ import { RealTimeService } from '../../../core/services/real-time';
         </div>
 
         <nav class="tp-nav">
-          <a routerLink="/tracker/operations" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
-            <mat-icon>hub</mat-icon>
-            <span>Operations Center</span>
-          </a>
-          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'attendance' }" (click)="mobileMenuOpen.set(false)">
-            <mat-icon>photo_camera</mat-icon>
-            <span>Attendance &amp; Photos</span>
-          </a>
-          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'staff' }" (click)="mobileMenuOpen.set(false)">
-            <mat-icon>person_add</mat-icon>
-            <span>Add Employee / Staff</span>
-          </a>
+          <div style="font-size:0.65rem;font-weight:800;color:#64748b;letter-spacing:0.08em;padding:6px 12px 2px;text-transform:uppercase;">Daily Work</div>
           <a routerLink="/tracker/dashboard" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
             <mat-icon>dashboard</mat-icon>
-            <span>Tracking Dashboard</span>
+            <span>Dashboard</span>
           </a>
           <a routerLink="/tracker/live-map" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
             <mat-icon>map</mat-icon>
-            <span>Live Monitor &amp; Map</span>
+            <span>Live Map</span>
+          </a>
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'attendance' }" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>photo_camera</mat-icon>
+            <span>Attendance &amp; Faces</span>
+          </a>
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'face-logs' }" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>face_retouching_natural</mat-icon>
+            <span>Face Scan Logs</span>
+          </a>
+
+          <div style="font-size:0.65rem;font-weight:800;color:#64748b;letter-spacing:0.08em;padding:12px 12px 2px;text-transform:uppercase;">Team &amp; Routes</div>
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'staff' }" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>person_add</mat-icon>
+            <span>Employees &amp; Staff</span>
           </a>
           <a routerLink="/tracker/routes" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
             <mat-icon>alt_route</mat-icon>
             <span>Assign Routes</span>
           </a>
-          <a routerLink="/tracker/rides" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
-            <mat-icon>two_wheeler</mat-icon>
-            <span>Assign &amp; Track Rides</span>
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'roster' }" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>history</mat-icon>
+            <span>Zones &amp; Previous Roster</span>
+          </a>
+
+          <div style="font-size:0.65rem;font-weight:800;color:#64748b;letter-spacing:0.08em;padding:12px 12px 2px;text-transform:uppercase;">Admin &amp; Reports</div>
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'approvals' }" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>verified_user</mat-icon>
+            <span>Device &amp; Face Approvals</span>
           </a>
           <a routerLink="/tracker/reports" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
             <mat-icon>assessment</mat-icon>
             <span>Reports &amp; Excel</span>
           </a>
-          <a routerLink="/tracker/shortcuts" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
-            <mat-icon>add_road</mat-icon>
-            <span>Route Shortcuts</span>
-          </a>
-          <a routerLink="/tracker/devices" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
-            <mat-icon>phonelink_erase</mat-icon>
-            <span>Device Change Alerts</span>
-          </a>
           <a routerLink="/tracker/accounts" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
             <mat-icon>manage_accounts</mat-icon>
-            <span>Field Logins &amp; Access</span>
+            <span>Logins &amp; Access</span>
           </a>
         </nav>
 

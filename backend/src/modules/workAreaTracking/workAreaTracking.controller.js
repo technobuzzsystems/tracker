@@ -96,6 +96,11 @@ exports.getLiveMonitor = catchAsync(async (req, res) => {
   res.status(200).json({ success: true, data });
 });
 
+exports.getHistoryTrail = catchAsync(async (req, res) => {
+  const data = await service.getHistoryTrail(req.user, req.query);
+  res.status(200).json({ success: true, data });
+});
+
 exports.getReport = catchAsync(async (req, res) => {
   const data = await service.getReport(req.user, req.query);
   res.status(200).json({ success: true, data });

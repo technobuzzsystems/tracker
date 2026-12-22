@@ -212,6 +212,11 @@ export class WorkAreaTrackingService {
     return this.http.get<any>(`${this.baseUrl}/live-monitor`);
   }
 
+  getHistoryTrail(employeeId: string, date: string): Observable<any> {
+    const params = new HttpParams().set('employeeId', employeeId).set('date', date);
+    return this.http.get<any>(`${this.baseUrl}/history-trail`, { params });
+  }
+
   uploadWorkPhoto(
     photoType: 'face_punch_in' | 'before_work' | 'after_work',
     photoData: string,

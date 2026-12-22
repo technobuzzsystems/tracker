@@ -1,6 +1,7 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import * as XLSX from 'xlsx';
@@ -99,8 +100,8 @@ import { FieldOperationsService, ReportDirectoryItem, ReportResponse } from '../
               </div>
               <div class="flt-btns">
                 <button type="button" class="btn-pri" (click)="loadOfficialReport()"><mat-icon>search</mat-icon> Load</button>
-                <button type="button" class="btn-xls" (click)="downloadOfficial('excel')"><mat-icon>table_view</mat-icon> Excel</button>
-                <button type="button" class="btn-pdf" (click)="downloadOfficial('pdf')"><mat-icon>picture_as_pdf</mat-icon> PDF</button>
+                <button type="button" class="btn-xls" (click)="previewOfficial('excel')" title="Preview Excel on screen first, then download"><mat-icon>table_view</mat-icon> Excel Preview</button>
+                <button type="button" class="btn-pdf" (click)="previewOfficial('pdf')" title="Preview PDF on screen first, then download"><mat-icon>picture_as_pdf</mat-icon> PDF Preview</button>
               </div>
             </div>
 
@@ -156,12 +157,12 @@ import { FieldOperationsService, ReportDirectoryItem, ReportResponse } from '../
                 }
               </select>
             </div>
-            <div class="flt-btns">
-              <button type="button" class="btn-pri" (click)="loadRidesReport()"><mat-icon>search</mat-icon> Filter</button>
-              <button type="button" class="btn-xls" (click)="exportRidesExcel()" [disabled]="rideRecords().length === 0">
-                <mat-icon>download</mat-icon> Export Excel
-              </button>
-            </div>
+              <div class="flt-btns">
+                <button type="button" class="btn-pri" (click)="loadRidesReport()"><mat-icon>search</mat-icon> Filter</button>
+                <button type="button" class="btn-xls" (click)="previewRidesExcel()" [disabled]="rideRecords().length === 0">
+                  <mat-icon>visibility</mat-icon> Preview / Excel
+                </button>
+              </div>
           </div>
 
           <div class="table-wrap">
@@ -217,6 +218,72 @@ import { FieldOperationsService, ReportDirectoryItem, ReportResponse } from '../
           </div>
         </div>
       }
+
+      <!-- IN-SCREEN PDF / EXCEL PREVIEW MODAL -->
+      @if (previewOpen()) {
+        <div class="pv-backdrop" (click)="closePreview()">
+          <div class="pv-modal" (click)="$event.stopPropagation()">
+            <div class="pv-head">
+              <div class="pv-title-wrap">
+                <mat-icon class="pv-ico" [class.pdf]="previewType() === 'pdf'">{{ previewType() === 'pdf' ? 'picture_as_pdf' : 'table_view' }}</mat-icon>
+                <div>
+                  <h3>{{ previewTitle() }}</h3>
+                  <span class="pv-sub">{{ previewSubtitle() }}</span>
+                </div>
+              </div>
+              <div class="pv-actions">
+                @if (previewType() === 'pdf' && previewRawUrl()) {
+                  <button type="button" class="btn-sec" (click)="openPdfInNewTab()">
+                    <mat-icon>open_in_new</mat-icon> Open Tab
+                  </button>
+                }
+                <button type="button" class="btn-dl" [disabled]="previewLoading() || !previewBlob()" (click)="downloadFromPreview()">
+                  <mat-icon>download</mat-icon> Download {{ previewType() === 'pdf' ? 'PDF' : 'Excel' }}
+                </button>
+                <button type="button" class="btn-close" (click)="closePreview()" title="Close preview">
+                  <mat-icon>close</mat-icon>
+                </button>
+              </div>
+            </div>
+
+            <div class="pv-body">
+              @if (previewLoading()) {
+                <div class="pv-state">Loading {{ previewType() === 'pdf' ? 'PDF' : 'Excel' }} preview...</div>
+              } @else if (previewError()) {
+                <div class="pv-state pv-err">{{ previewError() }}</div>
+              } @else if (previewType() === 'pdf' && previewPdfUrl()) {
+                <iframe class="pv-iframe" [src]="previewPdfUrl()!" title="PDF Report Preview"></iframe>
+              } @else if (previewType() === 'excel') {
+                @if (excelSheets().length > 1) {
+                  <div class="sheet-tabs">
+                    @for (sh of excelSheets(); track sh.name; let idx = $index) {
+                      <button type="button" [class.active]="activeSheetIdx() === idx" (click)="activeSheetIdx.set(idx)">
+                        {{ sh.name }} ({{ sh.rows.length }})
+                      </button>
+                    }
+                  </div>
+                }
+                <div class="pv-table-wrap">
+                  <table class="pv-xls-table">
+                    <tbody>
+                      @for (row of currentSheetRows(); track $index; let ri = $index) {
+                        <tr [class.hdr-row]="ri === 0">
+                          <td class="row-num">{{ ri + 1 }}</td>
+                          @for (cell of row; track $index) {
+                            <td>{{ cell === null || cell === undefined ? '' : cell }}</td>
+                          }
+                        </tr>
+                      } @empty {
+                        <tr><td class="empty-box">This sheet has no rows.</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              }
+            </div>
+          </div>
+        </div>
+      }
     </div>
   `,
   styles: [`
@@ -265,12 +332,43 @@ import { FieldOperationsService, ReportDirectoryItem, ReportResponse } from '../
     .data-tbl th { text-align: left; padding: 9px 10px; background: #f8fafc; color: #64748b; font-size: 0.69rem; text-transform: uppercase; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
     .data-tbl td { padding: 9px 10px; border-bottom: 1px solid #f1f5f9; white-space: nowrap; }
     .empty-box { text-align: center; padding: 28px !important; color: #64748b; }
+
+    /* In-screen Preview Modal */
+    .pv-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.72); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 14px; backdrop-filter: blur(2px); }
+    .pv-modal { background: #fff; border-radius: 16px; width: min(1240px, 100%); height: min(88vh, 880px); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); }
+    .pv-head { background: #0f172a; color: #f8fafc; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pv-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .pv-ico { color: #34d399; font-size: 26px; width: 26px; height: 26px; }
+    .pv-ico.pdf { color: #f87171; }
+    .pv-head h3 { margin: 0; font-size: 0.98rem; font-weight: 800; color: #fff; }
+    .pv-sub { font-size: 0.73rem; color: #94a3b8; }
+    .pv-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn-dl, .btn-sec, .btn-close { border: none; border-radius: 9px; padding: 8px 13px; font-weight: 700; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+    .btn-dl { background: #059669; color: #fff; }
+    .btn-dl:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-sec { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+    .btn-close { background: #334155; color: #fff; padding: 7px 9px; }
+    .btn-dl mat-icon, .btn-sec mat-icon, .btn-close mat-icon { font-size: 17px; width: 17px; height: 17px; }
+    .pv-body { flex: 1; display: flex; flex-direction: column; min-height: 0; background: #f1f5f9; }
+    .pv-iframe { flex: 1; width: 100%; border: none; background: #fff; }
+    .pv-state { flex: 1; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #334155; padding: 32px; text-align: center; }
+    .pv-err { color: #b91c1c; }
+    .sheet-tabs { display: flex; gap: 6px; padding: 8px 12px; background: #e2e8f0; border-bottom: 1px solid #cbd5e1; overflow-x: auto; }
+    .sheet-tabs button { border: 1px solid #cbd5e1; background: #fff; color: #334155; padding: 5px 11px; border-radius: 7px; font-size: 0.76rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .sheet-tabs button.active { background: #059669; border-color: #059669; color: #fff; }
+    .pv-table-wrap { flex: 1; overflow: auto; background: #fff; }
+    .pv-xls-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.79rem; }
+    .pv-xls-table td { border: 1px solid #e2e8f0; padding: 6px 10px; white-space: nowrap; color: #0f172a; }
+    .pv-xls-table tr.hdr-row td { background: #0f172a; color: #fff; font-weight: 700; position: sticky; top: 0; z-index: 1; }
+    .pv-xls-table td.row-num { background: #f8fafc; color: #64748b; font-weight: 700; text-align: right; min-width: 34px; position: sticky; left: 0; }
+    .pv-xls-table tr.hdr-row td.row-num { background: #1e293b; color: #94a3b8; z-index: 2; }
   `]
 })
-export class TrackerReportsPageComponent implements OnInit {
+export class TrackerReportsPageComponent implements OnInit, OnDestroy {
   private tracking = inject(WorkAreaTrackingService);
   private ops = inject(FieldOperationsService);
   private snack = inject(MatSnackBar);
+  private sanitizer = inject(DomSanitizer);
 
   tab = signal<'official' | 'rides' | 'exits'>('official');
   selectedCode = signal('R01');
@@ -282,6 +380,20 @@ export class TrackerReportsPageComponent implements OnInit {
   employees = signal<any[]>([]);
   rideRecords = signal<any[]>([]);
   exitRecords = signal<any[]>([]);
+
+  // In-screen Preview Modal state
+  previewOpen = signal(false);
+  previewType = signal<'pdf' | 'excel'>('pdf');
+  previewLoading = signal(false);
+  previewError = signal('');
+  previewTitle = signal('');
+  previewSubtitle = signal('');
+  previewFilename = signal('report.pdf');
+  previewBlob = signal<Blob | null>(null);
+  previewRawUrl = signal<string | null>(null);
+  previewPdfUrl = signal<SafeResourceUrl | null>(null);
+  excelSheets = signal<{ name: string; rows: any[][] }[]>([]);
+  activeSheetIdx = signal(0);
 
   today = new Date().toISOString().slice(0, 10);
   officialFilters: any = { code: 'R01', startDate: this.today, endDate: this.today, shift: '', zoneId: '', wardId: '', streetId: '', employeeId: '' };
@@ -321,9 +433,99 @@ export class TrackerReportsPageComponent implements OnInit {
     });
   }
 
+  ngOnDestroy(): void {
+    this.revokePreviewUrl();
+  }
+
+  currentSheetRows(): any[][] {
+    const sheets = this.excelSheets();
+    return sheets[this.activeSheetIdx()]?.rows || [];
+  }
+
+  private revokePreviewUrl(): void {
+    const u = this.previewRawUrl();
+    if (u) {
+      window.URL.revokeObjectURL(u);
+      this.previewRawUrl.set(null);
+    }
+    this.previewPdfUrl.set(null);
+  }
+
+  closePreview(): void {
+    this.revokePreviewUrl();
+    this.previewOpen.set(false);
+    this.previewBlob.set(null);
+    this.excelSheets.set([]);
+    this.previewError.set('');
+  }
+
+  openPdfInNewTab(): void {
+    const u = this.previewRawUrl();
+    if (u) window.open(u, '_blank', 'noopener');
+  }
+
+  downloadFromPreview(): void {
+    const blob = this.previewBlob();
+    if (!blob) return;
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = this.previewFilename();
+    a.click();
+    window.URL.revokeObjectURL(url);
+    this.snack.open(`Downloaded ${this.previewFilename()}`, 'OK', { duration: 2500 });
+  }
+
+  previewOfficial(format: 'excel' | 'pdf'): void {
+    const code = this.selectedCode();
+    const repName = this.officialReport()?.name || code;
+    const ext = format === 'pdf' ? 'pdf' : 'xlsx';
+    this.revokePreviewUrl();
+    this.previewType.set(format);
+    this.previewTitle.set(`${code} — ${repName}`);
+    this.previewSubtitle.set(`${format.toUpperCase()} Preview • ${this.officialFilters.startDate} to ${this.officialFilters.endDate} (click Download to save)`);
+    this.previewFilename.set(`Siddhivinayak_${code}_${this.officialFilters.startDate || this.today}.${ext}`);
+    this.previewBlob.set(null);
+    this.excelSheets.set([]);
+    this.activeSheetIdx.set(0);
+    this.previewError.set('');
+    this.previewLoading.set(true);
+    this.previewOpen.set(true);
+
+    this.ops.fetchReportBlob(this.officialFilters, format).subscribe({
+      next: async (blob) => {
+        try {
+          if (format === 'pdf') {
+            const pdfBlob = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+            const url = window.URL.createObjectURL(pdfBlob);
+            this.previewBlob.set(pdfBlob);
+            this.previewRawUrl.set(url);
+            this.previewPdfUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(url));
+          } else {
+            const buf = await blob.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array' });
+            const parsed = wb.SheetNames.map((name) => ({
+              name,
+              rows: XLSX.utils.sheet_to_json<any[]>(wb.Sheets[name], { header: 1, defval: '' }),
+            }));
+            this.previewBlob.set(blob);
+            this.excelSheets.set(parsed);
+          }
+          this.previewLoading.set(false);
+        } catch (err: any) {
+          this.previewError.set(err?.message || 'Failed to render preview.');
+          this.previewLoading.set(false);
+        }
+      },
+      error: (e) => {
+        this.previewError.set(e?.error?.message || `Failed to load ${format.toUpperCase()} preview.`);
+        this.previewLoading.set(false);
+      },
+    });
+  }
+
   downloadOfficial(format: 'excel' | 'pdf'): void {
-    this.ops.downloadReport(this.officialFilters, format);
-    this.snack.open(`Downloading ${this.selectedCode()} as ${format.toUpperCase()}...`, 'OK', { duration: 2500 });
+    this.previewOfficial(format);
   }
 
   loadRidesReport(): void {
@@ -340,10 +542,26 @@ export class TrackerReportsPageComponent implements OnInit {
     });
   }
 
-  exportRidesExcel(): void {
+  previewRidesExcel(): void {
     const ws = XLSX.utils.json_to_sheet(this.rideRecords());
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Rides');
-    XLSX.writeFile(wb, `Siddhivinayak_Rides_${this.today}.xlsx`);
+    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    this.revokePreviewUrl();
+    this.previewType.set('excel');
+    this.previewTitle.set('Rides & Route Time Report');
+    this.previewSubtitle.set(`Excel Preview • ${this.rideFilters.startDate} to ${this.rideFilters.endDate}`);
+    this.previewFilename.set(`Siddhivinayak_Rides_${this.today}.xlsx`);
+    this.previewBlob.set(blob);
+    this.excelSheets.set([{ name: 'Rides', rows: XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' }) }]);
+    this.activeSheetIdx.set(0);
+    this.previewError.set('');
+    this.previewLoading.set(false);
+    this.previewOpen.set(true);
+  }
+
+  exportRidesExcel(): void {
+    this.previewRidesExcel();
   }
 }
