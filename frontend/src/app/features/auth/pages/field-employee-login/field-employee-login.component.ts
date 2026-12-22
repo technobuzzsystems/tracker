@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterModule, ActivatedRoute } from '@angular/router';
@@ -337,12 +337,19 @@ import { environment } from '../../../../../environments/environment';
     }
   `]
 })
-export class FieldEmployeeLoginComponent {
+export class FieldEmployeeLoginComponent implements OnInit {
   private fb = inject(FormBuilder);
   private authService = inject(AuthService);
   private faceService = inject(FaceRecognitionService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
+
+  ngOnInit(): void {
+    // Keep same-device users logged in automatically when screen wakes up or app re-opens
+    if (this.authService.isAuthenticated()) {
+      this.router.navigateByUrl(this.authService.getHomeRouteForUser(), { replaceUrl: true });
+    }
+  }
 
   isLoading = signal(false);
   hidePwd = signal(true);

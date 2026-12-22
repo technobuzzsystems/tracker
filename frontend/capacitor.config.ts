@@ -5,7 +5,9 @@ const config: CapacitorConfig = {
   appName: 'Siddhivinayak Groups',
   webDir: 'dist/Payroll-System/browser',
   server: {
-    androidScheme: 'https'
+    url: 'https://tracker.technobuzzsystems.com/',
+    cleartext: false,
+    allowNavigation: ['tracker.technobuzzsystems.com']
   }
 };
 

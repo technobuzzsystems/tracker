@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterModule, ActivatedRoute } from '@angular/router';
@@ -206,11 +206,17 @@ import { isTrackerAdminRole } from '../../../../core/enums/roles.enum';
     }
   `]
 })
-export class TrackerLoginComponent {
+export class TrackerLoginComponent implements OnInit {
   private fb = inject(FormBuilder);
   private authService = inject(AuthService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
+
+  ngOnInit(): void {
+    if (this.authService.isAuthenticated()) {
+      this.router.navigateByUrl(this.authService.getHomeRouteForUser(), { replaceUrl: true });
+    }
+  }
 
   isLoading = signal(false);
   hidePwd = signal(true);

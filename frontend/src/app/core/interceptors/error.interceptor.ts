@@ -40,6 +40,7 @@ export const errorInterceptor: HttpInterceptorFn = (
         req.url.includes('/auth/me') ||
         req.url.includes('/punch-in-track') ||
         req.url.includes('/field-login') ||
+        req.url.includes('/field-logout') ||
         req.url.includes('/face-enrollments') ||
         req.url.includes('/face-attendance') ||
         req.url.includes('/supervisor/scan-') ||
@@ -48,8 +49,8 @@ export const errorInterceptor: HttpInterceptorFn = (
       switch (error.status) {
         case 401:
           if (!skipLogout401) {
-            console.warn('[ErrorInterceptor] 401 Unauthorized — clearing session and redirecting to login.');
-            authService.logout();
+            console.warn('[ErrorInterceptor] 401 Unauthorized — clearing local session only.');
+            authService.clearLocalSessionOnly();
           }
           break;
 

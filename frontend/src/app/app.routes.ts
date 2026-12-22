@@ -1,6 +1,14 @@
-import { Routes } from '@angular/router';
+import { Routes, Router } from '@angular/router';
+import { inject } from '@angular/core';
 import { authGuard } from './core/guards/auth.guard';
 import { roleGuard } from './core/guards/role.guard';
+import { AuthService } from './core/services/auth.service';
+
+const homeRedirectGuard = () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  return router.parseUrl(auth.isAuthenticated() ? auth.getHomeRouteForUser() : '/auth/field-login');
+};
 
 const ADMIN_ROLES = [
   'SUPER_ADMIN', 'COMPANY_ADMIN', 'BRANCH_ADMIN', 'ADMIN', 'HR',
@@ -12,11 +20,12 @@ const SUPER_COMPANY = [
 ];
 
 export const routes: Routes = [
-  // ─── Root redirect ───────────────────────────────────────────────────────
+  // ─── Root redirect (keeps already-logged-in Admin, Supervisor & Employee on their home screen) ───
   {
     path: '',
-    redirectTo: 'attendance/work-area-tracking',
-    pathMatch: 'full'
+    pathMatch: 'full',
+    canActivate: [homeRedirectGuard],
+    children: []
   },
 
   // ─── Public: Authentication ───────────────────────────────────────────────

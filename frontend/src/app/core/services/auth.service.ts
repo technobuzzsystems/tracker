@@ -1,9 +1,10 @@
 import { Injectable, signal, Signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { Observable, catchError, tap, throwError, firstValueFrom } from 'rxjs';
+import { Observable, catchError, tap, throwError, firstValueFrom, timeout } from 'rxjs';
 
 import { AppConstants } from '../constants/app.constants';
+import { isTrackerAdminRole } from '../enums/roles.enum';
 import { environment } from '../../../environments/environment';
 import {
   AuthenticatedUser,
@@ -30,14 +31,16 @@ export class AuthService {
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (event: StorageEvent) => {
-        if (event.key === AppConstants.TOKEN_KEY) {
+        if (event.storageArea !== localStorage) return;
+        if (event.key === AppConstants.TOKEN_KEY && event.oldValue !== event.newValue) {
           if (event.newValue) {
             sessionStorage.setItem(AppConstants.TOKEN_KEY, event.newValue);
             this.initializeAuth();
           } else {
             sessionStorage.removeItem(AppConstants.TOKEN_KEY);
+            localStorage.removeItem(this.CACHED_USER_KEY);
             this.currentUserSignal.set(null);
-            this.router.navigate(['/auth/login']);
+            this.router.navigate(['/auth/field-login']);
           }
         }
       });
@@ -67,6 +70,17 @@ export class AuthService {
     }
   }
 
+  getHomeRouteForUser(user: AuthenticatedUser | null = this.currentUserSignal()): string {
+    if (!user) return '/auth/field-login';
+    const role = user.role || (user as any)?.roleName || '';
+    const hasGrant = Boolean((user as any)?.hasTrackerAdminAccess);
+    if (isTrackerAdminRole(role) || hasGrant) return '/tracker/dashboard';
+    if (role === 'EMPLOYEE' || role === 'Employee' || role === 'employee' || (user as any)?.isFieldTracker) {
+      return '/field-tracker';
+    }
+    return '/attendance/work-area-tracking';
+  }
+
   initializeAuth(): Promise<void> {
     const token = this.getToken();
 
@@ -76,12 +90,24 @@ export class AuthService {
       return Promise.resolve();
     }
 
+    // Ensure token is mirrored in localStorage so Android WebView restarts always keep it
+    try {
+      if (!localStorage.getItem(AppConstants.TOKEN_KEY)) {
+        localStorage.setItem(AppConstants.TOKEN_KEY, token);
+      }
+    } catch {}
+
+    // Pre-hydrate cached user immediately so screen-off wake-ups on slow mobile data stay logged in
+    const cached = this.loadCachedUser();
+    if (cached) {
+      this.currentUserSignal.set(cached);
+    }
+
     const url = `${environment.apiBaseUrl}/auth/me`;
 
-    return firstValueFrom(this.http.get<UserProfileResponse>(url)).then(
+    return firstValueFrom(this.http.get<UserProfileResponse>(url).pipe(timeout(6000))).then(
       (response) => {
         // Backend getMe returns: { success, message, data: { id, firstName, lastName, email, role } }
-        // Guard against future API shape changes by supporting nested .user as well
         const rawUser = (response.data as any)?.user ?? response.data;
         const authUser = this.mapToAuthenticatedUser(rawUser);
         this.saveCachedUser(rawUser);
@@ -89,16 +115,15 @@ export class AuthService {
         this.authInitialized.set(true);
       },
       (err: HttpErrorResponse) => {
-        console.warn('[AuthService] Session restore failed — status:', err.status);
+        console.warn('[AuthService] Session restore failed — status:', err?.status ?? 'timeout');
 
-        if (err.status === 401) {
-          // Token is genuinely expired or revoked by Admin — clear it so guard redirects to login
+        if (err?.status === 401) {
+          // Token is genuinely expired or revoked by Admin — clear locally (do NOT call /field-logout)
           this.removeToken();
           this.currentUserSignal.set(null);
         } else {
-          // Screen-off wake-up / transient offline / 5xx: KEEP user logged in from cache!
-          const cached = this.loadCachedUser();
-          this.currentUserSignal.set(cached);
+          // Screen-off wake-up / transient offline / timeout / 5xx: KEEP user logged in from cache!
+          this.currentUserSignal.set(this.loadCachedUser());
         }
 
         this.authInitialized.set(true);
@@ -225,11 +250,28 @@ export class AuthService {
   }
 
   /**
-   * Clears server active-session lock (for single-device login), clears local token, and redirects to login.
+   * Clears ONLY local browser/app session (used on automatic 401 responses) so we never
+   * accidentally wipe the employee's DB active_session_id on a transient or stale request.
+   */
+  clearLocalSessionOnly(): void {
+    const role = this.currentUserSignal()?.role;
+    const isTracker = isTrackerAdminRole(role || '');
+    const isEmp = role === 'EMPLOYEE';
+    this.removeToken();
+    this.currentUserSignal.set(null);
+    this.authInitialized.set(true);
+    const target = isTracker ? '/auth/tracker-login' : (isEmp ? '/auth/field-login' : '/auth/login');
+    this.router.navigate([target], { replaceUrl: true });
+  }
+
+  /**
+   * Explicit user-initiated logout: clears server active-session lock, clears local token, and redirects to login.
    */
   logout(): void {
     const token = this.getToken();
-    const wasFieldTracker = Boolean(this.currentUserSignal()?.role === 'EMPLOYEE');
+    const role = this.currentUserSignal()?.role;
+    const wasFieldTracker = Boolean(role === 'EMPLOYEE');
+    const wasTrackerAdmin = isTrackerAdminRole(role || '');
     if (token) {
       fetch(`${environment.apiBaseUrl}/work-area-tracking/field-logout`, {
         method: 'POST',
@@ -239,7 +281,8 @@ export class AuthService {
     this.removeToken();
     this.currentUserSignal.set(null);
     this.authInitialized.set(true);
-    this.router.navigate([wasFieldTracker ? '/auth/field-login' : '/auth/login']);
+    const target = wasTrackerAdmin ? '/auth/tracker-login' : (wasFieldTracker ? '/auth/field-login' : '/auth/login');
+    this.router.navigate([target], { replaceUrl: true });
   }
 
   /**
