@@ -309,25 +309,40 @@ exports.listMyWorkPhotos = async (user, { date } = {}) => {
   return rows;
 };
 
-exports.listWorkPhotos = async (user, { date, employeeId } = {}) => {
+exports.listWorkPhotos = async (user, { date, employeeId, page, limit, search } = {}) => {
   await ensureWorkPhotosTable();
   const targetDate = date || getTodayIST();
+  const q = String(search || '').trim().toLowerCase();
+  const wantsPage = page !== undefined || limit !== undefined || q !== '';
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 25));
+  const offset = (safePage - 1) * safeLimit;
+  const searchLike = q ? `%${q}%` : null;
+
   const { rows } = await db.query(
     `SELECT wp.*,
             e.employee_code,
-            TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name
+            TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name,
+            COUNT(*) OVER()::int AS _total_count
      FROM work_photos wp
      JOIN employees e ON wp.employee_id = e.id
      WHERE ($1::uuid IS NULL OR e.company_id = $1)
        AND wp.work_date = $2::date
        AND ($3::uuid IS NULL OR wp.employee_id = $3)
-     ORDER BY wp.captured_at DESC LIMIT 200`,
-    [getCompFilter(user), targetDate, employeeId || null]
+       AND ($4::text IS NULL OR LOWER(COALESCE(e.employee_code,'') || ' ' || COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'') || ' ' || COALESCE(wp.address,'')) LIKE $4)
+     ORDER BY wp.captured_at DESC
+     LIMIT $5 OFFSET $6`,
+    [getCompFilter(user), targetDate, employeeId || null, searchLike, wantsPage ? safeLimit : 200, wantsPage ? offset : 0]
   );
-  return rows;
+  const total = rows[0]?._total_count || 0;
+  const cleanRows = rows.map(({ _total_count, ...r }) => r);
+  if (wantsPage) {
+    return { items: cleanRows, total, page: safePage, limit: safeLimit, totalPages: Math.max(1, Math.ceil(total / safeLimit)) };
+  }
+  return cleanRows;
 };
 
-exports.getAttendanceRegister = async (user, { date } = {}) => {
+exports.getAttendanceRegister = async (user, { date, page, limit, search, status } = {}) => {
   await ensureWorkPhotosTable();
   await ensureFaceAndSessionSchema();
   const targetDate = date || getTodayIST();
@@ -410,7 +425,34 @@ exports.getAttendanceRegister = async (user, { date } = {}) => {
     faceRegistered: rows.filter((r) => Boolean(r.has_face_descriptor)).length,
     faceNotRegistered: rows.filter((r) => !r.has_face_descriptor).length,
   };
-  return { summary, rows };
+
+  // Optional server-side filter & pagination (handles 3,000+ employees smoothly!)
+  let filtered = rows;
+  const q = String(search || '').trim().toLowerCase();
+  if (q) {
+    filtered = filtered.filter((r) =>
+      `${r.employee_code || ''} ${r.employee_name || ''} ${r.supervisor_name || ''} ${r.street_name || ''} ${r.zone_name || ''} ${r.ward_name || ''} ${r.contact_number || ''}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }
+  const st = String(status || '').trim().toLowerCase();
+  if (st && st !== 'all') {
+    if (st === 'face_registered') filtered = filtered.filter((r) => Boolean(r.has_face_descriptor));
+    else if (st === 'face_missing') filtered = filtered.filter((r) => !r.has_face_descriptor);
+    else filtered = filtered.filter((r) => String(r.attendance_status || '').toLowerCase() === st);
+  }
+  const total = filtered.length;
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const safeLimit = limit ? Math.min(200, Math.max(1, parseInt(limit, 10) || 25)) : (total || 25);
+  const pagedRows = limit ? filtered.slice((safePage - 1) * safeLimit, (safePage - 1) * safeLimit + safeLimit) : filtered;
+  const pagination = {
+    total,
+    page: safePage,
+    limit: safeLimit,
+    totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+  };
+  return { summary, rows: pagedRows, pagination };
 };
 
 exports.manageAttendance = async (user, { employeeId, date, action, remarks }) => {
@@ -481,15 +523,25 @@ exports.listSupervisors = async (user) => {
   return rows;
 };
 
-exports.listStaff = async (user) => {
+exports.listStaff = async (user, { page, limit, search, approvalStatus } = {}) => {
   const comp = getCompFilter(user);
+  const q = String(search || '').trim().toLowerCase();
+  const ap = String(approvalStatus || '').trim().toLowerCase();
+  const wantsPage = page !== undefined || limit !== undefined || q !== '' || (ap !== '' && ap !== 'all');
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 25));
+  const offset = (safePage - 1) * safeLimit;
+  const searchLike = q ? `%${q}%` : null;
+  const apFilter = ap && ap !== 'all' ? ap : null;
+
   const { rows } = await db.query(
     `SELECT u.id AS user_id, u.email, u.first_name, u.last_name, u.is_active, r.name AS role,
             e.id AS employee_id, e.employee_code, e.contact_number,
             COALESCE(e.approval_status, 'approved') AS approval_status,
             e.approved_at, e.approval_note,
             TRIM(COALESCE(sup.first_name,'') || ' ' || COALESCE(sup.last_name,'')) AS supervisor_name,
-            etc.username AS field_username
+            etc.username AS field_username,
+            COUNT(*) OVER()::int AS _total_count
      FROM users u
      JOIN roles r ON u.role_id = r.id
      LEFT JOIN employees e ON e.user_id = u.id AND e.deleted_at IS NULL
@@ -497,10 +549,18 @@ exports.listStaff = async (user) => {
      LEFT JOIN employee_tracker_credentials etc ON etc.employee_id = e.id
      WHERE u.deleted_at IS NULL
        AND ($1::uuid IS NULL OR u.company_id = $1 OR e.company_id = $1)
-     ORDER BY CASE WHEN COALESCE(e.approval_status, 'approved') = 'pending_approval' THEN 0 ELSE 1 END, u.created_at DESC LIMIT 200`,
-    [comp]
+       AND ($2::text IS NULL OR LOWER(COALESCE(e.employee_code,'') || ' ' || COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'') || ' ' || COALESCE(u.email,'') || ' ' || COALESCE(etc.username,'') || ' ' || COALESCE(e.contact_number,'') || ' ' || COALESCE(sup.first_name,'')) LIKE $2)
+       AND ($3::text IS NULL OR COALESCE(e.approval_status, 'approved') = $3)
+     ORDER BY CASE WHEN COALESCE(e.approval_status, 'approved') = 'pending_approval' THEN 0 ELSE 1 END, u.created_at DESC
+     LIMIT $4 OFFSET $5`,
+    [comp, searchLike, apFilter, wantsPage ? safeLimit : 5000, wantsPage ? offset : 0]
   );
-  return rows;
+  const total = rows[0]?._total_count || 0;
+  const cleanRows = rows.map(({ _total_count, ...r }) => r);
+  if (wantsPage) {
+    return { items: cleanRows, total, page: safePage, limit: safeLimit, totalPages: Math.max(1, Math.ceil(total / safeLimit)) };
+  }
+  return cleanRows;
 };
 
 exports.approveOrRejectEmployee = async (user, employeeId, { decision, note }) => {
@@ -846,7 +906,7 @@ exports.publishRosterDate = async (user, { date }) => {
 };
 
 // Previous assigned routes (yesterday / earlier dates) for effortless 1-click re-assignment
-exports.listPreviousRoutes = async (user, { employeeId, beforeDate } = {}) => {
+exports.listPreviousRoutes = async (user, { employeeId, beforeDate, page, limit, search } = {}) => {
   const refDate = beforeDate || getTodayIST();
   const comp = getCompFilter(user);
   const supId = canManageAll(user) ? null : user.id;
@@ -930,7 +990,23 @@ exports.listPreviousRoutes = async (user, { employeeId, beforeDate } = {}) => {
 
   // Sort most recently assigned first
   rows.sort((a, b) => new Date(b.last_assigned_date).getTime() - new Date(a.last_assigned_date).getTime());
-  return rows;
+  const q = String(search || '').trim().toLowerCase();
+  let filtered = rows;
+  if (q) {
+    filtered = rows.filter((r) =>
+      `${r.employee_code || ''} ${r.employee_name || ''} ${r.street_name || ''} ${r.zone_name || ''} ${r.ward_name || ''}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }
+  if (page !== undefined || limit !== undefined || q !== '') {
+    const safePage = Math.max(1, parseInt(page, 10) || 1);
+    const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 25));
+    const total = filtered.length;
+    const items = filtered.slice((safePage - 1) * safeLimit, (safePage - 1) * safeLimit + safeLimit);
+    return { items, total, page: safePage, limit: safeLimit, totalPages: Math.max(1, Math.ceil(total / safeLimit)) };
+  }
+  return filtered;
 };
 
 exports.reassignPreviousRoute = async (user, { employeeId, workAreaId, targetDate, copyFromDate, copyAll = false } = {}) => {
@@ -1372,12 +1448,14 @@ exports.supervisorScanVerifyEmployee = async (user, { employeeId, descriptor, ph
 };
 
 // List all face scan attempt logs (Success + Failed!) for Admins & Supervisors
-exports.listFaceLogs = async (user, { date, status, employeeId } = {}) => {
+exports.listFaceLogs = async (user, { date, status, employeeId, page, limit, search } = {}) => {
   await ensureFaceAndSessionSchema();
   const targetDate = date || null;
   const comp = getCompFilter(user);
   const supId = canManageAll(user) ? null : user.id;
   const statusFilter = status && status !== 'all' ? status : null;
+  const q = String(search || '').trim().toLowerCase();
+  const searchLike = q ? `%${q}%` : null;
 
   const { rows } = await db.query(
     `SELECT fl.*,
@@ -1394,9 +1472,10 @@ exports.listFaceLogs = async (user, { date, status, employeeId } = {}) => {
        AND ($3::uuid IS NULL OR fl.employee_id = $3)
        AND ($4::text IS NULL OR ($4 = 'failed' AND fl.status <> 'success') OR fl.status = $4)
        AND ($5::uuid IS NULL OR fl.supervisor_user_id = $5 OR e.created_by = $5 OR fl.marked_by = $5)
+       AND ($6::text IS NULL OR LOWER(COALESCE(e.employee_code,'') || ' ' || COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'') || ' ' || COALESCE(fl.reason,'') || ' ' || COALESCE(fl.address,'')) LIKE $6)
      ORDER BY fl.attempted_at DESC
-     LIMIT 300`,
-    [comp, targetDate, employeeId || null, statusFilter, supId]
+     LIMIT 1000`,
+    [comp, targetDate, employeeId || null, statusFilter, supId, searchLike]
   );
 
   const summary = {
@@ -1404,7 +1483,16 @@ exports.listFaceLogs = async (user, { date, status, employeeId } = {}) => {
     success: rows.filter((r) => r.status === 'success').length,
     failed: rows.filter((r) => r.status !== 'success').length,
   };
-  return { summary, rows };
+  const safePage = Math.max(1, parseInt(page, 10) || 1);
+  const safeLimit = limit ? Math.min(200, Math.max(1, parseInt(limit, 10) || 25)) : (rows.length || 25);
+  const pagedRows = limit ? rows.slice((safePage - 1) * safeLimit, (safePage - 1) * safeLimit + safeLimit) : rows;
+  const pagination = {
+    total: rows.length,
+    page: safePage,
+    limit: safeLimit,
+    totalPages: Math.max(1, Math.ceil(rows.length / safeLimit)),
+  };
+  return { summary, rows: pagedRows, pagination };
 };
 
 exports.resetEmployeeSession = async (user, employeeId) => {

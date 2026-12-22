@@ -88,13 +88,14 @@ import * as L from 'leaflet';
               <span class="sub-hint">Admin &amp; Supervisors can see which employees have registered faces (with photo), Punch-In GPS, and scan/register faces directly.</span>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <select class="fc" [(ngModel)]="faceFilter" style="max-width:170px;">
+              <input type="text" class="fc" [(ngModel)]="attSearch" (keyup.enter)="attPage = 1; loadAttendance()" placeholder="Search name / code / route..." style="max-width:200px;" />
+              <select class="fc" [(ngModel)]="faceFilter" (change)="attPage = 1; loadAttendance()" style="max-width:170px;">
                 <option value="all">All Employees</option>
                 <option value="registered">Face Registered Only</option>
                 <option value="unregistered">Not Registered Only</option>
               </select>
-              <input type="date" class="fc" [(ngModel)]="attendanceDate" (change)="loadAttendance()" style="max-width:160px;" />
-              <button type="button" class="btn-pri" (click)="loadAttendance()">Load</button>
+              <input type="date" class="fc" [(ngModel)]="attendanceDate" (change)="attPage = 1; loadAttendance()" style="max-width:160px;" />
+              <button type="button" class="btn-pri" (click)="attPage = 1; loadAttendance()">Load</button>
             </div>
           </div>
 
@@ -217,6 +218,18 @@ import * as L from 'leaflet';
               </tbody>
             </table>
           </div>
+          <div class="pager-bar">
+            <span>Showing {{ attendanceData()?.rows?.length || 0 }} of {{ attTotal() }} employees (Page {{ attPage }} / {{ attTotalPages() }})</span>
+            <div class="pager-btns">
+              <select class="fc" [(ngModel)]="attLimit" (change)="attPage = 1; loadAttendance()" style="max-width:90px;">
+                <option [ngValue]="25">25 / pg</option>
+                <option [ngValue]="50">50 / pg</option>
+                <option [ngValue]="100">100 / pg</option>
+              </select>
+              <button type="button" class="btn-ref" [disabled]="attPage <= 1" (click)="attPage = attPage - 1; loadAttendance()">Prev</button>
+              <button type="button" class="btn-ref" [disabled]="attPage >= attTotalPages()" (click)="attPage = attPage + 1; loadAttendance()">Next</button>
+            </div>
+          </div>
         </div>
 
         @if (previewPhoto()) {
@@ -240,13 +253,14 @@ import * as L from 'leaflet';
               <span class="sub-hint">Every face punch-in, login, eye-blink failure, mismatch &amp; supervisor scan is stored with photo, time, GPS location &amp; reason.</span>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <input type="date" class="fc" [(ngModel)]="faceLogDate" (change)="loadFaceLogs()" style="max-width:155px;" />
-              <select class="fc" [(ngModel)]="faceLogStatus" (change)="loadFaceLogs()" style="max-width:140px;">
+              <input type="text" class="fc" [(ngModel)]="faceLogSearch" (keyup.enter)="faceLogPage = 1; loadFaceLogs()" placeholder="Search name / code / reason..." style="max-width:200px;" />
+              <input type="date" class="fc" [(ngModel)]="faceLogDate" (change)="faceLogPage = 1; loadFaceLogs()" style="max-width:155px;" />
+              <select class="fc" [(ngModel)]="faceLogStatus" (change)="faceLogPage = 1; loadFaceLogs()" style="max-width:140px;">
                 <option value="all">All Status</option>
                 <option value="success">Success Only</option>
                 <option value="failed">Failed Only</option>
               </select>
-              <button type="button" class="btn-pri" (click)="loadFaceLogs()">Load</button>
+              <button type="button" class="btn-pri" (click)="faceLogPage = 1; loadFaceLogs()">Load</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -302,6 +316,13 @@ import * as L from 'leaflet';
               </tbody>
             </table>
           </div>
+          <div class="pager-bar">
+            <span>Showing {{ faceLogsData()?.rows?.length || 0 }} of {{ faceLogTotal() }} scans (Page {{ faceLogPage }} / {{ faceLogTotalPages() }})</span>
+            <div class="pager-btns">
+              <button type="button" class="btn-ref" [disabled]="faceLogPage <= 1" (click)="faceLogPage = faceLogPage - 1; loadFaceLogs()">Prev</button>
+              <button type="button" class="btn-ref" [disabled]="faceLogPage >= faceLogTotalPages()" (click)="faceLogPage = faceLogPage + 1; loadFaceLogs()">Next</button>
+            </div>
+          </div>
         </div>
       }
 
@@ -341,7 +362,13 @@ import * as L from 'leaflet';
         </div>
 
         <div class="panel-card">
-          <h3>All Staff &amp; Employees ({{ staffList().length }})</h3>
+          <div class="panel-head-row">
+            <h3>All Staff &amp; Employees ({{ staffTotal() }})</h3>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="text" class="fc" [(ngModel)]="staffSearch" (keyup.enter)="staffPage = 1; loadStaff()" placeholder="Search name / code / mobile..." style="max-width:210px;" />
+              <button type="button" class="btn-pri" (click)="staffPage = 1; loadStaff()">Search</button>
+            </div>
+          </div>
           <div class="table-wrap">
             <table class="data-tbl">
               <thead>
@@ -379,6 +406,18 @@ import * as L from 'leaflet';
                 }
               </tbody>
             </table>
+          </div>
+          <div class="pager-bar">
+            <span>Showing {{ staffList().length }} of {{ staffTotal() }} accounts (Page {{ staffPage }} / {{ staffTotalPages() }})</span>
+            <div class="pager-btns">
+              <select class="fc" [(ngModel)]="staffLimit" (change)="staffPage = 1; loadStaff()" style="max-width:90px;">
+                <option [ngValue]="25">25 / pg</option>
+                <option [ngValue]="50">50 / pg</option>
+                <option [ngValue]="100">100 / pg</option>
+              </select>
+              <button type="button" class="btn-ref" [disabled]="staffPage <= 1" (click)="staffPage = staffPage - 1; loadStaff()">Prev</button>
+              <button type="button" class="btn-ref" [disabled]="staffPage >= staffTotalPages()" (click)="staffPage = staffPage + 1; loadStaff()">Next</button>
+            </div>
           </div>
         </div>
       }
@@ -561,7 +600,10 @@ import * as L from 'leaflet';
               <h3>Previous Assigned Routes (Re-Assign Easily)</h3>
               <span class="sub-hint">Yesterday or earlier routes assigned to employees — click <b>Re-Assign</b> to assign the exact same route for {{ rosterDate }}.</span>
             </div>
-            <button type="button" class="btn-ref" (click)="loadPreviousRoutes()">Refresh</button>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="text" class="fc" [(ngModel)]="prevRouteSearch" (keyup.enter)="prevRoutePage = 1; loadPreviousRoutes()" placeholder="Search employee / route..." style="max-width:190px;" />
+              <button type="button" class="btn-ref" (click)="prevRoutePage = 1; loadPreviousRoutes()">Refresh</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table class="data-tbl">
@@ -592,6 +634,13 @@ import * as L from 'leaflet';
                 }
               </tbody>
             </table>
+          </div>
+          <div class="pager-bar">
+            <span>Showing {{ previousRoutes().length }} of {{ prevRouteTotal() }} routes (Page {{ prevRoutePage }} / {{ prevRouteTotalPages() }})</span>
+            <div class="pager-btns">
+              <button type="button" class="btn-ref" [disabled]="prevRoutePage <= 1" (click)="prevRoutePage = prevRoutePage - 1; loadPreviousRoutes()">Prev</button>
+              <button type="button" class="btn-ref" [disabled]="prevRoutePage >= prevRouteTotalPages()" (click)="prevRoutePage = prevRoutePage + 1; loadPreviousRoutes()">Next</button>
+            </div>
           </div>
         </div>
       }
@@ -1009,7 +1058,9 @@ import * as L from 'leaflet';
     .btn-pri { border: none; background: #0f172a; color: #fff; padding: 8px 14px; border-radius: 9px; font-weight: 700; font-size: 0.82rem; cursor: pointer; }
     .btn-green-lg { border: none; background: #059669; color: #fff; padding: 9px 14px; border-radius: 10px; font-weight: 700; font-size: 0.82rem; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 
-    .table-wrap { overflow-x: auto; }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .pager-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px solid #e2e8f0; font-size: 0.78rem; color: #475569; font-weight: 600; }
+    .pager-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .data-tbl { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
     .data-tbl th { text-align: left; padding: 9px 10px; background: #f8fafc; color: #64748b; font-size: 0.71rem; text-transform: uppercase; border-bottom: 1px solid #e2e8f0; }
     .data-tbl td { padding: 10px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
@@ -1126,8 +1177,30 @@ export class TrackerOperationsPageComponent implements OnInit {
     if (t === 'disputes') this.loadDisputes();
   }
 
+  // Server-side pagination state (handles 3,000+ employees smoothly)
+  attPage = 1; attLimit = 25; attSearch = '';
+  attTotal = signal(0); attTotalPages = signal(1);
+  faceLogPage = 1; faceLogLimit = 25; faceLogSearch = '';
+  faceLogTotal = signal(0); faceLogTotalPages = signal(1);
+  staffPage = 1; staffLimit = 25; staffSearch = '';
+  staffTotal = signal(0); staffTotalPages = signal(1);
+  prevRoutePage = 1; prevRouteLimit = 25; prevRouteSearch = '';
+  prevRouteTotal = signal(0); prevRouteTotalPages = signal(1);
+
   loadAttendance(): void {
-    this.ops.getAttendanceRegister(this.attendanceDate).subscribe({ next: (r: any) => this.attendanceData.set(r?.data || null) });
+    const statusParam = this.faceFilter === 'registered' ? 'face_registered' : (this.faceFilter === 'unregistered' ? 'face_missing' : 'all');
+    this.ops.getAttendanceRegister(this.attendanceDate, {
+      page: this.attPage,
+      limit: this.attLimit,
+      search: this.attSearch,
+      status: statusParam,
+    }).subscribe({
+      next: (r: any) => {
+        this.attendanceData.set(r?.data || null);
+        this.attTotal.set(r?.data?.pagination?.total ?? r?.data?.rows?.length ?? 0);
+        this.attTotalPages.set(r?.data?.pagination?.totalPages ?? 1);
+      },
+    });
   }
 
   openHistoryTrail(row: any): void {
@@ -1196,8 +1269,18 @@ export class TrackerOperationsPageComponent implements OnInit {
   }
 
   loadFaceLogs(): void {
-    this.ops.listFaceLogs({ date: this.faceLogDate, status: this.faceLogStatus }).subscribe({
-      next: (r: any) => this.faceLogsData.set(r?.data || null),
+    this.ops.listFaceLogs({
+      date: this.faceLogDate,
+      status: this.faceLogStatus,
+      page: this.faceLogPage,
+      limit: this.faceLogLimit,
+      search: this.faceLogSearch,
+    }).subscribe({
+      next: (r: any) => {
+        this.faceLogsData.set(r?.data || null);
+        this.faceLogTotal.set(r?.data?.pagination?.total ?? r?.data?.rows?.length ?? 0);
+        this.faceLogTotalPages.set(r?.data?.pagination?.totalPages ?? 1);
+      },
     });
   }
 
@@ -1359,7 +1442,25 @@ export class TrackerOperationsPageComponent implements OnInit {
   }
 
   loadStaff(): void {
-    this.ops.listStaff().subscribe({ next: (r: any) => this.staffList.set(r?.data || []) });
+    this.ops.listStaff({
+      page: this.staffPage,
+      limit: this.staffLimit,
+      search: this.staffSearch,
+    }).subscribe({
+      next: (r: any) => {
+        const d = r?.data;
+        if (d && Array.isArray(d.items)) {
+          this.staffList.set(d.items);
+          this.staffTotal.set(d.total ?? d.items.length);
+          this.staffTotalPages.set(d.totalPages ?? 1);
+        } else {
+          const arr = Array.isArray(d) ? d : [];
+          this.staffList.set(arr);
+          this.staffTotal.set(arr.length);
+          this.staffTotalPages.set(1);
+        }
+      },
+    });
     this.ops.listSupervisors().subscribe({ next: (r: any) => this.supervisors.set(r?.data || []) });
   }
 
@@ -1407,7 +1508,25 @@ export class TrackerOperationsPageComponent implements OnInit {
   }
 
   loadPreviousRoutes(): void {
-    this.ops.listPreviousRoutes().subscribe({ next: (r: any) => this.previousRoutes.set(r?.data || []) });
+    this.ops.listPreviousRoutes(undefined, {
+      page: this.prevRoutePage,
+      limit: this.prevRouteLimit,
+      search: this.prevRouteSearch,
+    }).subscribe({
+      next: (r: any) => {
+        const d = r?.data;
+        if (d && Array.isArray(d.items)) {
+          this.previousRoutes.set(d.items);
+          this.prevRouteTotal.set(d.total ?? d.items.length);
+          this.prevRouteTotalPages.set(d.totalPages ?? 1);
+        } else {
+          const arr = Array.isArray(d) ? d : [];
+          this.previousRoutes.set(arr);
+          this.prevRouteTotal.set(arr.length);
+          this.prevRouteTotalPages.set(1);
+        }
+      },
+    });
   }
 
   copyYesterdayRoster(): void {

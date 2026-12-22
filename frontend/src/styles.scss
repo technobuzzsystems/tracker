@@ -635,3 +635,30 @@ html, body {
     }
   }
 }
+
+/* ─── Universal All-Device Mobile & Safe-Area Compatibility ─── */
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+body {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@media (max-width: 640px) {
+  .table-responsive, .table-wrap {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  input, select, textarea, button {
+    max-width: 100%;
+  }
+  input[type="text"], input[type="password"], input[type="email"], input[type="tel"], input[type="number"], input[type="date"], select, textarea {
+    font-size: 16px !important; /* Prevents unwanted auto-zoom on mobile WebViews */
+  }
+}

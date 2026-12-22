@@ -506,21 +506,18 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
     this.qualityWarning.set('');
     this.cameraMessage.set('Requesting camera permission...');
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
       let video: HTMLVideoElement | null = null;
       for (let i = 0; i < 25; i++) {
         video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
         if (video) break;
         await new Promise((r) => setTimeout(r, 80));
       }
-      if (video) {
-        video.srcObject = this.stream;
-        await video.play();
-      }
+      if (!video) throw new Error('Camera preview not ready.');
+      this.stream = await this.faceService.startCamera(video, this.enrollFacingMode());
       this.cameraActive.set(true);
     } catch {
       this.cameraActive.set(false);
-      this.cameraMessage.set('Camera unavailable on this device/browser. Tap each pose tile to record manually in demo mode.');
+      this.cameraMessage.set('Camera unavailable on this device/browser. Please allow Camera permission.');
     }
   }
 
@@ -616,10 +613,7 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
     const video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
     if (video && this.cameraActive()) {
       try {
-        this.stream?.getTracks().forEach((t) => t.stop());
-        this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: next }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
-        video.srcObject = this.stream;
-        await video.play();
+        this.stream = await this.faceService.startCamera(video, next);
       } catch {
         this.snack.open('Could not switch camera on this device.', 'OK', { duration: 2500 });
       }
@@ -658,7 +652,6 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
     this.enrollStatus.set('Loading camera & face models...');
     try {
       await this.faceService.ensureModelsLoaded();
-      this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: this.enrollFacingMode() }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
       let video: HTMLVideoElement | null = null;
       for (let i = 0; i < 25; i++) {
         video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
@@ -666,8 +659,7 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
         await new Promise((r) => setTimeout(r, 80));
       }
       if (!video) throw new Error('Camera preview could not initialize.');
-      video.srcObject = this.stream;
-      await video.play();
+      this.stream = await this.faceService.startCamera(video, this.enrollFacingMode());
       this.cameraActive.set(true);
       await new Promise((r) => setTimeout(r, 500));
 

@@ -11,10 +11,11 @@ android {
     namespace = "com.technobuzz.payroll"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.technobuzz.payroll"
+        applicationId "com.siddhivinayak.groups"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 9
-        versionName "1.0.8"
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 14
+        versionName "1.0.13"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -23,17 +24,22 @@ android {
         }
     }
     signingConfigs {
-        release {
-            storeFile file("../upload-keystore.jks")
-            storePassword "Technobuzz@2026"
-            keyAlias "upload"
-            keyPassword "Technobuzz@2026"
+        universal {
+            storeFile file("../siddhivinayak-release.jks")
+            storePassword "Siddhi@2026"
+            keyAlias "siddhivinayak"
+            keyPassword "Siddhi@2026"
         }
     }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.universal
+            debuggable true
+        }
         release {
-            signingConfig signingConfigs.release
-            minifyEnabled true
+            signingConfig signingConfigs.universal
+            minifyEnabled false
+            shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

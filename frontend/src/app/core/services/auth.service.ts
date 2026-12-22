@@ -352,16 +352,22 @@ export class AuthService {
    * Transforms raw HTTP errors into standard AuthError objects for the UI.
    */
   private handleAuthError(error: HttpErrorResponse): Observable<never> {
+    const serverMsg =
+      (typeof error.error === 'object' && error.error?.message) ||
+      (typeof error.error === 'string' && error.error.length < 220 ? error.error : '');
+
     const authError: AuthError = {
       technical: error.message,
       statusCode: error.status,
-      userFriendly: 'An unexpected error occurred during authentication.'
+      userFriendly: serverMsg || 'An unexpected error occurred during authentication.'
     };
 
-    if (error.status === 401 || error.status === 400) {
-      authError.userFriendly = 'Invalid email or password. Please try again.';
+    if (error.status === 403) {
+      authError.userFriendly = serverMsg || 'Login blocked: This account is already active on another device. Ask Admin to reset/approve your device.';
+    } else if (error.status === 401 || error.status === 400) {
+      authError.userFriendly = serverMsg || 'Invalid username/email or password. Please try again.';
     } else if (error.status === 0 || error.status >= 500) {
-      authError.userFriendly = 'Service unavailable. Please try again later.';
+      authError.userFriendly = serverMsg || 'Server unavailable or no internet. Please check your connection and try again.';
     }
 
     return throwError(() => authError);

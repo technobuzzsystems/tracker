@@ -81,6 +81,14 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
               <span class="status-dot dot-red"></span>
               Outside / Verifying ({{ outsideCount() }})
             </button>
+            <button
+              type="button"
+              class="emp-filter-chip chip-gray"
+              [class.active]="zoneFilter() === 'OFFLINE'"
+              (click)="setZoneFilter('OFFLINE')">
+              <span class="status-dot dot-gray"></span>
+              Offline 5m+ ({{ offlineCount() }})
+            </button>
           </div>
 
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
@@ -125,8 +133,16 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
             </div>
           }
 
+          <!-- Mobile collapsible toggle pill (keeps 85%+ of map visible on mobile!) -->
+          @if (!selectedSession() && filteredSessions().length > 0) {
+            <button type="button" class="mob-list-fab" (click)="mobileListOpen.set(!mobileListOpen())">
+              <mat-icon>{{ mobileListOpen() ? 'expand_more' : 'groups' }}</mat-icon>
+              <span>{{ mobileListOpen() ? 'Hide List' : 'Employees (' + filteredSessions().length + ')' }}</span>
+            </button>
+          }
+
           @if (selectedSession(); as sel) {
-            <div style="position:absolute;top:12px;right:12px;z-index:1000;width:300px;background:#fff;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,0.18);padding:14px;font-family:Inter,sans-serif;font-size:12.5px;color:#0f172a;">
+            <div class="lm-side-card lm-detail-card">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">
                 <div>
                   <div style="font-weight:800;font-size:14px;">{{ sel.employee_name }}</div>
@@ -134,6 +150,12 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
                 </div>
                 <button type="button" (click)="selectEmployee('ALL')" style="border:none;background:#f1f5f9;border-radius:6px;padding:2px 7px;cursor:pointer;font-weight:700;color:#475569;">← All</button>
               </div>
+
+              @if (isOfflineSession(sel)) {
+                <div style="background:#f1f5f9;border:1px solid #94a3b8;border-radius:8px;padding:8px 10px;margin-bottom:10px;color:#334155;font-size:11.5px;font-weight:700;">
+                  ⚪ OFFLINE • No GPS signal for {{ sel.offline_minutes || 5 }} min (app closed or no network)
+                </div>
+              }
 
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
                 <span style="padding:3px 9px;border-radius:999px;font-weight:800;font-size:11px;"
@@ -246,28 +268,37 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
               }
             </div>
           } @else if (filteredSessions().length > 0) {
-            <div style="position:absolute;top:12px;right:12px;z-index:1000;width:280px;max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,0.18);padding:12px;font-family:Inter,sans-serif;font-size:12px;color:#0f172a;">
-              <div style="font-weight:800;font-size:13px;margin-bottom:8px;border-bottom:1px solid #e2e8f0;padding-bottom:6px;display:flex;justify-content:space-between;">
+            <div class="lm-side-card lm-list-card" [class.mob-open]="mobileListOpen()">
+              <div style="font-weight:800;font-size:13px;margin-bottom:8px;border-bottom:1px solid #e2e8f0;padding-bottom:6px;display:flex;justify-content:space-between;align-items:center;">
                 <span>Live Employees ({{ filteredSessions().length }})</span>
-                <span style="font-size:11px;color:#64748b;font-weight:600;">Click to inspect</span>
+                <button type="button" class="mob-close-sheet" (click)="mobileListOpen.set(false)">✕</button>
+                <span class="desk-hint" style="font-size:11px;color:#64748b;font-weight:600;">Click to inspect</span>
               </div>
+              <input type="text" [(ngModel)]="empSearch" placeholder="Search name / code / supervisor..."
+                     style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:6px 9px;font-size:12px;margin-bottom:8px;" />
               <div style="display:flex;flex-direction:column;gap:6px;">
-                @for (s of filteredSessions(); track s.id) {
-                  <button type="button" (click)="selectEmployee(s.employee_id)"
+                @for (s of pagedFilteredSessions(); track s.id) {
+                  <button type="button" (click)="selectEmployee(s.employee_id); mobileListOpen.set(false)"
                           style="text-align:left;width:100%;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer;background:#f8fafc;display:flex;flex-direction:column;gap:3px;"
-                          [style.borderLeft]="'4px solid ' + (getZoneState(s) === 'outside' ? '#dc2626' : (getZoneState(s) === 'checking' ? '#d97706' : getSupervisorColor(s.supervisor_id).main))">
+                          [style.borderLeft]="'4px solid ' + (isOfflineSession(s) ? '#64748b' : (getZoneState(s) === 'outside' ? '#dc2626' : (getZoneState(s) === 'checking' ? '#d97706' : getSupervisorColor(s.supervisor_id).main)))">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                       <strong style="font-size:12.5px;color:#0f172a;">{{ s.employee_name }}</strong>
-                      <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;"
-                            [style.background]="getZoneState(s) === 'outside' ? '#fee2e2' : (getZoneState(s) === 'checking' ? '#fef3c7' : '#dcfce7')"
-                            [style.color]="getZoneState(s) === 'outside' ? '#b91c1c' : (getZoneState(s) === 'checking' ? '#b45309' : '#15803d')">
-                        {{ getZoneState(s) === 'outside' ? 'OUTSIDE' : (getZoneState(s) === 'checking' ? 'CHECKING' : 'INSIDE') }}
-                      </span>
+                      @if (isOfflineSession(s)) {
+                        <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;background:#e2e8f0;color:#334155;">
+                          OFFLINE {{ s.offline_minutes || 5 }}m
+                        </span>
+                      } @else {
+                        <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;"
+                              [style.background]="getZoneState(s) === 'outside' ? '#fee2e2' : (getZoneState(s) === 'checking' ? '#fef3c7' : '#dcfce7')"
+                              [style.color]="getZoneState(s) === 'outside' ? '#b91c1c' : (getZoneState(s) === 'checking' ? '#b45309' : '#15803d')">
+                          {{ getZoneState(s) === 'outside' ? 'OUTSIDE' : (getZoneState(s) === 'checking' ? 'CHECKING' : 'INSIDE') }}
+                        </span>
+                      }
                     </div>
                     <div style="font-size:11px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                       📍 {{ s.last_address || (s.last_lat + ', ' + s.last_lng) }}
                     </div>
-                    @if (getZoneState(s) !== 'inside') {
+                    @if (!isOfflineSession(s) && getZoneState(s) !== 'inside') {
                       <div style="font-size:10.5px;color:#b91c1c;font-weight:700;">
                         ⏱️ Outside: {{ formatOutsideDuration(s) }} • {{ s.last_distance_m ?? 0 }}m
                       </div>
@@ -275,6 +306,13 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
                   </button>
                 }
               </div>
+              @if (filteredSessions().length > listPageSize) {
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding-top:6px;border-top:1px solid #e2e8f0;font-size:11px;">
+                  <button type="button" (click)="listPage.set(Math.max(1, listPage() - 1))" [disabled]="listPage() <= 1" style="padding:3px 8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer;">Prev</button>
+                  <span>Page {{ listPage() }} / {{ listTotalPages() }}</span>
+                  <button type="button" (click)="listPage.set(Math.min(listTotalPages(), listPage() + 1))" [disabled]="listPage() >= listTotalPages()" style="padding:3px 8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer;">Next</button>
+                </div>
+              }
             </div>
           }
         </div>
@@ -334,9 +372,23 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
     }
     .emp-filter-chip.chip-green:not(.active) { border-color: #86efac; background: #f0fdf4; color: #166534; }
     .emp-filter-chip.chip-red:not(.active) { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
+    .emp-filter-chip.chip-gray:not(.active) { border-color: #94a3b8; background: #f1f5f9; color: #334155; }
     .status-dot { width: 8px; height: 8px; border-radius: 50%; }
     .dot-green { background: #16a34a; }
     .dot-red { background: #dc2626; }
+    .dot-gray { background: #64748b; }
+
+    /* Side cards (desktop floating panel, mobile collapsible bottom sheet!) */
+    .lm-side-card {
+      position: absolute; top: 12px; right: 12px; z-index: 1000;
+      width: 292px; max-height: calc(100% - 24px); overflow-y: auto;
+      background: #fff; border: 1px solid #cbd5e1; border-radius: 14px;
+      box-shadow: 0 10px 28px rgba(15,23,42,0.18); padding: 12px;
+      font-family: Inter, sans-serif; font-size: 12px; color: #0f172a;
+    }
+    .lm-detail-card { width: 306px; padding: 14px; }
+    .mob-list-fab { display: none; }
+    .mob-close-sheet { display: none; border: none; background: #f1f5f9; border-radius: 50%; width: 26px; height: 26px; font-weight: 800; color: #334155; cursor: pointer; }
 
     .toggle-idle-routes {
       display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem;
@@ -368,9 +420,38 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
     .no-live-overlay strong { display: block; margin-top: 8px; color: #0f172a; }
     .no-live-overlay p { margin: 6px 0 0; font-size: 0.82rem; color: #64748b; }
 
-    @media (max-width: 640px) {
-      .live-map-modal { width: 99vw; height: 94vh; border-radius: 12px; }
-      .lm-legend { left: 8px; right: 8px; bottom: 8px; gap: 8px; font-size: 0.72rem; }
+    @media (max-width: 768px) {
+      .live-map-modal { width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; }
+      .lm-head { padding: 10px 12px; gap: 6px; }
+      .lm-ico { width: 32px; height: 32px; border-radius: 9px; }
+      .lm-title h3 { font-size: 0.9rem; }
+      .lm-title small { display: none; }
+      .btn-lm-action { padding: 5px 9px; font-size: 0.74rem; }
+      .lm-filter-bar { padding: 7px 10px; gap: 6px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .emp-chips-row { flex-wrap: nowrap; }
+      .emp-filter-chip { white-space: nowrap; padding: 5px 10px; font-size: 0.73rem; }
+      .toggle-idle-routes { white-space: nowrap; font-size: 0.73rem; }
+      .lm-legend { left: 8px; right: 8px; bottom: 8px; padding: 5px 10px; gap: 8px; font-size: 0.67rem; }
+      /* Keep 85%+ of map visible on mobile: list collapses to a sleek bottom pill! */
+      .lm-list-card {
+        display: none; top: auto; left: 8px; right: 8px; bottom: 44px;
+        width: auto; max-height: 52vh; border-radius: 16px;
+      }
+      .lm-list-card.mob-open { display: block; }
+      .lm-detail-card {
+        top: auto; left: 8px; right: 8px; bottom: 44px;
+        width: auto; max-height: 48vh; border-radius: 16px;
+      }
+      .mob-list-fab {
+        display: inline-flex; align-items: center; gap: 6px;
+        position: absolute; right: 12px; bottom: 52px; z-index: 950;
+        border: none; background: #0f172a; color: #fff;
+        padding: 9px 15px; border-radius: 999px; font-size: 0.8rem; font-weight: 800;
+        box-shadow: 0 8px 22px rgba(15,23,42,0.35); cursor: pointer;
+      }
+      .mob-list-fab mat-icon { font-size: 18px; width: 18px; height: 18px; }
+      .mob-close-sheet { display: inline-flex; align-items: center; justify-content: center; }
+      .desk-hint { display: none; }
     }
   `]
 })
@@ -437,9 +518,19 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     }
   }
 
-  zoneFilter = signal<'ALL' | 'INSIDE' | 'OUTSIDE'>('ALL');
+  zoneFilter = signal<'ALL' | 'INSIDE' | 'OUTSIDE' | 'OFFLINE'>('ALL');
+  mobileListOpen = signal(false);
+  empSearch = '';
+  listPage = signal(1);
+  readonly listPageSize = 25;
   refreshing = signal(false);
   lastRefreshedAt = signal('');
+
+  isOfflineSession(s: any): boolean {
+    if (s?.is_offline === true || s?.signal_status === 'offline') return true;
+    const refMs = s?.last_ping_at ? new Date(s.last_ping_at).getTime() : 0;
+    return refMs > 0 && (Date.now() - refMs) >= 300000;
+  }
 
   getZoneState(s: any): 'outside' | 'checking' | 'inside' {
     const z = String(s?.current_zone_status || '').toLowerCase();
@@ -464,22 +555,45 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   }
 
   insideCount(): number {
-    return this.sessions.filter((s: any) => this.getZoneState(s) === 'inside').length;
+    return this.sessions.filter((s: any) => !this.isOfflineSession(s) && this.getZoneState(s) === 'inside').length;
   }
 
   outsideCount(): number {
-    return this.sessions.filter((s: any) => this.getZoneState(s) !== 'inside').length;
+    return this.sessions.filter((s: any) => !this.isOfflineSession(s) && this.getZoneState(s) !== 'inside').length;
+  }
+
+  offlineCount(): number {
+    return this.sessions.filter((s: any) => this.isOfflineSession(s)).length;
   }
 
   filteredSessions(): any[] {
     const zf = this.zoneFilter();
-    if (zf === 'INSIDE') return this.sessions.filter((s: any) => this.getZoneState(s) === 'inside');
-    if (zf === 'OUTSIDE') return this.sessions.filter((s: any) => this.getZoneState(s) !== 'inside');
-    return this.sessions;
+    const q = (this.empSearch || '').trim().toLowerCase();
+    return this.sessions.filter((s: any) => {
+      if (zf === 'OFFLINE' && !this.isOfflineSession(s)) return false;
+      if (zf === 'INSIDE' && (this.isOfflineSession(s) || this.getZoneState(s) !== 'inside')) return false;
+      if (zf === 'OUTSIDE' && (this.isOfflineSession(s) || this.getZoneState(s) === 'inside')) return false;
+      if (q) {
+        const hay = `${s.employee_name || ''} ${s.employee_code || ''} ${s.supervisor_name || ''} ${s.last_address || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
   }
 
-  setZoneFilter(filter: 'ALL' | 'INSIDE' | 'OUTSIDE'): void {
+  listTotalPages(): number {
+    return Math.max(1, Math.ceil(this.filteredSessions().length / this.listPageSize));
+  }
+
+  pagedFilteredSessions(): any[] {
+    const page = Math.min(this.listPage(), this.listTotalPages());
+    const start = (page - 1) * this.listPageSize;
+    return this.filteredSessions().slice(start, start + this.listPageSize);
+  }
+
+  setZoneFilter(filter: 'ALL' | 'INSIDE' | 'OUTSIDE' | 'OFFLINE'): void {
     this.zoneFilter.set(filter);
+    this.listPage.set(1);
     this.selectedEmployeeId.set('ALL');
     this.renderMapLayers(true);
   }
@@ -741,11 +855,12 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       const isOutside = zoneState === 'outside';
       const isChecking = zoneState === 'checking';
 
-      // Supervisor-specific color for Inside Assigned Route, AMBER for Checking (outside), RED for Confirmed Outside!
+      // Supervisor-specific color for Inside Assigned Route, SLATE GRAY for Offline (5m+), AMBER for Checking, RED for Outside!
+      const isOffline = this.isOfflineSession(s);
       const supColor = this.getSupervisorColor(s.supervisor_id);
-      const mainColor = isOutside ? '#dc2626' : (isChecking ? '#d97706' : supColor.main);
-      const fillColor = isOutside ? '#ef4444' : (isChecking ? '#f59e0b' : supColor.fill);
-      const labelBg = isOutside ? '#fef2f2' : (isChecking ? '#fffbeb' : supColor.bg);
+      const mainColor = isOffline ? '#64748b' : (isOutside ? '#dc2626' : (isChecking ? '#d97706' : supColor.main));
+      const fillColor = isOffline ? '#94a3b8' : (isOutside ? '#ef4444' : (isChecking ? '#f59e0b' : supColor.fill));
+      const labelBg = isOffline ? '#f1f5f9' : (isOutside ? '#fef2f2' : (isChecking ? '#fffbeb' : supColor.bg));
 
       // Determine all routes assigned to this employee (from session enrichment OR fallback to allRoutes)
       const empRoutes: any[] =

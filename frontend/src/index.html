@@ -19,6 +19,30 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
-  <app-root></app-root>
+  <app-root>
+    <div id="sv-boot-loader" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;font-family:Inter,system-ui,-apple-system,sans-serif;color:#0f172a;text-align:center;padding:24px;">
+      <div style="width:52px;height:52px;border-radius:14px;background:linear-gradient(135deg,#059669,#2563eb);display:flex;align-items:center;justify-content:center;margin-bottom:14px;color:#fff;font-weight:800;font-size:20px;box-shadow:0 8px 20px rgba(5,150,105,0.28);">SG</div>
+      <div style="font-size:16px;font-weight:800;letter-spacing:-0.01em;">Siddhivinayak Field Tracker</div>
+      <div id="sv-boot-msg" style="font-size:12px;color:#64748b;margin-top:6px;">Loading application...</div>
+    </div>
+  </app-root>
+  <script>
+    (function () {
+      function showBootErr(msg) {
+        var el = document.getElementById('sv-boot-msg');
+        if (el) {
+          el.style.color = '#b91c1c';
+          el.innerHTML = 'Startup issue: ' + String(msg || 'Unknown error').slice(0, 180) +
+            '<br><button onclick="location.reload()" style="margin-top:12px;padding:8px 18px;border:none;border-radius:8px;background:#059669;color:#fff;font-weight:700;cursor:pointer;">Reload App</button>';
+        }
+      }
+      window.addEventListener('error', function (e) {
+        if (document.getElementById('sv-boot-loader')) showBootErr(e && e.message);
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        if (document.getElementById('sv-boot-loader')) showBootErr(e && e.reason && (e.reason.message || e.reason));
+      });
+    })();
+  </script>
 </body>
 </html>

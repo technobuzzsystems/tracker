@@ -67,6 +67,10 @@ export class RealTimeService implements OnDestroy {
     this.socket.on('work_area_alert', (payload) => {
       this.workAreaAlert$.next(payload);
     });
+
+    this.socket.on('work_area:employee_offline', (payload) => {
+      this.workAreaAlert$.next({ ...payload, title: payload?.message || 'Employee GPS Offline (5m+)' });
+    });
   }
 
   disconnect(): void {

@@ -1782,9 +1782,10 @@ exports.getLiveMonitor = async (user) => {
   const values = [];
   const conds = buildTenantFilter(user, 'e', values);
   values.push(today);
-  // Show ONLY TODAY's active tracking sessions (or sessions actively sending GPS pings TODAY in IST!)
+  // Show TODAY's active sessions PLUS any active night-shift session started within the last 18 hours
+  // so employees working across midnight (e.g., 10 PM -> 6 AM) stay continuously tracked!
   conds.push(`s.status = 'active'`);
-  conds.push(`(s.tracking_date = $${values.length}::date OR (s.last_ping_at AT TIME ZONE 'Asia/Kolkata')::date = $${values.length}::date)`);
+  conds.push(`(s.tracking_date = $${values.length}::date OR (s.last_ping_at AT TIME ZONE 'Asia/Kolkata')::date = $${values.length}::date OR s.started_at >= NOW() - INTERVAL '18 hours')`);
 
   const { rows: activeSessions } = await db.query(
     `SELECT s.*,
@@ -1829,12 +1830,12 @@ exports.getLiveMonitor = async (user) => {
            SELECT session_id, latitude, longitude, is_outside, distance_from_area_m, address, recorded_at,
                   ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY recorded_at DESC) AS rn
            FROM employee_location_logs
-           WHERE session_id = ANY($1::uuid[])
-             AND (recorded_at AT TIME ZONE 'Asia/Kolkata')::date = $2::date
-         ) ranked
-         WHERE rn <= 500
-         ORDER BY recorded_at ASC`,
-        [sessIds, today]
+            WHERE session_id = ANY($1::uuid[])
+              AND recorded_at >= NOW() - INTERVAL '24 hours'
+          ) ranked
+          WHERE rn <= 500
+          ORDER BY recorded_at ASC`,
+        [sessIds]
       )
     ]);
 
@@ -1884,6 +1885,14 @@ exports.getLiveMonitor = async (user) => {
       s.trail = tr; // backward-compatible alias for any UI checking .trail
       s.total_walked_m = Math.round(walkedM);
       s.outside_points_count = outsidePts;
+
+      // 5-minute offline detection (app swiped from recents / GPS off / no network)
+      const lastRefMs = s.last_ping_at ? new Date(s.last_ping_at).getTime() : (s.started_at ? new Date(s.started_at).getTime() : Date.now());
+      const secsSince = Math.max(0, Math.floor((Date.now() - lastRefMs) / 1000));
+      s.seconds_since_ping = secsSince;
+      s.offline_minutes = Math.floor(secsSince / 60);
+      s.is_offline = secsSince >= 300; // 5+ minutes with no GPS ping
+      s.signal_status = s.is_offline ? 'offline' : 'online';
     }
   }
 
@@ -1905,12 +1914,15 @@ exports.getLiveMonitor = async (user) => {
     alertValues
   );
 
+  const offlineCount = activeSessions.filter((s) => Boolean(s.is_offline)).length;
   const outsideCount = activeSessions.filter((s) => s.current_zone_status === 'outside').length;
   const deviceAlertCount = pendingDeviceAlerts.length;
 
   return {
     summary: {
       activeTrackingCount: activeSessions.length,
+      onlineCount: activeSessions.length - offlineCount,
+      offlineCount,
       insideCount: activeSessions.length - outsideCount,
       outsideCount,
       deviceAlertCount
@@ -1918,6 +1930,113 @@ exports.getLiveMonitor = async (user) => {
     activeSessions,
     pendingDeviceAlerts
   };
+};
+
+// ─── 5-Min Offline Monitor & Auto-Expiry (>18h) for 24x7 / Night-Shift Tracking ──
+let _offlineMonitorStarted = false;
+let _offlineSchemaReady = false;
+
+async function ensureOfflineMonitorSchema() {
+  if (_offlineSchemaReady) return;
+  try {
+    await db.query(`ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS offline_notified_at TIMESTAMPTZ`);
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS work_area_offline_alerts (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        session_id UUID REFERENCES work_area_tracking_sessions(id) ON DELETE CASCADE,
+        employee_id UUID REFERENCES employees(id) ON DELETE CASCADE,
+        company_id UUID,
+        supervisor_id UUID,
+        last_ping_at TIMESTAMPTZ,
+        offline_minutes INTEGER DEFAULT 5,
+        last_lat DOUBLE PRECISION,
+        last_lng DOUBLE PRECISION,
+        last_address TEXT,
+        message TEXT,
+        status VARCHAR(30) DEFAULT 'open',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await db.query(`CREATE INDEX IF NOT EXISTS idx_waoa_emp_created ON work_area_offline_alerts (employee_id, created_at DESC)`);
+    _offlineSchemaReady = true;
+  } catch (err) {
+    console.warn('[OfflineMonitor] schema init warning:', err.message);
+  }
+}
+
+exports.checkOfflineSessionsAndNotify = async (io) => {
+  await ensureWorkAreaTrackingSchema();
+  await ensureOfflineMonitorSchema();
+
+  // 1) Auto-close only genuinely forgotten sessions older than 18 hours (never kills night shifts!)
+  await db.query(
+    `UPDATE work_area_tracking_sessions
+     SET status = 'stopped', stopped_at = NOW(), updated_at = NOW()
+     WHERE status = 'active' AND started_at < NOW() - INTERVAL '18 hours'`
+  ).catch(() => {});
+
+  // 2) Detect active sessions with NO GPS ping for 5+ minutes (app closed / network lost)
+  const { rows: silent } = await db.query(
+    `SELECT s.id AS session_id, s.employee_id, s.company_id, s.last_ping_at, s.started_at,
+            s.last_lat, s.last_lng, s.last_address,
+            e.employee_code, e.created_by AS supervisor_id,
+            TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name
+     FROM work_area_tracking_sessions s
+     JOIN employees e ON s.employee_id = e.id AND e.deleted_at IS NULL
+     WHERE s.status = 'active'
+       AND COALESCE(s.last_ping_at, s.started_at) <= NOW() - INTERVAL '5 minutes'
+       AND (s.offline_notified_at IS NULL OR s.offline_notified_at < COALESCE(s.last_ping_at, s.started_at))`
+  );
+
+  for (const row of silent) {
+    const refMs = row.last_ping_at ? new Date(row.last_ping_at).getTime() : new Date(row.started_at).getTime();
+    const mins = Math.max(5, Math.floor((Date.now() - refMs) / 60000));
+    const msg = `${row.employee_name} (${row.employee_code || ''}) OFFLINE — no GPS signal for ${mins} min (app closed or network lost).`;
+
+    await db.query(
+      `INSERT INTO work_area_offline_alerts
+         (session_id, employee_id, company_id, supervisor_id, last_ping_at, offline_minutes, last_lat, last_lng, last_address, message)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [row.session_id, row.employee_id, row.company_id, row.supervisor_id, row.last_ping_at || row.started_at, mins, row.last_lat, row.last_lng, row.last_address, msg]
+    ).catch(() => {});
+
+    await db.query(
+      `UPDATE work_area_tracking_sessions SET offline_notified_at = NOW(), updated_at = NOW() WHERE id = $1`,
+      [row.session_id]
+    ).catch(() => {});
+
+    if (io) {
+      io.emit('work_area:employee_offline', {
+        sessionId: row.session_id,
+        employeeId: row.employee_id,
+        employeeCode: row.employee_code,
+        employeeName: row.employee_name,
+        supervisorId: row.supervisor_id,
+        companyId: row.company_id,
+        offlineMinutes: mins,
+        lastPingAt: row.last_ping_at || row.started_at,
+        lastLat: row.last_lat,
+        lastLng: row.last_lng,
+        lastAddress: row.last_address,
+        message: msg,
+        detectedAt: new Date().toISOString(),
+      });
+    }
+  }
+  return { checked: silent.length };
+};
+
+exports.startOfflineMonitor = (io) => {
+  if (_offlineMonitorStarted) return;
+  _offlineMonitorStarted = true;
+  // First check after 20s, then every 60s
+  setTimeout(() => {
+    exports.checkOfflineSessionsAndNotify(io).catch((err) => console.warn('[OfflineMonitor]', err.message));
+    setInterval(() => {
+      exports.checkOfflineSessionsAndNotify(io).catch((err) => console.warn('[OfflineMonitor]', err.message));
+    }, 60 * 1000);
+  }, 20 * 1000);
+  console.log('[OfflineMonitor] Started 5-minute GPS offline detector (18h flexible/night-shift safe)');
 };
 
 exports.getReport = async (user, query = {}) => {

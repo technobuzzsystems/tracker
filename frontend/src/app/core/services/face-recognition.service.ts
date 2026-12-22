@@ -108,18 +108,54 @@ export class FaceRecognitionService {
    * Starts webcam or mobile camera (supports 'user' front camera and 'environment' back camera)
    */
   async startCamera(videoElement: HTMLVideoElement, facingMode: 'user' | 'environment' = 'user'): Promise<MediaStream> {
-    const constraints: MediaStreamConstraints = {
-      video: {
-        facingMode: { ideal: facingMode },
-        width: { ideal: 640 },
-        height: { ideal: 480 }
-      },
-      audio: false
-    };
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Camera API not supported on this device/browser.');
+    }
 
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    // Small pause when switching front <-> back so Android camera HAL releases cleanly
+    if (videoElement.srcObject) {
+      try {
+        (videoElement.srcObject as MediaStream).getTracks().forEach((t) => t.stop());
+      } catch {}
+      videoElement.srcObject = null;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    // Ensure mobile WebView / iOS plays inline without freezing
+    videoElement.setAttribute('playsinline', 'true');
+    videoElement.setAttribute('webkit-playsinline', 'true');
+    videoElement.muted = true;
+    videoElement.autoplay = true;
+
+    const attempts: MediaStreamConstraints[] = [
+      { video: { facingMode: { exact: facingMode }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+      { video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+      { video: { facingMode: facingMode }, audio: false },
+      { video: true, audio: false }
+    ];
+
+    let stream: MediaStream | null = null;
+    let lastErr: any = null;
+    for (const c of attempts) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(c);
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!stream) {
+      throw lastErr || new Error('Could not open camera. Please grant Camera permission.');
+    }
+
     videoElement.srcObject = stream;
-    await videoElement.play();
+    try {
+      await videoElement.play();
+    } catch {
+      // Wait briefly for metadata then retry play once on Android WebView
+      await new Promise((r) => setTimeout(r, 120));
+      await videoElement.play().catch(() => {});
+    }
     return stream;
   }
 

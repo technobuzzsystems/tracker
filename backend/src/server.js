@@ -38,6 +38,12 @@ const io = new Server(server, {
   }
 });
 app.set('io', io);
+try {
+  const { startOfflineMonitor } = require('./modules/workAreaTracking/workAreaTracking.service');
+  startOfflineMonitor(io);
+} catch (err) {
+  console.warn('[Server] Could not start 5-min offline monitor:', err.message);
+}
 
 io.use(async (socket, next) => {
   try {

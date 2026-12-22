@@ -42,8 +42,13 @@ export class FieldOperationsService {
     if (employeeId) params = params.set('employeeId', employeeId);
     return this.http.get(`${this.base}/work-photos`, { params });
   }
-  getAttendanceRegister(date?: string): Observable<any> {
-    const params = date ? new HttpParams().set('date', date) : undefined;
+  getAttendanceRegister(date?: string, opts?: { page?: number; limit?: number; search?: string; status?: string }): Observable<any> {
+    let params = new HttpParams();
+    if (date) params = params.set('date', date);
+    if (opts?.page) params = params.set('page', String(opts.page));
+    if (opts?.limit) params = params.set('limit', String(opts.limit));
+    if (opts?.search?.trim()) params = params.set('search', opts.search.trim());
+    if (opts?.status && opts.status !== 'all') params = params.set('status', opts.status);
     return this.http.get(`${this.base}/attendance`, { params });
   }
   manageAttendance(payload: { employeeId: string; date?: string; action: 'mark_present' | 'check_out' | 'mark_absent' | 'mark_leave'; remarks?: string }): Observable<any> {
@@ -52,7 +57,14 @@ export class FieldOperationsService {
 
   // Staff & Employee creation
   listSupervisors(): Observable<any> { return this.http.get(`${this.base}/supervisors`); }
-  listStaff(): Observable<any> { return this.http.get(`${this.base}/staff`); }
+  listStaff(opts?: { page?: number; limit?: number; search?: string; approvalStatus?: string }): Observable<any> {
+    let params = new HttpParams();
+    if (opts?.page) params = params.set('page', String(opts.page));
+    if (opts?.limit) params = params.set('limit', String(opts.limit));
+    if (opts?.search?.trim()) params = params.set('search', opts.search.trim());
+    if (opts?.approvalStatus && opts.approvalStatus !== 'all') params = params.set('approvalStatus', opts.approvalStatus);
+    return this.http.get(`${this.base}/staff`, { params });
+  }
   createStaff(payload: any): Observable<any> { return this.http.post(`${this.base}/staff`, payload); }
   approveStaff(employeeId: string, decision: 'approved' | 'rejected' | 'pending_approval', note?: string): Observable<any> {
     return this.http.patch(`${this.base}/staff/${employeeId}/approval`, { decision, note });
@@ -101,8 +113,12 @@ export class FieldOperationsService {
   publishRoster(date?: string): Observable<any> {
     return this.http.post(`${this.base}/rosters/publish`, { date });
   }
-  listPreviousRoutes(employeeId?: string): Observable<any> {
-    const params = employeeId ? new HttpParams().set('employeeId', employeeId) : undefined;
+  listPreviousRoutes(employeeId?: string, opts?: { page?: number; limit?: number; search?: string }): Observable<any> {
+    let params = new HttpParams();
+    if (employeeId) params = params.set('employeeId', employeeId);
+    if (opts?.page) params = params.set('page', String(opts.page));
+    if (opts?.limit) params = params.set('limit', String(opts.limit));
+    if (opts?.search?.trim()) params = params.set('search', opts.search.trim());
     return this.http.get(`${this.base}/rosters/previous`, { params });
   }
   reassignPreviousRoute(payload: { employeeId?: string; workAreaId?: string; targetDate?: string; copyFromDate?: string; copyAll?: boolean }): Observable<any> {
@@ -135,11 +151,14 @@ export class FieldOperationsService {
   }
 
   // Face Attendance Logs (Success + Failed attempts with Photo, Time & GPS Location)
-  listFaceLogs(filters: { date?: string; status?: string; employeeId?: string } = {}): Observable<any> {
+  listFaceLogs(filters: { date?: string; status?: string; employeeId?: string; page?: number; limit?: number; search?: string } = {}): Observable<any> {
     let params = new HttpParams();
     if (filters.date) params = params.set('date', filters.date);
     if (filters.status) params = params.set('status', filters.status);
     if (filters.employeeId) params = params.set('employeeId', filters.employeeId);
+    if (filters.page) params = params.set('page', String(filters.page));
+    if (filters.limit) params = params.set('limit', String(filters.limit));
+    if (filters.search?.trim()) params = params.set('search', filters.search.trim());
     return this.http.get(`${this.base}/face-logs`, { params });
   }
   resetEmployeeSession(employeeId: string): Observable<any> {

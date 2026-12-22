@@ -670,21 +670,92 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   private lastNativePingAt = 0;
   isOnBreak = signal(false);
 
+  private syncNativeLocationService(active: boolean): void {
+    try {
+      const bridge = (window as any)?.AndroidLocationTracker;
+      if (!bridge) return;
+      if (active) {
+        const token = this.authService.getToken() || '';
+        if (!token) return;
+        bridge.startTracking(
+          token,
+          environment.apiBaseUrl,
+          this.currentDevice?.deviceId || '',
+          this.currentDevice?.deviceName || 'Android Mobile'
+        );
+      } else {
+        bridge.stopTracking();
+      }
+    } catch {}
+  }
+
+  private autoResuming = false;
+  private async tryAutoResumeTracking(): Promise<void> {
+    if (this.autoResuming || this.isTrackingActive() || this.isOnBreak()) return;
+    if (!this.attendance()?.hasPunchedIn || this.attendance()?.hasPunchedOut) return;
+    if ((this.assignedRoutes() || []).length === 0) return;
+
+    this.autoResuming = true;
+    try {
+      let coords: any = { latitude: 18.5204, longitude: 73.8567, accuracy: 50 };
+      try {
+        coords = await this.getGpsWithFallback(false);
+      } catch {
+        const lastLat = this.lastGpsLat();
+        const lastLng = this.lastGpsLng();
+        if (lastLat && lastLng) coords = { latitude: lastLat, longitude: lastLng, accuracy: 50 };
+      }
+      this.trackingService.startTracking({
+        workAreaId: this.selectedRouteId() || 'ALL',
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: coords.accuracy || 50,
+        address: coords.address,
+        deviceId: this.currentDevice.deviceId,
+        deviceName: this.currentDevice.deviceName,
+        devicePlatform: this.currentDevice.devicePlatform,
+        userAgent: this.currentDevice.userAgent
+      }).subscribe({
+        next: (r) => {
+          this.autoResuming = false;
+          if (r?.success && r.data?.session) {
+            this.activeSession.set(r.data.session);
+            this.startPingLoop();
+            this.syncNativeLocationService(true);
+            this.renderEmpMap(false);
+          }
+        },
+        error: () => { this.autoResuming = false; }
+      });
+    } catch {
+      this.autoResuming = false;
+    }
+  }
+
   onBreakChanged(onBreak: boolean): void {
     this.isOnBreak.set(Boolean(onBreak));
     if (onBreak) {
       this.stopPingLoop();
+      this.syncNativeLocationService(false);
     } else if (this.isTrackingActive()) {
       this.startPingLoop();
+      this.syncNativeLocationService(true);
       this.sendLivePing(false);
+    } else if (this.attendance()?.hasPunchedIn && !this.attendance()?.hasPunchedOut) {
+      this.tryAutoResumeTracking();
     }
   }
 
   private onVisibilityChange = () => {
-    if (document.visibilityState === 'visible' && this.isTrackingActive() && !this.isOnBreak()) {
-      this.acquireWakeLock();
-      this.startPingLoop();
-      this.sendLivePing(false);
+    if (document.visibilityState === 'visible') {
+      if (this.isTrackingActive() && !this.isOnBreak()) {
+        this.acquireWakeLock();
+        this.startPingLoop();
+        this.syncNativeLocationService(true);
+        this.sendLivePing(false);
+      } else if (this.attendance()?.hasPunchedIn && !this.attendance()?.hasPunchedOut && !this.isOnBreak()) {
+        this.loadStatus();
+      }
     }
   };
 
@@ -732,8 +803,13 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
           if (this.isTrackingActive() && !this.isOnBreak()) {
             this.startPingLoop();
+            this.syncNativeLocationService(true);
+          } else if (this.attendance()?.hasPunchedIn && !this.attendance()?.hasPunchedOut && !this.isOnBreak()) {
+            // Never force employee to tap "Resume" manually — auto-resume tracking!
+            this.tryAutoResumeTracking();
           } else {
             this.stopPingLoop();
+            this.syncNativeLocationService(false);
           }
 
           setTimeout(() => {
@@ -967,6 +1043,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       next: (res) => {
         this.isSubmitting.set(false);
         this.stopPingLoop();
+        this.syncNativeLocationService(false);
         this.snackBar.open(res?.message || 'Face Verified, Tracking Stopped & Punched Out!', 'OK', { duration: 4000 });
         this.loadStatus();
       },
@@ -1027,45 +1104,8 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
         }
       }, 1000);
     }
-    if (Capacitor.isNativePlatform() && !this.nativeBgWatcherId) {
-      BackgroundGeolocation.addWatcher(
-        {
-          backgroundMessage: 'Live route tracking is active. Tap to return to Field Tracker.',
-          backgroundTitle: 'Enterprise Payroll — Live Tracking',
-          requestPermissions: true,
-          stale: false,
-          distanceFilter: 15
-        },
-        (location: any, error: any) => {
-          if (error || !location || !this.isTrackingActive()) return;
-          const now = Date.now();
-          if (now - this.lastNativePingAt < 12000) return;
-          this.lastNativePingAt = now;
-          this.lastGpsLat.set(location.latitude);
-          this.lastGpsLng.set(location.longitude);
-          this.trackingService
-            .recordPing({
-              latitude: location.latitude,
-              longitude: location.longitude,
-              accuracy: location.accuracy,
-              deviceId: this.currentDevice.deviceId,
-              deviceName: this.currentDevice.deviceName
-            })
-            .subscribe({
-              next: (res) => {
-                if (res?.success && res.data?.session) {
-                  this.activeSession.set(res.data.session);
-                  if (res.data.openExit !== undefined) this.openExit.set(res.data.openExit);
-                  this.renderEmpMap(false);
-                }
-              }
-            });
-        }
-      )
-        .then((watcherId: string) => {
-          this.nativeBgWatcherId = watcherId;
-        })
-        .catch(() => {});
+    if (this.pingTimer) {
+      // keep running
     }
     if (this.geoWatchId === null && 'geolocation' in navigator) {
       try {
@@ -1449,6 +1489,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   }
 
   logout(): void {
+    this.syncNativeLocationService(false);
     this.stopPingLoop();
     this.authService.logout();
     this.router.navigateByUrl('/auth/field-login');

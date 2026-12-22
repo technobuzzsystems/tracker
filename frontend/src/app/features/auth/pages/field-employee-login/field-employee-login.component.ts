@@ -234,9 +234,9 @@ import { environment } from '../../../../../environments/environment';
       border: 1px solid rgba(125, 211, 252, 0.4); color: #7dd3fc;
       display: flex; align-items: center; justify-content: center;
     }
-    .fl-brand h3 { margin: 0; font-size: 1.25rem; font-weight: 800; }
+    .fl-brand h3 { margin: 0; font-size: 1.25rem; font-weight: 800; color: #ffffff; }
     .fl-brand p { margin: 2px 0 0; font-size: 0.82rem; color: #bae6fd; }
-    .fl-hero h1 { margin: 0 0 12px; font-size: 2.35rem; font-weight: 800; line-height: 1.15; }
+    .fl-hero h1 { margin: 0 0 12px; font-size: 2.35rem; font-weight: 800; line-height: 1.15; color: #ffffff; }
     .fl-hero .hl { color: #38bdf8; }
     .fl-hero p { margin: 0; color: #cbd5e1; font-size: 0.95rem; line-height: 1.6; }
 
@@ -246,7 +246,7 @@ import { environment } from '../../../../../environments/environment';
     .fi-green { background: rgba(34, 197, 94, 0.22); color: #4ade80; }
     .fi-amber { background: rgba(251, 191, 36, 0.22); color: #fbbf24; }
     .fi-sky { background: rgba(56, 189, 248, 0.22); color: #38bdf8; }
-    .fl-feat h4 { margin: 0; font-size: 0.92rem; font-weight: 700; }
+    .fl-feat h4 { margin: 0; font-size: 0.92rem; font-weight: 700; color: #ffffff; }
     .fl-feat p { margin: 2px 0 0; font-size: 0.78rem; color: #cbd5e1; }
 
     .fl-right { display: flex; align-items: center; justify-content: center; padding: 28px 20px; }
