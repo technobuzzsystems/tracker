@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterModule } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 
@@ -9,17 +10,22 @@ import { WorkAreaTrackingService } from '../../attendance/services/work-area-tra
 @Component({
   selector: 'app-tracker-accounts-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, DatePipe, MatIconModule, MatSnackBarModule],
+  imports: [CommonModule, FormsModule, RouterModule, DatePipe, MatIconModule, MatSnackBarModule],
   template: `
     <div class="ta-page">
-      <div class="ta-head">
-        <div>
+      <div class="ta-head" style="align-items:center;justify-content:space-between;">
+        <div style="flex:1;min-width:240px;">
           <h1>Field Logins, Punch In/Out &amp; Access Control</h1>
-          <p>Set Username &amp; Password for Field Employees, monitor who Punched In / Out, and choose which Branch Admin, Company Admin, or Employee gets Tracker Admin access</p>
+          <p>Admin controls all employee logins, approvals, and access rights from one place</p>
         </div>
-        <button type="button" class="btn-ref" (click)="refreshAll()">
-          <mat-icon>refresh</mat-icon> Refresh
-        </button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-shrink:0;">
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'staff' }" style="background:#059669;color:#fff;padding:8px 14px;border-radius:10px;font-weight:700;font-size:0.83rem;text-decoration:none;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+            <mat-icon style="font-size:18px;width:18px;height:18px;">person_add</mat-icon> Add Employee / Staff
+          </a>
+          <button type="button" class="btn-ref" (click)="refreshAll()">
+            <mat-icon>refresh</mat-icon> Refresh
+          </button>
+        </div>
       </div>
 
       <!-- Clean 3-Tab Switcher -->

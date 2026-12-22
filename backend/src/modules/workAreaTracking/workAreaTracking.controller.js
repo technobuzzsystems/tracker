@@ -26,6 +26,12 @@ exports.recordPing = catchAsync(async (req, res) => {
   res.status(200).json({ success: true, data });
 });
 
+exports.batchSyncPings = catchAsync(async (req, res) => {
+  const io = req.app.get('io');
+  const data = await service.batchSyncPings(req.user, req.body, io);
+  res.status(200).json({ success: true, data });
+});
+
 exports.submitReason = catchAsync(async (req, res) => {
   const io = req.app.get('io');
   const data = await service.submitReason(req.user, req.body, io);
@@ -247,8 +253,8 @@ exports.resetTrackerAdminPassword = catchAsync(async (req, res) => {
 // ─── Dedicated Field Employee Login & Punch-In Auto-Tracking ────────────────
 
 exports.fieldEmployeeLogin = catchAsync(async (req, res) => {
-  const { username, email, password } = req.body;
-  const data = await service.fieldEmployeeLogin(username || email, password);
+  const { username, email, password, deviceId, deviceName } = req.body;
+  const data = await service.fieldEmployeeLogin(username || email, password, { deviceId, deviceName });
   res.status(200).json({
     success: true,
     message: 'Field Employee login successful!',
@@ -267,8 +273,8 @@ exports.requestFieldLoginOtp = catchAsync(async (req, res) => {
 });
 
 exports.verifyFieldLoginOtp = catchAsync(async (req, res) => {
-  const { identifier, username, phone, email, otp } = req.body;
-  const data = await service.verifyFieldLoginOtp(identifier || username || phone || email, otp);
+  const { identifier, username, phone, email, otp, deviceId, deviceName } = req.body;
+  const data = await service.verifyFieldLoginOtp(identifier || username || phone || email, otp, { deviceId, deviceName });
   res.status(200).json({
     success: true,
     message: 'OTP verified! Field Employee login successful.',
@@ -277,8 +283,8 @@ exports.verifyFieldLoginOtp = catchAsync(async (req, res) => {
 });
 
 exports.verifyFirebaseFieldLogin = catchAsync(async (req, res) => {
-  const { idToken } = req.body;
-  const data = await service.verifyFirebaseFieldLogin(idToken);
+  const { idToken, deviceId, deviceName } = req.body;
+  const data = await service.verifyFirebaseFieldLogin(idToken, { deviceId, deviceName });
   res.status(200).json({
     success: true,
     message: 'Phone OTP verified! Field Employee login successful.',
@@ -402,4 +408,14 @@ exports.fieldEmployeeFaceLogin = catchAsync(async (req, res) => {
   const io = req.app.get('io');
   const data = await service.fieldEmployeeFaceLogin(req.body, io);
   res.status(200).json({ success: true, data });
+});
+
+exports.fieldEmployeeLogout = catchAsync(async (req, res) => {
+  const data = await service.fieldEmployeeLogout(req.user);
+  res.status(200).json({ success: true, data });
+});
+
+exports.recordClientFaceLog = catchAsync(async (req, res) => {
+  const data = await service.recordClientFaceLog(req.user, req.body);
+  res.status(201).json({ success: true, data });
 });

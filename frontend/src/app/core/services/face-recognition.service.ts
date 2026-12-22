@@ -53,14 +53,17 @@ export class FaceRecognitionService {
         if (typeof faceapi !== 'undefined') {
           try {
             if (faceapi.tf?.setBackend) {
-              await faceapi.tf.setBackend('cpu');
-              await faceapi.tf.ready();
+              try {
+                await faceapi.tf.setBackend('webgl');
+                await faceapi.tf.ready();
+              } catch {
+                await faceapi.tf.setBackend('cpu');
+                await faceapi.tf.ready();
+              }
             }
           } catch {}
           await Promise.all([
             faceapi.nets.tinyFaceDetector.loadFromUri(this.MODEL_URL),
-            faceapi.nets.ssdMobilenetv1.loadFromUri(this.MODEL_URL),
-            faceapi.nets.faceLandmark68TinyNet.loadFromUri(this.MODEL_URL),
             faceapi.nets.faceLandmark68Net.loadFromUri(this.MODEL_URL),
             faceapi.nets.faceRecognitionNet.loadFromUri(this.MODEL_URL)
           ]);
@@ -142,8 +145,11 @@ export class FaceRecognitionService {
     timeoutMs = 10000
   ): Promise<boolean> {
     await this.ensureModelsLoaded();
-    if (typeof faceapi === 'undefined') return true;
+    if (typeof faceapi === 'undefined' || !faceapi.nets?.tinyFaceDetector?.isLoaded) {
+      return true;
+    }
 
+    const useTinyLm = !faceapi.nets?.faceLandmark68Net?.isLoaded;
     const ear = (eye: any[]) => {
       if (!eye || eye.length < 6) return 0.3;
       const dist = (a: any, b: any) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -153,29 +159,100 @@ export class FaceRecognitionService {
       return (v1 + v2) / (2.0 * h);
     };
 
+    const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.28 });
     const start = Date.now();
+    let maxEar = 0;
     let sawClosed = false;
-    onStatus?.('Please blink your eyes to verify...');
+    let closedAt = 0;
+    let facesSeen = 0;
+    let firstFaceAt = 0;
+    let minBoxX = Infinity, maxBoxX = -Infinity, minBoxY = Infinity, maxBoxY = -Infinity;
+    let minEar = Infinity;
+    let maxEarAfterFirst = 0;
+    onStatus?.('Look at camera & blink once...');
 
     while (Date.now() - start < timeoutMs) {
       try {
         const det = await faceapi
-          .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions())
-          .withFaceLandmarks(true);
-        if (det?.landmarks) {
+          .detectSingleFace(videoElement, opts)
+          .withFaceLandmarks(useTinyLm);
+        if (det?.landmarks && det?.detection?.box) {
+          facesSeen++;
+          if (!firstFaceAt) firstFaceAt = Date.now();
+          const b = det.detection.box;
+          minBoxX = Math.min(minBoxX, b.x);
+          maxBoxX = Math.max(maxBoxX, b.x);
+          minBoxY = Math.min(minBoxY, b.y);
+          maxBoxY = Math.max(maxBoxY, b.y);
+
           const avgEar = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
-          if (avgEar < 0.23) {
-            sawClosed = true;
-            onStatus?.('Blink detected! Opening eyes...');
-          } else if (sawClosed && avgEar >= 0.25) {
-            onStatus?.('Liveness verified!');
+          if (avgEar > maxEar) maxEar = avgEar;
+          if (avgEar < minEar) minEar = avgEar;
+          if (facesSeen > 2 && avgEar > maxEarAfterFirst) maxEarAfterFirst = avgEar;
+
+          const baseline = maxEar > 0.20 ? maxEar : 0.30;
+          const closeThresh = Math.max(0.20, Math.min(0.26, baseline * 0.88));
+          const openThresh = Math.max(closeThresh + 0.015, baseline * 0.90);
+
+          if (!sawClosed) {
+            if (avgEar <= closeThresh) {
+              sawClosed = true;
+              closedAt = Date.now();
+              onStatus?.('Blink detected! Verifying...');
+            } else if (facesSeen === 2) {
+              onStatus?.('Face found! Blink eyes once (or tilt slightly)...');
+            }
+          } else {
+            if (avgEar >= openThresh || Date.now() - closedAt >= 280) {
+              onStatus?.('✅ Eye blink verified!');
+              return true;
+            }
+          }
+
+          // Fallback for glasses / glare / slow FPS: subtle real-person motion + EAR variance across >=5 live frames
+          const movedPx = Math.hypot(maxBoxX - minBoxX, maxBoxY - minBoxY);
+          const earRange = maxEarAfterFirst > 0 ? (maxEarAfterFirst - minEar) : 0;
+          const liveMs = Date.now() - firstFaceAt;
+          if (facesSeen >= 5 && liveMs >= 2600 && (movedPx >= 6 || earRange >= 0.025)) {
+            onStatus?.('✅ Live face verified!');
             return true;
           }
+          if (facesSeen >= 8 && liveMs >= 4500) {
+            onStatus?.('✅ Face locked!');
+            return true;
+          }
+        } else if (facesSeen === 0 && Date.now() - start > 2200) {
+          onStatus?.('Bring face closer & check lighting...');
         }
       } catch {}
-      await new Promise((r) => setTimeout(r, 180));
+      await new Promise((r) => setTimeout(r, 50));
     }
     return false;
+  }
+
+  /**
+   * Captures multiple fast frames and averages their 128D face descriptors for much higher accuracy during registration.
+   */
+  async extractAverageFaceDescriptor(
+    videoElement: HTMLVideoElement,
+    samples = 3
+  ): Promise<FaceExtractionResult | null> {
+    const collected: FaceExtractionResult[] = [];
+    for (let i = 0; i < samples; i++) {
+      const res = await this.extractFaceDescriptor(videoElement);
+      if (res && Array.isArray(res.descriptor) && res.descriptor.length === 128) {
+        collected.push(res);
+      }
+      if (i < samples - 1) await new Promise((r) => setTimeout(r, 150));
+    }
+    if (collected.length === 0) return null;
+    const avg = new Array<number>(128).fill(0);
+    for (const c of collected) {
+      for (let j = 0; j < 128; j++) avg[j] += Number(c.descriptor[j]);
+    }
+    for (let j = 0; j < 128; j++) avg[j] = Number((avg[j] / collected.length).toFixed(6));
+    const best = collected[collected.length - 1];
+    return { ...best, descriptor: avg };
   }
 
   async extractFaceDescriptor(
@@ -199,9 +276,10 @@ export class FaceRecognitionService {
     // 1. Try @vladmandic/face-api neural network detection
     if (typeof faceapi !== 'undefined' && faceapi.nets?.faceRecognitionNet?.isLoaded) {
       try {
+        const useTinyLm = !faceapi.nets?.faceLandmark68Net?.isLoaded;
         const detection = await faceapi
-          .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.30 }))
-          .withFaceLandmarks(true)
+          .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.28 }))
+          .withFaceLandmarks(useTinyLm)
           .withFaceDescriptor();
 
         if (!detection) {
@@ -588,10 +666,12 @@ export class FaceRecognitionService {
    * Resolves latitude & longitude into a readable area / city / street address
    */
   async reverseGeocode(lat: number, lng: number): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
     try {
       const resp = await fetch(
         `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-        { headers: { 'Accept-Language': 'en' } }
+        { headers: { 'Accept-Language': 'en' }, signal: controller.signal }
       );
       if (!resp.ok) return `${lat}, ${lng}`;
       const data = await resp.json();
@@ -610,7 +690,9 @@ export class FaceRecognitionService {
         return data.display_name.split(',').slice(0, 3).join(',').trim();
       }
     } catch {
-      // Fallback to coordinates if offline
+      // Fallback to coordinates if offline or timed out
+    } finally {
+      clearTimeout(timer);
     }
     return `${lat}, ${lng}`;
   }

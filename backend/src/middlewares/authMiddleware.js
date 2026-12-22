@@ -39,6 +39,7 @@ exports.protect = catchAsync(async (req, res, next) => {
     const { rows: empRows } = await db.query(`
       SELECT e.id AS employee_id, e.user_id, e.employee_code, e.first_name, e.last_name,
              e.company_id, e.branch_id, e.status AS emp_status,
+             e.active_session_id,
              c.name AS company_name, b.branch_name,
              etc.id AS cred_id, etc.username AS tracker_username, etc.is_active AS cred_active
       FROM employees e
@@ -54,6 +55,10 @@ exports.protect = catchAsync(async (req, res, next) => {
     }
     if (decoded.credId && (!emp.cred_id || emp.cred_active === false)) {
       return next(new AppError('Your Field Tracking login has been disabled by Tracker Admin.', 401));
+    }
+    // Single active device session enforcement: if session was reset or replaced by Admin, expire old token
+    if (decoded.sid && (!emp.active_session_id || emp.active_session_id !== decoded.sid)) {
+      return next(new AppError('Your session was logged out or reset by Admin. Please login again.', 401));
     }
 
     req.user = {

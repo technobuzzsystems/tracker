@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const AppError = require('../../utils/AppError');
 const moment = require('moment-timezone');
 const { isSuperAdmin, isCompanyAdmin, isBranchAdmin, isTrackerAdmin, normalizeRole } = require('../../utils/roleUtils');
+const { ensureFaceAndSessionSchema, logFaceAttempt, checkAndClaimActiveSession, clearActiveSession } = require('../../utils/faceLogs');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
 
@@ -323,6 +324,9 @@ async function ensureWorkAreaTrackingSchema() {
   } catch (seedErr) {
     console.warn('[WorkAreaTracking] Tracker Admin seed check warning:', seedErr.message);
   }
+
+  // Ensure face attendance logs, check-in photo columns & single-device session columns
+  await ensureFaceAndSessionSchema();
 
   // Performance indexes for 5,000+ concurrent tracked employees
   await db.query(`
@@ -1044,6 +1048,16 @@ exports.getMyTrackingStatus = async (user) => {
 
   const attRec = attRes.rows[0] || null;
 
+  // Include live face registration status so frontend immediately warns unregistered employees
+  const faceDescRes = await db.query(
+    `SELECT (e.face_descriptor IS NOT NULL) AS has_desc,
+            (SELECT f.status FROM face_enrollment_requests f WHERE f.employee_id = e.id ORDER BY f.created_at DESC LIMIT 1) AS req_status,
+            (SELECT f.review_reason FROM face_enrollment_requests f WHERE f.employee_id = e.id ORDER BY f.created_at DESC LIMIT 1) AS review_reason
+     FROM employees e WHERE e.id = $1 LIMIT 1`,
+    [emp.id]
+  );
+  const fRow = faceDescRes.rows[0] || {};
+
   return {
     employee: {
       id: emp.id,
@@ -1051,7 +1065,15 @@ exports.getMyTrackingStatus = async (user) => {
       fullName: emp.full_name,
       companyName: emp.company_name,
       branchName: emp.branch_name,
-      departmentName: emp.department_name
+      departmentName: emp.department_name,
+      hasRegisteredFace: Boolean(fRow.has_desc),
+      faceRequestStatus: fRow.req_status || null,
+      faceReviewReason: fRow.review_reason || null
+    },
+    faceStatus: {
+      hasRegisteredFace: Boolean(fRow.has_desc),
+      requestStatus: fRow.req_status || null,
+      reviewReason: fRow.review_reason || null
     },
     attendance: {
       hasPunchedIn: !!attRec,
@@ -1082,6 +1104,35 @@ exports.startTracking = async (user, data, io) => {
   const today = getISTToday();
 
   const { workAreaId, latitude, longitude, accuracy, address, deviceId, deviceName, devicePlatform, userAgent } = data;
+
+  // Hard production gate: Admin must approve employee, phone, and face enrollment!
+  const empApprRes = await db.query(`SELECT approval_status, approval_note FROM employees WHERE id = $1 LIMIT 1`, [emp.id]);
+  if (empApprRes.rows[0] && empApprRes.rows[0].approval_status !== 'approved') {
+    throw new AppError(
+      `Your employee account is "${empApprRes.rows[0].approval_status}". Admin approval is required before starting tracking.`,
+      403
+    );
+  }
+  const devGateRes = await db.query(
+    `SELECT approval_status, revocation_reason FROM employee_registered_devices WHERE employee_id = $1 LIMIT 1`,
+    [emp.id]
+  );
+  if (devGateRes.rows[0]) {
+    const st = devGateRes.rows[0].approval_status;
+    if (st === 'revoked') {
+      throw new AppError(`Your phone link was revoked (${devGateRes.rows[0].revocation_reason || 'reported lost/replaced'}). Register a new phone or request a review.`, 403);
+    }
+    if (st === 'pending') {
+      throw new AppError('Your phone is pending admin approval. You cannot start tracking until your device link is approved.', 403);
+    }
+  }
+  const faceGateRes = await db.query(
+    `SELECT status, review_reason FROM face_enrollment_requests WHERE employee_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [emp.id]
+  );
+  if (faceGateRes.rows[0] && faceGateRes.rows[0].status !== 'approved' && !data.fromSupervisorHandoff) {
+    throw new AppError(`Face enrollment is "${faceGateRes.rows[0].status}"${faceGateRes.rows[0].review_reason ? ` (${faceGateRes.rows[0].review_reason})` : ''}. Pending requests cannot authorize a check-in.`, 403);
+  }
 
   const lat = Number(latitude);
   const lng = Number(longitude);
@@ -1279,33 +1330,25 @@ exports.recordPing = async (user, data, io) => {
   }
 
   const evalRes = evaluateRoutesForPoint(routesToEvaluate, lat, lng);
-  const zoneStatus = evalRes.isOutside ? 'outside' : 'inside';
   const displayAddr = address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  const accNum = accuracy !== undefined && accuracy !== null && Number.isFinite(Number(accuracy)) ? Number(accuracy) : null;
+  const isReliable = accNum === null || accNum <= 100;
 
-  // Update active session live coordinates & status
-  const updSess = await db.query(
-    `UPDATE work_area_tracking_sessions
-     SET current_zone_status = $1,
-         last_lat = $2,
-         last_lng = $3,
-         last_address = $4,
-         last_distance_m = $5,
-         last_ping_at = CURRENT_TIMESTAMP,
-         device_changed = CASE WHEN $6 THEN true ELSE device_changed END,
-         previous_device_id = CASE WHEN $6 AND previous_device_id IS NULL THEN $7 ELSE previous_device_id END,
-         previous_device_name = CASE WHEN $6 AND previous_device_name IS NULL THEN $8 ELSE previous_device_name END,
-         updated_at = CURRENT_TIMESTAMP
-     WHERE id = $9
-     RETURNING *`,
-    [
-      zoneStatus, lat, lng, displayAddr, evalRes.distanceM,
-      deviceCheck.deviceChanged,
-      deviceCheck.previousDevice?.device_id || null,
-      deviceCheck.previousDevice?.device_name || null,
-      session.id
-    ]
-  );
-  session = updSess.rows[0];
+  // Support offline-queued GPS samples with their original recorded timestamp
+  const sampleTime = data.recordedAt && !Number.isNaN(Date.parse(data.recordedAt))
+    ? new Date(data.recordedAt)
+    : new Date();
+  const isDelayedSync = Boolean(data.isDelayedSync) || (Date.now() - sampleTime.getTime() > 120000);
+
+  // Check if employee has an active authorized break
+  let hasActiveBreak = false;
+  try {
+    const brRes = await db.query(
+      `SELECT id FROM employee_breaks WHERE employee_id = $1 AND ended_at IS NULL LIMIT 1`,
+      [emp.id]
+    );
+    hasActiveBreak = brRes.rows.length > 0;
+  } catch (_) {}
 
   // Check existing open out-of-area incident for this session
   const openExitRes = await db.query(
@@ -1317,104 +1360,223 @@ exports.recordPing = async (user, data, io) => {
   let openExit = openExitRes.rows[0] || null;
   let eventTriggered = null;
 
-  if (evalRes.isOutside) {
-    const routeLabel = evalRes.nearestRoute?.route_name || 'Assigned Work Area';
+  // PDF GPS State Machine constants (Page 6)
+  // Confirmed exit: >= 3 consecutive reliable outside readings spanning >= 120s, gaps <= 60s
+  // Confirmed return: >= 2 consecutive reliable inside readings
+  const MIN_EXIT_COUNT = 3;
+  const MIN_EXIT_SPAN_SEC = 120;
+  const MAX_OUTSIDE_GAP_SEC = 60;
+  const MIN_RETURN_FIXES = 2;
 
-    if (!openExit) {
-      // NEW Out-of-Area exit event!
-      const insExit = await db.query(
-        `INSERT INTO work_area_exits (
-           session_id, employee_id, company_id, branch_id, work_area_id, route_name,
-           exit_date, exit_time, duration_minutes,
-           exit_lat, exit_lng, exit_address,
-           last_outside_lat, last_outside_lng, last_outside_address,
-           max_distance_m, device_changed, device_name
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, 1, $8, $9, $10, $8, $9, $10, $11, $12, $13)
-         RETURNING *`,
-        [
-          session.id, emp.id, emp.company_id, emp.branch_id,
-          evalRes.nearestRoute?.id || session.work_area_id, routeLabel,
-          today, lat, lng, displayAddr, evalRes.distanceM,
-          session.device_changed, deviceName || session.device_name || null
-        ]
-      );
-      openExit = insExit.rows[0];
-      eventTriggered = 'EXITED';
+  let nextOutsideCount = Number(session.consecutive_outside_count || 0);
+  let nextFirstOutsideAt = session.first_outside_at ? new Date(session.first_outside_at) : null;
+  let nextLastOutsidePingAt = session.last_outside_ping_at ? new Date(session.last_outside_ping_at) : null;
+  let nextInsideCount = Number(session.consecutive_inside_count || 0);
+  let nextReliableAt = session.last_reliable_gps_at ? new Date(session.last_reliable_gps_at) : null;
 
-      await notifyAdmins(io, emp, {
-        alertType: 'OUT_OF_AREA',
-        title: `🚨 Work Area Exit Alert: ${emp.full_name} (${emp.employee_code})`,
-        message: `${emp.full_name} (${emp.employee_code}) went OUTSIDE "${routeLabel}" (${Math.round(evalRes.distanceM)}m away) at ${displayAddr} (${getISTDisplayTime()} IST).`,
-        relatedId: openExit.id,
-        extraPayload: {
-          routeName: routeLabel,
-          distanceM: evalRes.distanceM,
-          latitude: lat,
-          longitude: lng,
-          address: displayAddr
-        }
-      });
+  let zoneStatus = session.current_zone_status || 'inside';
+  let gpsState = 'inside';
+
+  if (hasActiveBreak) {
+    gpsState = 'authorized_break';
+    zoneStatus = 'inside';
+    // Break pauses exit escalation counters
+  } else if (!isReliable) {
+    // Uncertain GPS fix -> Checking location (do not confirm exit or return)
+    gpsState = 'checking_location';
+    zoneStatus = openExit ? 'outside' : 'checking';
+  } else {
+    nextReliableAt = sampleTime;
+
+    if (evalRes.isOutside) {
+      nextInsideCount = 0;
+
+      if (!nextFirstOutsideAt) {
+        // First outside reading starts the streak
+        nextOutsideCount = 1;
+        nextFirstOutsideAt = sampleTime;
+      } else {
+        // Keep the continuous outside streak alive across delayed pings; only reset on return inside
+        nextOutsideCount += 1;
+      }
+      nextLastOutsidePingAt = sampleTime;
+      const spanSec = Math.max(0, Math.round((sampleTime.getTime() - nextFirstOutsideAt.getTime()) / 1000));
+
+      const routeLabel = evalRes.nearestRoute?.route_name || 'Assigned Work Area';
+
+      if (openExit) {
+        // Ongoing confirmed exit
+        gpsState = 'outside';
+        zoneStatus = 'outside';
+        const updExit = await db.query(
+          `UPDATE work_area_exits
+           SET duration_minutes = GREATEST(1, ROUND(EXTRACT(EPOCH FROM ($6::timestamptz - exit_time)) / 60)::int),
+               max_distance_m = GREATEST(COALESCE(max_distance_m, 0), $1),
+               readings_count = COALESCE(readings_count, 1) + 1,
+               span_seconds = GREATEST(COALESCE(span_seconds, 0), $7),
+               last_outside_lat = $2,
+               last_outside_lng = $3,
+               last_outside_address = $4,
+               exit_lat = COALESCE(exit_lat, $2),
+               exit_lng = COALESCE(exit_lng, $3),
+               exit_address = COALESCE(exit_address, $4),
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $5
+           RETURNING *`,
+          [evalRes.distanceM, lat, lng, displayAddr, openExit.id, sampleTime.toISOString(), spanSec]
+        );
+        openExit = updExit.rows[0];
+      } else if (nextOutsideCount >= MIN_EXIT_COUNT && spanSec >= MIN_EXIT_SPAN_SEC) {
+        // CONFIRMED EXIT (>= 3 consecutive reliable outside readings spanning >= 120s)!
+        gpsState = 'outside';
+        zoneStatus = 'outside';
+        const insExit = await db.query(
+          `INSERT INTO work_area_exits (
+             session_id, employee_id, company_id, branch_id, work_area_id, route_name,
+             exit_date, exit_time, duration_minutes,
+             exit_lat, exit_lng, exit_address,
+             last_outside_lat, last_outside_lng, last_outside_address,
+             max_distance_m, device_changed, device_name,
+             is_confirmed, readings_count, span_seconds, incident_status
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9, $10, $11, $12, $10, $11, $12, $13, $14, $15, true, $16, $17, 'open')
+           RETURNING *`,
+          [
+            session.id, emp.id, emp.company_id, emp.branch_id,
+            evalRes.nearestRoute?.id || session.work_area_id, routeLabel,
+            today, nextFirstOutsideAt.toISOString(), Math.max(1, Math.round(spanSec / 60)),
+            lat, lng, displayAddr, evalRes.distanceM,
+            session.device_changed, deviceName || session.device_name || null,
+            nextOutsideCount, spanSec
+          ]
+        );
+        openExit = insExit.rows[0];
+        eventTriggered = 'CONFIRMED_EXIT';
+
+        await notifyAdmins(io, emp, {
+          alertType: 'OUT_OF_AREA',
+          title: `🚨 Confirmed Exit Alert: ${emp.full_name} (${emp.employee_code})`,
+          message: `${emp.full_name} (${emp.employee_code}) confirmed OUTSIDE "${routeLabel}" (${Math.round(evalRes.distanceM)}m away, ${nextOutsideCount} readings over ${spanSec}s) at ${displayAddr} (${getISTDisplayTime()} IST).`,
+          relatedId: openExit.id,
+          extraPayload: {
+            routeName: routeLabel,
+            distanceM: evalRes.distanceM,
+            readingsCount: nextOutsideCount,
+            spanSeconds: spanSec,
+            latitude: lat,
+            longitude: lng,
+            address: displayAddr
+          }
+        });
+      } else {
+        // Possible exit — awaiting >= 3 readings spanning >= 120s
+        gpsState = 'checking_location';
+        zoneStatus = 'checking';
+        eventTriggered = 'POSSIBLE_EXIT';
+      }
     } else {
-      // Update ongoing exit duration, max distance, and latest outside location
-      const updExit = await db.query(
-        `UPDATE work_area_exits
-         SET duration_minutes = GREATEST(1, ROUND(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - exit_time)) / 60)::int),
-             max_distance_m = GREATEST(COALESCE(max_distance_m, 0), $1),
-             last_outside_lat = $2,
-             last_outside_lng = $3,
-             last_outside_address = $4,
-             exit_lat = COALESCE(exit_lat, $2),
-             exit_lng = COALESCE(exit_lng, $3),
-             exit_address = COALESCE(exit_address, $4),
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = $5
-         RETURNING *`,
-        [evalRes.distanceM, lat, lng, displayAddr, openExit.id]
-      );
-      openExit = updExit.rows[0];
-    }
-  } else if (openExit) {
-    // Employee RETURNED inside the work area! Close open incident if not just a fresh pre-declaration (< 30s)
-    const secondsOpen = (Date.now() - new Date(openExit.exit_time).getTime()) / 1000;
-    if (!openExit.is_pre_declared || secondsOpen > 60) {
-      const closedRes = await db.query(
-        `UPDATE work_area_exits
-         SET return_time = CURRENT_TIMESTAMP,
-             duration_minutes = GREATEST(1, ROUND(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - exit_time)) / 60)::int),
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1
-         RETURNING *`,
-        [openExit.id]
-      );
-      const closedExit = closedRes.rows[0];
-      openExit = null;
-      eventTriggered = 'RETURNED';
+      // Reliable reading INSIDE the assigned street
+      nextOutsideCount = 0;
+      nextFirstOutsideAt = null;
+      nextLastOutsidePingAt = null;
+      nextInsideCount += 1;
 
-      await notifyAdmins(io, emp, {
-        alertType: 'RETURNED_TO_AREA',
-        title: `✅ Returned to Work Area: ${emp.full_name} (${emp.employee_code})`,
-        message: `${emp.full_name} (${emp.employee_code}) returned inside "${closedExit.route_name || 'Assigned Work Area'}" at ${getISTDisplayTime()} IST. Total time outside: ${closedExit.duration_minutes} min(s).${closedExit.reason_category ? ` Reason: ${closedExit.reason_category}` : ' (No reason added)'}`,
-        relatedId: closedExit.id,
-        extraPayload: {
-          durationMinutes: closedExit.duration_minutes,
-          reasonCategory: closedExit.reason_category
+      if (openExit) {
+        const secondsOpen = (sampleTime.getTime() - new Date(openExit.exit_time).getTime()) / 1000;
+        const canClosePreDeclared = openExit.is_pre_declared && secondsOpen > 60;
+        if (nextInsideCount >= MIN_RETURN_FIXES || canClosePreDeclared) {
+          // 2 consecutive reliable inside fixes -> RETURN CONFIRMED!
+          gpsState = 'inside';
+          zoneStatus = 'inside';
+          const closedRes = await db.query(
+            `UPDATE work_area_exits
+             SET return_time = $2::timestamptz,
+                 duration_minutes = GREATEST(1, ROUND(EXTRACT(EPOCH FROM ($2::timestamptz - exit_time)) / 60)::int),
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = $1
+             RETURNING *`,
+            [openExit.id, sampleTime.toISOString()]
+          );
+          const closedExit = closedRes.rows[0];
+          openExit = null;
+          eventTriggered = 'RETURN_CONFIRMED';
+
+          await notifyAdmins(io, emp, {
+            alertType: 'RETURNED_TO_AREA',
+            title: `✅ Returned to Street: ${emp.full_name} (${emp.employee_code})`,
+            message: `${emp.full_name} (${emp.employee_code}) confirmed back inside "${closedExit.route_name || 'Assigned Work Area'}" (2 reliable fixes) at ${getISTDisplayTime()} IST. Time outside: ${closedExit.duration_minutes} min(s).`,
+            relatedId: closedExit.id,
+            extraPayload: {
+              durationMinutes: closedExit.duration_minutes,
+              reasonCategory: closedExit.reason_category
+            }
+          });
+        } else {
+          // First fix inside — waiting for 2nd fix to confirm return
+          gpsState = 'checking_location';
+          zoneStatus = 'checking';
+          eventTriggered = 'RETURN_PENDING';
         }
-      });
+      } else {
+        gpsState = 'inside';
+        zoneStatus = 'inside';
+      }
     }
   }
 
-  // Record GPS trail point
+  // Update active session live coordinates, GPS state & streak counters
+  const updSess = await db.query(
+    `UPDATE work_area_tracking_sessions
+     SET current_zone_status = $1,
+         gps_state = $10,
+         consecutive_outside_count = $11,
+         first_outside_at = $12,
+         last_outside_ping_at = $13,
+         consecutive_inside_count = $14,
+         last_reliable_gps_at = $15,
+         last_accuracy_m = $16,
+         last_lat = $2,
+         last_lng = $3,
+         last_address = $4,
+         last_distance_m = $5,
+         last_ping_at = GREATEST(COALESCE(last_ping_at, $17::timestamptz), $17::timestamptz),
+         device_changed = CASE WHEN $6 THEN true ELSE device_changed END,
+         previous_device_id = CASE WHEN $6 AND previous_device_id IS NULL THEN $7 ELSE previous_device_id END,
+         previous_device_name = CASE WHEN $6 AND previous_device_name IS NULL THEN $8 ELSE previous_device_name END,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $9
+     RETURNING *`,
+    [
+      zoneStatus, lat, lng, displayAddr, evalRes.distanceM,
+      deviceCheck.deviceChanged,
+      deviceCheck.previousDevice?.device_id || null,
+      deviceCheck.previousDevice?.device_name || null,
+      session.id,
+      gpsState,
+      nextOutsideCount,
+      nextFirstOutsideAt ? nextFirstOutsideAt.toISOString() : null,
+      nextLastOutsidePingAt ? nextLastOutsidePingAt.toISOString() : null,
+      nextInsideCount,
+      nextReliableAt ? nextReliableAt.toISOString() : null,
+      accNum,
+      sampleTime.toISOString()
+    ]
+  );
+  session = updSess.rows[0];
+
+  // Record GPS trail point (preserving original sample timestamp for offline syncs)
   await db.query(
     `INSERT INTO employee_location_logs (
-       session_id, exit_event_id, employee_id, latitude, longitude, accuracy, address,
-       distance_from_area_m, is_outside, device_id
+       session_id, exit_event_id, employee_id, work_area_id, latitude, longitude, accuracy, address,
+       distance_from_area_m, is_outside, is_reliable, is_delayed_sync, device_id, recorded_at, synced_at
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz, CURRENT_TIMESTAMP)`,
     [
       session.id, openExit?.id || null, emp.id,
-      lat, lng, accuracy || null, displayAddr,
-      evalRes.distanceM, evalRes.isOutside, deviceId || session.device_id || null
+      evalRes.nearestRoute?.id || session.work_area_id || null,
+      lat, lng, accNum, displayAddr,
+      evalRes.distanceM, evalRes.isOutside, isReliable, isDelayedSync,
+      deviceId || session.device_id || null, sampleTime.toISOString()
     ]
   );
 
@@ -1422,10 +1584,15 @@ exports.recordPing = async (user, data, io) => {
     trackingActive: true,
     session,
     evaluation: evalRes,
+    gpsState,
+    isReliable,
+    isDelayedSync,
+    consecutiveOutsideCount: nextOutsideCount,
+    consecutiveInsideCount: nextInsideCount,
     openExit,
     eventTriggered,
     deviceChanged: deviceCheck.deviceChanged || session.device_changed,
-    promptReason: evalRes.isOutside && (!openExit || !openExit.reason_category)
+    promptReason: Boolean(openExit && !openExit.reason_category)
   };
 };
 
@@ -1660,7 +1827,7 @@ exports.getLiveMonitor = async (user) => {
            FROM employee_location_logs
            WHERE session_id = ANY($1::uuid[])
          ) ranked
-         WHERE rn <= 60
+         WHERE rn <= 500
          ORDER BY recorded_at ASC`,
         [sessIds]
       )
@@ -1697,7 +1864,21 @@ exports.getLiveMonitor = async (user) => {
 
     for (const s of activeSessions) {
       s.assigned_routes = routesByEmp.get(String(s.employee_id)) || [];
-      s.live_trail = trailBySess.get(String(s.id)) || [];
+      const tr = trailBySess.get(String(s.id)) || [];
+      let walkedM = 0;
+      let outsidePts = 0;
+      for (let i = 0; i < tr.length; i++) {
+        if (tr[i].is_outside) outsidePts++;
+        if (i > 0) {
+          const stepM = haversineDistanceMeters(tr[i - 1].latitude, tr[i - 1].longitude, tr[i].latitude, tr[i].longitude);
+          // Ignore tiny GPS drift < 2m and impossible jumps > 5000m
+          if (stepM >= 2 && stepM <= 5000) walkedM += stepM;
+        }
+      }
+      s.live_trail = tr;
+      s.trail = tr; // backward-compatible alias for any UI checking .trail
+      s.total_walked_m = Math.round(walkedM);
+      s.outside_points_count = outsidePts;
     }
   }
 
@@ -1923,7 +2104,51 @@ exports.resolveDeviceAlert = async (user, alertId, data) => {
 exports.resetEmployeeDevice = async (user, employeeId) => {
   await ensureWorkAreaTrackingSchema();
   await db.query('DELETE FROM employee_registered_devices WHERE employee_id = $1', [employeeId]);
+  await clearActiveSession(employeeId);
   return { employeeId, reset: true };
+};
+
+exports.fieldEmployeeLogout = async (user) => {
+  await ensureWorkAreaTrackingSchema();
+  if (user?.employee_id) {
+    await clearActiveSession(user.employee_id);
+  }
+  return { loggedOut: true };
+};
+
+exports.recordClientFaceLog = async (user, body = {}) => {
+  await ensureWorkAreaTrackingSchema();
+  const empId = user?.employee_id || body.employeeId || null;
+  let companyId = user?.company_id || null;
+  let branchId = user?.branch_id || null;
+  let supId = null;
+  if (empId) {
+    const r = await db.query('SELECT company_id, branch_id, created_by FROM employees WHERE id = $1 LIMIT 1', [empId]);
+    if (r.rows[0]) {
+      companyId = companyId || r.rows[0].company_id;
+      branchId = branchId || r.rows[0].branch_id;
+      supId = r.rows[0].created_by || null;
+    }
+  }
+  return logFaceAttempt({
+    companyId,
+    branchId,
+    employeeId: empId,
+    supervisorUserId: supId,
+    attemptType: body.attemptType || 'self_punch_in',
+    status: body.status || 'failed',
+    matchConfidence: body.matchConfidence ?? null,
+    distance: body.distance ?? null,
+    livenessVerified: Boolean(body.livenessVerified),
+    photoData: body.photoData || body.facePhoto || null,
+    latitude: body.latitude ?? null,
+    longitude: body.longitude ?? null,
+    address: body.address || null,
+    deviceId: body.deviceId || null,
+    deviceName: body.deviceName || null,
+    reason: body.reason || 'Face scan failed',
+    markedBy: user?.id || null,
+  });
 };
 
 // ============================================================================
@@ -2877,7 +3102,7 @@ exports.resetTrackerAdminPassword = async (user, targetUserId, newPassword) => {
 // FIELD EMPLOYEE DEDICATED LOGIN (USERNAME & PASSWORD SET BY TRACKER ADMIN)
 // ============================================================================
 
-exports.fieldEmployeeLogin = async (username, password) => {
+exports.fieldEmployeeLogin = async (username, password, meta = {}) => {
   await ensureWorkAreaTrackingSchema();
   const ident = String(username || '').trim();
   if (!ident || !password) {
@@ -2911,6 +3136,8 @@ exports.fieldEmployeeLogin = async (username, password) => {
       throw new AppError('Invalid username or password.', 401);
     }
 
+    const sessionId = await checkAndClaimActiveSession(rec.emp_id, meta.deviceId, meta.deviceName);
+
     await db.query(
       'UPDATE employee_tracker_credentials SET last_login_at = CURRENT_TIMESTAMP WHERE id = $1',
       [rec.id]
@@ -2922,7 +3149,8 @@ exports.fieldEmployeeLogin = async (username, password) => {
         employeeId: rec.emp_id,
         credId: rec.id,
         fieldTracker: true,
-        trackerUsername: rec.username
+        trackerUsername: rec.username,
+        sid: sessionId
       },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
@@ -2967,8 +3195,10 @@ exports.fieldEmployeeLogin = async (username, password) => {
     throw new AppError('Invalid Field Tracking username or password. Ask your Tracker Admin to set your credentials.', 401);
   }
 
+  const sessionId = await checkAndClaimActiveSession(u.emp_id, meta.deviceId, meta.deviceName);
+
   const token = jwt.sign(
-    { id: u.id, employeeId: u.emp_id, fieldTracker: true },
+    { id: u.id, employeeId: u.emp_id, fieldTracker: true, sid: sessionId },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
@@ -3166,7 +3396,7 @@ exports.requestFieldLoginOtp = async (rawIdentifier) => {
   };
 };
 
-exports.verifyFieldLoginOtp = async (rawIdentifier, rawOtp) => {
+exports.verifyFieldLoginOtp = async (rawIdentifier, rawOtp, meta = {}) => {
   await ensureWorkAreaTrackingSchema();
   const otp = String(rawOtp || '').trim();
   if (!/^\d{6}$/.test(otp)) {
@@ -3206,6 +3436,8 @@ exports.verifyFieldLoginOtp = async (rawIdentifier, rawOtp) => {
 
   await db.query('UPDATE employee_tracker_otps SET is_used = true WHERE id = $1', [record.id]);
 
+  const sessionId = await checkAndClaimActiveSession(emp.emp_id, meta.deviceId, meta.deviceName);
+
   if (emp.cred_id) {
     await db.query(
       'UPDATE employee_tracker_credentials SET last_login_at = CURRENT_TIMESTAMP WHERE id = $1',
@@ -3219,7 +3451,8 @@ exports.verifyFieldLoginOtp = async (rawIdentifier, rawOtp) => {
       employeeId: emp.emp_id,
       credId: emp.cred_id || undefined,
       fieldTracker: true,
-      trackerUsername: emp.tracker_username || emp.employee_code
+      trackerUsername: emp.tracker_username || emp.employee_code,
+      sid: sessionId
     },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
@@ -3246,7 +3479,7 @@ exports.verifyFieldLoginOtp = async (rawIdentifier, rawOtp) => {
   };
 };
 
-exports.verifyFirebaseFieldLogin = async (idToken) => {
+exports.verifyFirebaseFieldLogin = async (idToken, meta = {}) => {
   await ensureWorkAreaTrackingSchema();
   const tokenStr = String(idToken || '').trim();
   if (!tokenStr) {
@@ -3273,6 +3506,8 @@ exports.verifyFirebaseFieldLogin = async (idToken) => {
 
   const { emp } = await findFieldEmployeeByIdentifier(phoneNumber);
 
+  const sessionId = await checkAndClaimActiveSession(emp.emp_id, meta.deviceId, meta.deviceName);
+
   if (emp.cred_id) {
     await db.query(
       'UPDATE employee_tracker_credentials SET last_login_at = CURRENT_TIMESTAMP WHERE id = $1',
@@ -3286,7 +3521,8 @@ exports.verifyFirebaseFieldLogin = async (idToken) => {
       employeeId: emp.emp_id,
       credId: emp.cred_id || undefined,
       fieldTracker: true,
-      trackerUsername: emp.tracker_username || emp.employee_code
+      trackerUsername: emp.tracker_username || emp.employee_code,
+      sid: sessionId
     },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
@@ -3321,28 +3557,95 @@ exports.punchInAndStartTracking = async (user, data, io) => {
   await ensureWorkAreaTrackingSchema();
   const emp = await getEmployeeProfile(user);
 
-  // Verify employee face if faceDescriptor is provided
+  // Hard production gate: Admin must approve employee, phone & face enrollment before self check-in
+  const empApprRes = await db.query(`SELECT approval_status, created_by, face_descriptor FROM employees WHERE id = $1 LIMIT 1`, [emp.id]);
+  const empMeta = empApprRes.rows[0] || {};
+  const photoData = data?.facePhoto || data?.photoDataUrl || null;
+  const latNum = data?.latitude != null ? Number(data.latitude) : null;
+  const lngNum = data?.longitude != null ? Number(data.longitude) : null;
+  const addrText = data?.address || (latNum != null && lngNum != null ? `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}` : null);
+  const devId = data?.deviceId || data?.deviceFingerprint || null;
+  const devName = data?.deviceName || null;
+
+  if (empMeta.approval_status && empMeta.approval_status !== 'approved') {
+    const reason = `Check-in blocked: employee account is "${empMeta.approval_status}". Waiting for Admin approval.`;
+    await logFaceAttempt({
+      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+      attemptType: 'self_punch_in', status: 'blocked', livenessVerified: Boolean(data?.livenessVerified),
+      photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+    });
+    throw new AppError(reason, 403);
+  }
+  const devGateRes = await db.query(
+    `SELECT approval_status, revocation_reason FROM employee_registered_devices WHERE employee_id = $1 LIMIT 1`,
+    [emp.id]
+  );
+  if (devGateRes.rows[0] && devGateRes.rows[0].approval_status !== 'approved') {
+    const st = devGateRes.rows[0].approval_status;
+    const reason = st === 'revoked'
+      ? `Check-in blocked: your phone was revoked (${devGateRes.rows[0].revocation_reason || 'lost/replaced'}). Register a replacement phone or request review.`
+      : 'Check-in blocked: your phone is pending admin approval.';
+    await logFaceAttempt({
+      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+      attemptType: 'self_punch_in', status: 'device_blocked', livenessVerified: Boolean(data?.livenessVerified),
+      photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+    });
+    throw new AppError(reason, 403);
+  }
+  const faceGateRes = await db.query(
+    `SELECT status, review_reason FROM face_enrollment_requests WHERE employee_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [emp.id]
+  );
+  if (faceGateRes.rows[0] && faceGateRes.rows[0].status !== 'approved' && !empMeta.face_descriptor) {
+    const reason = `Check-in blocked: face enrollment is "${faceGateRes.rows[0].status}". Waiting for Admin approval.`;
+    await logFaceAttempt({
+      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+      attemptType: 'self_punch_in', status: 'not_enrolled', livenessVerified: Boolean(data?.livenessVerified),
+      photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+    });
+    throw new AppError(reason, 403);
+  }
+
+  // Verify employee face if faceDescriptor is provided (NEVER return 401 — avoid auto-logout!)
+  let faceMatchConfidence = null;
+  let faceMatchDistance = null;
   if (Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
-    let stored = emp.face_descriptor;
+    let stored = empMeta.face_descriptor || emp.face_descriptor;
     if (typeof stored === 'string') {
       try { stored = JSON.parse(stored); } catch { stored = null; }
     }
     if (!Array.isArray(stored) || stored.length !== 128) {
-      throw new AppError('Your face cannot be registered yet. Please ask your Admin or Supervisor to register your face first.', 401);
+      const reason = 'तुमचा चेहरा अजून नोंदवलेला नाही. Please register your face (Eye Blink) or ask Admin/Supervisor first.';
+      await logFaceAttempt({
+        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+        attemptType: 'self_punch_in', status: 'not_enrolled', livenessVerified: Boolean(data?.livenessVerified),
+        photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+      });
+      throw new AppError(reason, 400);
     }
     let sum = 0;
     for (let i = 0; i < 128; i++) {
       const diff = Number(data.faceDescriptor[i]) - Number(stored[i]);
       sum += diff * diff;
     }
-    if (Math.sqrt(sum) > 0.40) {
-      throw new AppError('Face verification failed! Your face does not match your registered profile (75%+ match required).', 401);
+    const dist = Math.sqrt(sum);
+    faceMatchDistance = Number(dist.toFixed(4));
+    faceMatchConfidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
+    if (dist > 0.60) {
+      const reason = `Face mismatch (${faceMatchConfidence}% match). चेहरा जुळला नाही — चांगल्या प्रकाशात पुन्हा eye blink सह try करा.`;
+      await logFaceAttempt({
+        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+        attemptType: 'self_punch_in', status: 'mismatch', matchConfidence: faceMatchConfidence, distance: faceMatchDistance,
+        livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
+        address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+      });
+      throw new AppError(reason, 400);
     }
   }
   const today = getISTToday();
   const nowTime = moment().tz(TZ).format('HH:mm:ss');
 
-  // 1) Mark Attendance Punch In (if not already punched in today)
+  // 1) Mark Attendance Punch In (if not already punched in today) + store Face Photo & GPS
   let attRecord = null;
   let justPunchedIn = false;
   const existingAtt = await db.query(
@@ -3353,16 +3656,48 @@ exports.punchInAndStartTracking = async (user, data, io) => {
   if (existingAtt.rows.length === 0) {
     const ins = await db.query(
       `INSERT INTO attendance
-         (employee_id, company_id, branch_id, date, status, check_in, is_reviewed, created_by)
-       VALUES ($1, $2, $3, $4, 'present', $5, false, $6)
+         (employee_id, branch_id, date, status, check_in, punch_method, verification_source,
+          check_in_photo, check_in_lat, check_in_lng, check_in_address, created_by)
+       VALUES ($1, $2, $3, 'present', $4, 'face_self', 'face_self', $5, $6, $7, $8, $9)
        RETURNING *`,
-      [emp.id, emp.company_id, emp.branch_id, today, nowTime, user.id]
+      [emp.id, emp.branch_id, today, nowTime, photoData, latNum, lngNum, addrText, user.id]
     );
     attRecord = ins.rows[0];
     justPunchedIn = true;
   } else {
-    attRecord = existingAtt.rows[0];
+    const upd = await db.query(
+      `UPDATE attendance
+       SET check_in_photo = COALESCE(check_in_photo, $2),
+           check_in_lat = COALESCE(check_in_lat, $3),
+           check_in_lng = COALESCE(check_in_lng, $4),
+           check_in_address = COALESCE(check_in_address, $5)
+       WHERE id = $1
+       RETURNING *`,
+      [existingAtt.rows[0].id, photoData, latNum, lngNum, addrText]
+    );
+    attRecord = upd.rows[0] || existingAtt.rows[0];
   }
+
+  // Always log successful face punch-in attempt
+  await logFaceAttempt({
+    companyId: emp.company_id,
+    branchId: emp.branch_id,
+    employeeId: emp.id,
+    supervisorUserId: empMeta.created_by,
+    attemptType: data?.attemptType || 'self_punch_in',
+    status: 'success',
+    matchConfidence: faceMatchConfidence,
+    distance: faceMatchDistance,
+    livenessVerified: Boolean(data?.livenessVerified),
+    photoData,
+    latitude: latNum,
+    longitude: lngNum,
+    address: addrText,
+    deviceId: devId,
+    deviceName: devName,
+    reason: justPunchedIn ? 'Face verified, punched in & work started' : 'Face verified & live tracking resumed',
+    markedBy: user.id
+  });
 
   // 2) Immediately start Live Work Area Tracking (if employee has assigned routes and not already tracking)
   let trackingResult = null;
@@ -3386,6 +3721,12 @@ exports.punchInAndStartTracking = async (user, data, io) => {
         },
         io
       );
+      if (photoData && trackingResult?.session?.id) {
+        await db.query(
+          `UPDATE work_area_tracking_sessions SET face_punch_in_photo = COALESCE(face_punch_in_photo, $2) WHERE id = $1`,
+          [trackingResult.session.id, photoData]
+        ).catch(() => {});
+      }
     } else {
       trackingNote = 'Live tracking session was already active.';
     }
@@ -3933,6 +4274,29 @@ exports.revokeTrackerAccess = async (user, targetUserId) => {
 
 exports.ensureSchema = ensureWorkAreaTrackingSchema;
 
+// Offline GPS Queue Batch Sync — replays queued readings in chronological order preserving original timestamps
+exports.batchSyncPings = async (user, { pings = [] }, io) => {
+  await ensureWorkAreaTrackingSchema();
+  if (!Array.isArray(pings) || pings.length === 0) {
+    return { synced: 0, results: [] };
+  }
+  const ordered = [...pings]
+    .filter((p) => p && Number.isFinite(Number(p.latitude)) && Number.isFinite(Number(p.longitude)))
+    .sort((a, b) => new Date(a.recordedAt || 0).getTime() - new Date(b.recordedAt || 0).getTime())
+    .slice(0, 200);
+
+  const results = [];
+  for (const p of ordered) {
+    try {
+      const r = await exports.recordPing(user, { ...p, isDelayedSync: true }, io);
+      results.push({ ok: true, recordedAt: p.recordedAt || null, gpsState: r.gpsState, eventTriggered: r.eventTriggered });
+    } catch (err) {
+      results.push({ ok: false, recordedAt: p.recordedAt || null, error: err.message });
+    }
+  }
+  return { synced: results.filter((r) => r.ok).length, total: ordered.length, results };
+};
+
 
 exports.uploadWorkPhoto = async (user, { photoType, photoData, latitude, longitude, address }) => {
   await ensureWorkAreaTrackingSchema();
@@ -3966,22 +4330,32 @@ exports.uploadWorkPhoto = async (user, { photoType, photoData, latitude, longitu
 };
 
 
-exports.fieldEmployeeFaceLogin = async ({ descriptor, latitude, longitude, accuracy, address, deviceFingerprint, deviceName }, io) => {
+exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, livenessVerified, latitude, longitude, accuracy, address, deviceId, deviceFingerprint, deviceName }, io) => {
   await ensureWorkAreaTrackingSchema();
+  const capturedPhoto = photoData || facePhoto || null;
+  const devId = deviceId || deviceFingerprint || null;
+  const latNum = latitude != null ? Number(latitude) : null;
+  const lngNum = longitude != null ? Number(longitude) : null;
+  const addrText = address || (latNum != null && lngNum != null ? `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}` : null);
+
   if (!Array.isArray(descriptor) || descriptor.length !== 128) {
-    throw new AppError('Valid 128D face descriptor is required.', 400);
+    await logFaceAttempt({
+      attemptType: 'face_login', status: 'no_face', livenessVerified: Boolean(livenessVerified),
+      photoData: capturedPhoto, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName,
+      reason: 'Valid 128D face descriptor missing'
+    });
+    throw new AppError('Valid face scan is required. Please look straight at the camera and blink.', 400);
   }
 
   const { rows: candidates } = await db.query(
-    `SELECT e.id AS emp_id, e.employee_code, e.first_name, e.last_name,
+    `SELECT e.id AS emp_id, e.employee_code, e.first_name, e.last_name, e.created_by,
             e.company_id, e.branch_id, e.face_descriptor,
             u.id AS user_id, u.email, u.is_active
      FROM employees e
-     JOIN users u ON e.user_id = u.id
+     LEFT JOIN users u ON e.user_id = u.id AND u.deleted_at IS NULL
      WHERE e.deleted_at IS NULL
        AND e.status = 'active'
-       AND u.deleted_at IS NULL
-       AND u.is_active = true
+       AND (u.id IS NULL OR u.is_active = true)
        AND e.face_descriptor IS NOT NULL`
   );
 
@@ -4005,57 +4379,110 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, latitude, longitude, accur
     }
   }
 
-  if (!best || minDist > 0.40) {
-    throw new AppError('Your face cannot be registered yet or does not match (75%+ match required). Please ask your Admin or Supervisor to register your face first.', 401);
+  const matchConfidence = minDist < 10 ? Math.max(0, Math.min(100, Number(((1 - minDist) * 100).toFixed(1)))) : 0;
+  if (!best || minDist > 0.60) {
+    const reason = candidates.length === 0
+      ? 'No registered employee faces yet. Ask Admin/Supervisor to register your face first.'
+      : `Face did not match any registered employee (best match ${matchConfidence}%).`;
+    await logFaceAttempt({
+      companyId: best?.company_id || null,
+      branchId: best?.branch_id || null,
+      employeeId: best?.emp_id || null,
+      supervisorUserId: best?.created_by || null,
+      attemptType: 'face_login',
+      status: candidates.length === 0 ? 'not_enrolled' : 'mismatch',
+      matchConfidence,
+      distance: minDist < 10 ? Number(minDist.toFixed(4)) : null,
+      livenessVerified: Boolean(livenessVerified),
+      photoData: capturedPhoto,
+      latitude: latNum,
+      longitude: lngNum,
+      address: addrText,
+      deviceId: devId,
+      deviceName,
+      reason
+    });
+    throw new AppError(reason, 400);
   }
 
-  const jwt = require('jsonwebtoken');
+  // Enforce single active device session!
+  let sessionId = null;
+  try {
+    sessionId = await checkAndClaimActiveSession(best.emp_id, devId, deviceName);
+  } catch (err) {
+    await logFaceAttempt({
+      companyId: best.company_id, branchId: best.branch_id, employeeId: best.emp_id, supervisorUserId: best.created_by,
+      attemptType: 'face_login', status: 'device_blocked', matchConfidence, distance: Number(minDist.toFixed(4)),
+      livenessVerified: Boolean(livenessVerified), photoData: capturedPhoto, latitude: latNum, longitude: lngNum,
+      address: addrText, deviceId: devId, deviceName, reason: err.message
+    });
+    throw err;
+  }
+
   const token = jwt.sign(
     {
-      id: best.user_id,
-      email: best.email,
+      id: best.user_id || best.emp_id,
+      email: best.email || `${best.employee_code}@field.local`,
       role: 'EMPLOYEE',
       company_id: best.company_id,
       branch_id: best.branch_id,
-      employee_id: best.emp_id
+      employee_id: best.emp_id,
+      employeeId: best.emp_id,
+      fieldTracker: true,
+      sid: sessionId
     },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
 
   const userObj = {
-    id: best.user_id,
-    email: best.email,
+    id: best.user_id || best.emp_id,
+    email: best.email || `${best.employee_code}@field.local`,
     role: 'EMPLOYEE',
     company_id: best.company_id,
     branch_id: best.branch_id,
     employee_id: best.emp_id,
+    employeeCode: best.employee_code,
     firstName: best.first_name,
-    lastName: best.last_name
+    lastName: best.last_name,
+    isFieldTracker: true
   };
 
   // Auto Punch-In & Start Live Tracking
   let trackingStarted = false;
-  if (latitude != null && longitude != null) {
+  let punchNote = null;
+  if (latNum != null && lngNum != null) {
     try {
-      await exports.punchInAndStartTracking(
+      const pRes = await exports.punchInAndStartTracking(
         userObj,
         {
           workAreaId: 'ALL',
-          latitude: Number(latitude),
-          longitude: Number(longitude),
+          latitude: latNum,
+          longitude: lngNum,
           accuracy: accuracy ? Number(accuracy) : undefined,
-          address,
-          deviceFingerprint,
+          address: addrText,
+          facePhoto: capturedPhoto,
+          livenessVerified: Boolean(livenessVerified),
+          attemptType: 'face_login',
+          deviceId: devId,
           deviceName
         },
         io
       );
-      trackingStarted = true;
+      trackingStarted = Boolean(pRes?.trackingStarted);
+      punchNote = pRes?.trackingNote || null;
     } catch (err) {
+      punchNote = err.message;
       console.warn('[FaceLogin] Auto punch-in/track warning:', err.message);
     }
+  } else {
+    await logFaceAttempt({
+      companyId: best.company_id, branchId: best.branch_id, employeeId: best.emp_id, supervisorUserId: best.created_by,
+      attemptType: 'face_login', status: 'success', matchConfidence, distance: Number(minDist.toFixed(4)),
+      livenessVerified: Boolean(livenessVerified), photoData: capturedPhoto, latitude: latNum, longitude: lngNum,
+      address: addrText, deviceId: devId, deviceName, reason: 'Face login successful (GPS unavailable for auto punch-in)'
+    });
   }
 
-  return { token, user: userObj, trackingStarted };
+  return { token, user: userObj, trackingStarted, punchNote, matchConfidence };
 };

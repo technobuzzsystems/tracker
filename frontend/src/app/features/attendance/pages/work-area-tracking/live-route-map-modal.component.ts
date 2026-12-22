@@ -32,17 +32,22 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
             <div>
               <h3>Live Employee &amp; Assigned Routes Map</h3>
               <small>
-                Green = Employee Inside Assigned Route &nbsp;•&nbsp; Red = Employee Went Outside Assigned Route
+                Green = Inside Assigned Route &nbsp;•&nbsp; Amber = Checking Exit &nbsp;•&nbsp; Red = Outside Assigned Route
               </small>
             </div>
           </div>
 
           <div class="lm-head-actions">
+            @if (lastRefreshedAt()) {
+              <span style="font-size:0.72rem;color:#cbd5e1;font-weight:600;padding:0 6px;white-space:nowrap;">
+                Updated {{ lastRefreshedAt() }}
+              </span>
+            }
             <button type="button" class="btn-lm-action" (click)="fitAllBounds()">
               <mat-icon>center_focus_strong</mat-icon> Fit All
             </button>
-            <button type="button" class="btn-lm-action btn-lm-refresh" (click)="refreshRequested.emit()">
-              <mat-icon>refresh</mat-icon> Refresh Live
+            <button type="button" class="btn-lm-action btn-lm-refresh" (click)="onManualRefresh($event)">
+              <mat-icon>refresh</mat-icon> {{ refreshing() ? 'Refreshing...' : 'Refresh Live' }}
             </button>
             <button type="button" class="close-btn" (click)="close.emit()">
               <mat-icon>close</mat-icon>
@@ -74,14 +79,20 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
               [class.active]="zoneFilter() === 'OUTSIDE'"
               (click)="setZoneFilter('OUTSIDE')">
               <span class="status-dot dot-red"></span>
-              Outside ({{ outsideCount() }})
+              Outside / Verifying ({{ outsideCount() }})
             </button>
           </div>
 
-          <label class="toggle-idle-routes">
-            <input type="checkbox" [ngModel]="showUnstartedRoutes()" (ngModelChange)="toggleUnstartedRoutes($event)" />
-            <span>Show non-tracking routes too</span>
-          </label>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+            <label class="toggle-idle-routes">
+              <input type="checkbox" [ngModel]="showMovementTrail()" (ngModelChange)="toggleMovementTrail($event)" />
+              <span>Show live movement path</span>
+            </label>
+            <label class="toggle-idle-routes">
+              <input type="checkbox" [ngModel]="showUnstartedRoutes()" (ngModelChange)="toggleUnstartedRoutes($event)" />
+              <span>Show non-tracking routes too</span>
+            </label>
+          </div>
         </div>
 
         <!-- Map Area -->
@@ -126,14 +137,14 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
 
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
                 <span style="padding:3px 9px;border-radius:999px;font-weight:800;font-size:11px;"
-                      [style.background]="sel.current_zone_status === 'outside' ? '#fee2e2' : '#dcfce7'"
-                      [style.color]="sel.current_zone_status === 'outside' ? '#b91c1c' : '#15803d'">
-                  {{ sel.current_zone_status === 'outside' ? '🚨 OUTSIDE ROUTE' : '✅ INSIDE ROUTE' }}
+                      [style.background]="getZoneState(sel) === 'outside' ? '#fee2e2' : (getZoneState(sel) === 'checking' ? '#fef3c7' : '#dcfce7')"
+                      [style.color]="getZoneState(sel) === 'outside' ? '#b91c1c' : (getZoneState(sel) === 'checking' ? '#b45309' : '#15803d')">
+                  {{ getZoneState(sel) === 'outside' ? '🚨 OUTSIDE ROUTE' : (getZoneState(sel) === 'checking' ? '⚠️ OUTSIDE (VERIFYING)' : '✅ INSIDE ROUTE') }}
                 </span>
                 <span style="font-weight:700;color:#475569;">{{ sel.last_distance_m ?? 0 }} m away</span>
               </div>
 
-              @if (sel.current_zone_status === 'outside') {
+              @if (getZoneState(sel) !== 'inside') {
                 <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
                   <div style="font-size:11px;color:#991b1b;font-weight:700;">⏱️ Time Outside: {{ formatOutsideDuration(sel) }}</div>
                   <div style="font-size:11px;color:#7f1d1d;margin-top:2px;">Reason: <b>{{ sel.active_exit_reason || 'Reason Pending' }}</b></div>
@@ -186,18 +197,44 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
                 </div>
               }
 
-              @if (sel.trail && sel.trail.length > 0) {
+              @if (sel.live_trail && sel.live_trail.length > 0) {
                 <div style="margin-top:10px;border-top:1px solid #e2e8f0;padding-top:8px;">
-                  <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:4px;">
-                    🕒 Recent Locations ({{ sel.trail.length }})
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;">
+                    <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;">
+                      🛵 Live Path ({{ sel.live_trail.length }} pts)
+                    </div>
+                    <span style="font-size:10.5px;font-weight:700;color:#0f172a;background:#f1f5f9;padding:2px 7px;border-radius:999px;">
+                      {{ formatWalked(sel.total_walked_m) }} walked
+                    </span>
                   </div>
-                  <div style="max-height:130px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">
-                    @for (pt of sel.trail.slice().reverse().slice(0, 15); track $index) {
-                      <div style="font-size:11px;padding:4px 6px;border-radius:6px;background:#f8fafc;border-left:3px solid;"
+                  <div style="display:flex;gap:6px;margin-bottom:7px;">
+                    <button type="button" (click)="toggleReplay(sel)"
+                            style="flex:1;border:none;border-radius:8px;padding:6px 8px;font-size:11px;font-weight:800;cursor:pointer;color:#fff;"
+                            [style.background]="isReplaying() ? '#dc2626' : '#0ea5e9'">
+                      {{ isReplaying() ? '⏹ Stop Replay' : '▶ Replay Path' }}
+                    </button>
+                    <button type="button" (click)="fitEmployeePath(sel)"
+                            style="border:1px solid #cbd5e1;background:#f8fafc;color:#334155;border-radius:8px;padding:6px 9px;font-size:11px;font-weight:700;cursor:pointer;">
+                      Fit Path
+                    </button>
+                  </div>
+                  @if (replayStatusText()) {
+                    <div style="font-size:11px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;border-radius:7px;padding:4px 7px;margin-bottom:6px;font-weight:700;">
+                      {{ replayStatusText() }}
+                    </div>
+                  }
+                  <div style="font-size:10.5px;color:#475569;margin-bottom:5px;display:flex;justify-content:space-between;">
+                    <span>🟢 Start: <b>{{ sel.live_trail[0].recorded_at | date:'shortTime' }}</b></span>
+                    <span style="color:#dc2626;">🚨 Out: <b>{{ sel.outside_points_count || 0 }}</b> pts</span>
+                  </div>
+                  <div style="max-height:135px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">
+                    @for (pt of getCompactTrailHistory(sel.live_trail); track $index) {
+                      <div (click)="focusPoint(pt)"
+                           style="cursor:pointer;font-size:11px;padding:4px 7px;border-radius:6px;background:#f8fafc;border-left:3px solid;"
                            [style.borderLeftColor]="pt.is_outside ? '#dc2626' : '#16a34a'">
                         <div style="display:flex;justify-content:space-between;font-weight:600;color:#0f172a;">
-                          <span>{{ pt.is_outside ? '🚨 Outside' : '✅ Inside' }}</span>
-                          <span style="color:#64748b;">{{ pt.recorded_at | date:'shortTime' }}</span>
+                          <span>{{ pt.is_outside ? '🚨 Outside' : '✅ Inside' }} • {{ Math.round(pt.distance_from_area_m || 0) }}m</span>
+                          <span style="color:#64748b;">{{ pt.recorded_at | date:'hh:mm:ss a' }}</span>
                         </div>
                         <div style="color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                           {{ pt.address || (pt.latitude + ', ' + pt.longitude) }}
@@ -218,19 +255,19 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
                 @for (s of filteredSessions(); track s.id) {
                   <button type="button" (click)="selectEmployee(s.employee_id)"
                           style="text-align:left;width:100%;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer;background:#f8fafc;display:flex;flex-direction:column;gap:3px;"
-                          [style.borderLeft]="'4px solid ' + (s.current_zone_status === 'outside' ? '#dc2626' : getSupervisorColor(s.supervisor_id).main)">
+                          [style.borderLeft]="'4px solid ' + (getZoneState(s) === 'outside' ? '#dc2626' : (getZoneState(s) === 'checking' ? '#d97706' : getSupervisorColor(s.supervisor_id).main))">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                       <strong style="font-size:12.5px;color:#0f172a;">{{ s.employee_name }}</strong>
                       <span style="font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;"
-                            [style.background]="s.current_zone_status === 'outside' ? '#fee2e2' : '#dcfce7'"
-                            [style.color]="s.current_zone_status === 'outside' ? '#b91c1c' : '#15803d'">
-                        {{ s.current_zone_status === 'outside' ? 'OUTSIDE' : 'INSIDE' }}
+                            [style.background]="getZoneState(s) === 'outside' ? '#fee2e2' : (getZoneState(s) === 'checking' ? '#fef3c7' : '#dcfce7')"
+                            [style.color]="getZoneState(s) === 'outside' ? '#b91c1c' : (getZoneState(s) === 'checking' ? '#b45309' : '#15803d')">
+                        {{ getZoneState(s) === 'outside' ? 'OUTSIDE' : (getZoneState(s) === 'checking' ? 'CHECKING' : 'INSIDE') }}
                       </span>
                     </div>
                     <div style="font-size:11px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                       📍 {{ s.last_address || (s.last_lat + ', ' + s.last_lng) }}
                     </div>
-                    @if (s.current_zone_status === 'outside') {
+                    @if (getZoneState(s) !== 'inside') {
                       <div style="font-size:10.5px;color:#b91c1c;font-weight:700;">
                         ⏱️ Outside: {{ formatOutsideDuration(s) }} • {{ s.last_distance_m ?? 0 }}m
                       </div>
@@ -264,7 +301,7 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
       background: linear-gradient(135deg, #16a34a, #0ea5e9); color: #fff;
       display: flex; align-items: center; justify-content: center;
     }
-    .lm-title h3 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+    .lm-title h3 { margin: 0; font-size: 1.05rem; font-weight: 700; color: #f8fafc; }
     .lm-title small { color: #cbd5e1; font-size: 0.78rem; }
     .lm-head-actions { display: flex; align-items: center; gap: 8px; }
     .btn-lm-action {
@@ -349,10 +386,16 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
 
   selectedEmployeeId = signal<string>('ALL');
   showUnstartedRoutes = signal<boolean>(false);
+  showMovementTrail = signal<boolean>(true);
+  isReplaying = signal<boolean>(false);
+  replayStatusText = signal<string>('');
+  Math = Math;
 
   private map!: L.Map;
   private layerGroup!: L.LayerGroup;
   private autoRefreshTimer: any;
+  private replayTimer: any;
+  private replayMarker: L.Marker | null = null;
   private hasFittedOnce = false;
 
   visibleSessions = computed(() => {
@@ -368,10 +411,10 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       this.renderMapLayers(true);
     }, 50);
 
-    // Auto-refresh live positions every 15 seconds while map is open
+    // Auto-refresh live positions every 30 seconds while map is open
     this.autoRefreshTimer = setInterval(() => {
       this.refreshRequested.emit();
-    }, 15000);
+    }, 30000);
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -384,6 +427,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   }
 
   ngOnDestroy(): void {
+    this.stopReplay();
     if (this.autoRefreshTimer) {
       clearInterval(this.autoRefreshTimer);
       this.autoRefreshTimer = null;
@@ -394,19 +438,43 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   }
 
   zoneFilter = signal<'ALL' | 'INSIDE' | 'OUTSIDE'>('ALL');
+  refreshing = signal(false);
+  lastRefreshedAt = signal('');
+
+  getZoneState(s: any): 'outside' | 'checking' | 'inside' {
+    const z = String(s?.current_zone_status || '').toLowerCase();
+    const g = String(s?.gps_state || '').toLowerCase();
+    if (z === 'outside' || g === 'outside') return 'outside';
+    if (z === 'checking' || g === 'checking_location') return 'checking';
+    return 'inside';
+  }
+
+  onManualRefresh(event: Event): void {
+    event.stopPropagation();
+    event.preventDefault();
+    this.refreshing.set(true);
+    this.refreshRequested.emit();
+    setTimeout(() => {
+      this.refreshing.set(false);
+      this.lastRefreshedAt.set(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      if (this.map && this.layerGroup) {
+        this.renderMapLayers(false);
+      }
+    }, 600);
+  }
 
   insideCount(): number {
-    return this.sessions.filter((s: any) => s.current_zone_status !== 'outside').length;
+    return this.sessions.filter((s: any) => this.getZoneState(s) === 'inside').length;
   }
 
   outsideCount(): number {
-    return this.sessions.filter((s: any) => s.current_zone_status === 'outside').length;
+    return this.sessions.filter((s: any) => this.getZoneState(s) !== 'inside').length;
   }
 
   filteredSessions(): any[] {
     const zf = this.zoneFilter();
-    if (zf === 'INSIDE') return this.sessions.filter((s: any) => s.current_zone_status !== 'outside');
-    if (zf === 'OUTSIDE') return this.sessions.filter((s: any) => s.current_zone_status === 'outside');
+    if (zf === 'INSIDE') return this.sessions.filter((s: any) => this.getZoneState(s) === 'inside');
+    if (zf === 'OUTSIDE') return this.sessions.filter((s: any) => this.getZoneState(s) !== 'inside');
     return this.sessions;
   }
 
@@ -435,6 +503,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   }
 
   selectEmployee(empId: string): void {
+    this.stopReplay();
     this.selectedEmployeeId.set(empId);
     this.renderMapLayers(true);
   }
@@ -442,6 +511,116 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   toggleUnstartedRoutes(val: boolean): void {
     this.showUnstartedRoutes.set(Boolean(val));
     this.renderMapLayers(true);
+  }
+
+  toggleMovementTrail(val: boolean): void {
+    this.showMovementTrail.set(Boolean(val));
+    this.renderMapLayers(false);
+  }
+
+  formatWalked(meters: number | null | undefined): string {
+    const m = Math.max(0, Number(meters || 0));
+    if (m >= 1000) return `${(m / 1000).toFixed(2)} km`;
+    return `${Math.round(m)} m`;
+  }
+
+  getCompactTrailHistory(trail: any[]): any[] {
+    if (!Array.isArray(trail) || trail.length === 0) return [];
+    const rev = trail.slice().reverse();
+    const out: any[] = [];
+    for (const pt of rev) {
+      if (out.length === 0) {
+        out.push(pt);
+        continue;
+      }
+      const prev = out[out.length - 1];
+      const latDiff = Math.abs(Number(pt.latitude) - Number(prev.latitude));
+      const lngDiff = Math.abs(Number(pt.longitude) - Number(prev.longitude));
+      const statusChanged = Boolean(pt.is_outside) !== Boolean(prev.is_outside);
+      if (statusChanged || latDiff > 0.00004 || lngDiff > 0.00004 || out.length < 3) {
+        out.push(pt);
+      }
+      if (out.length >= 30) break;
+    }
+    return out;
+  }
+
+  focusPoint(pt: any): void {
+    if (!this.map || !Number.isFinite(Number(pt?.latitude)) || !Number.isFinite(Number(pt?.longitude))) return;
+    this.map.setView([Number(pt.latitude), Number(pt.longitude)], Math.max(this.map.getZoom(), 18), { animate: true });
+    L.popup()
+      .setLatLng([Number(pt.latitude), Number(pt.longitude)])
+      .setContent(`<div style="font-family:Inter,sans-serif;font-size:12px;">
+        <b>${pt.is_outside ? '🚨 OUTSIDE' : '✅ INSIDE'}</b> • ${Math.round(Number(pt.distance_from_area_m || 0))}m<br/>
+        <b>Time:</b> ${new Date(pt.recorded_at).toLocaleTimeString('en-IN')}<br/>
+        ${this.escapeHtml(pt.address || `${pt.latitude}, ${pt.longitude}`)}
+      </div>`)
+      .openOn(this.map);
+  }
+
+  fitEmployeePath(sel: any): void {
+    if (!this.map || !Array.isArray(sel?.live_trail) || sel.live_trail.length === 0) return;
+    const b = L.latLngBounds([]);
+    for (const pt of sel.live_trail) {
+      if (Number.isFinite(Number(pt.latitude)) && Number.isFinite(Number(pt.longitude))) {
+        b.extend([Number(pt.latitude), Number(pt.longitude)]);
+      }
+    }
+    if (Number.isFinite(Number(sel.last_lat)) && Number.isFinite(Number(sel.last_lng))) {
+      b.extend([Number(sel.last_lat), Number(sel.last_lng)]);
+    }
+    if (b.isValid()) this.map.fitBounds(b, { padding: [70, 70], maxZoom: 18 });
+  }
+
+  stopReplay(): void {
+    if (this.replayTimer) {
+      clearInterval(this.replayTimer);
+      this.replayTimer = null;
+    }
+    if (this.replayMarker && this.map) {
+      this.map.removeLayer(this.replayMarker);
+      this.replayMarker = null;
+    }
+    this.isReplaying.set(false);
+    this.replayStatusText.set('');
+  }
+
+  toggleReplay(sel: any): void {
+    if (this.isReplaying()) {
+      this.stopReplay();
+      return;
+    }
+    const pts: any[] = Array.isArray(sel?.live_trail) ? sel.live_trail.filter((p: any) => Number.isFinite(Number(p.latitude)) && Number.isFinite(Number(p.longitude))) : [];
+    if (pts.length === 0 || !this.map) return;
+
+    this.fitEmployeePath(sel);
+    this.isReplaying.set(true);
+    let idx = 0;
+    const moveIcon = L.divIcon({
+      className: 'replay-pin',
+      html: `<div style="background:#0ea5e9;color:#fff;width:28px;height:28px;border-radius:50%;border:3px solid #fff;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 4px 12px rgba(0,0,0,0.4);">🛵</div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14]
+    });
+    this.replayMarker = L.marker([Number(pts[0].latitude), Number(pts[0].longitude)], { icon: moveIcon, zIndexOffset: 2000 }).addTo(this.map);
+
+    const step = () => {
+      if (idx >= pts.length) {
+        this.replayStatusText.set('✅ Replay finished — at live position!');
+        clearInterval(this.replayTimer);
+        this.replayTimer = null;
+        setTimeout(() => this.stopReplay(), 2000);
+        return;
+      }
+      const p = pts[idx];
+      this.replayMarker?.setLatLng([Number(p.latitude), Number(p.longitude)]);
+      const tm = p.recorded_at ? new Date(p.recorded_at).toLocaleTimeString('en-IN') : '';
+      this.replayStatusText.set(`${idx + 1}/${pts.length} • ${tm} • ${p.is_outside ? '🚨 Outside' : '✅ Inside'} (${Math.round(Number(p.distance_from_area_m || 0))}m)`);
+      idx++;
+    };
+    step();
+    const delayMs = pts.length > 100 ? 120 : 280;
+    this.replayTimer = setInterval(step, delayMs);
   }
 
   private initMap(): void {
@@ -478,14 +657,16 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     return this.SUPERVISOR_PALETTE[Math.abs(hash) % this.SUPERVISOR_PALETTE.length];
   }
 
-  private createEmployeeBadgeIcon(name: string, isOutside: boolean, distanceM: number, deviceChanged: boolean, insideColor = '#16a34a'): L.DivIcon {
-    const bg = isOutside ? '#dc2626' : insideColor;
-    const border = isOutside ? '#7f1d1d' : '#1e293b';
+  private createEmployeeBadgeIcon(name: string, zoneState: 'outside' | 'checking' | 'inside', distanceM: number, deviceChanged: boolean, insideColor = '#16a34a'): L.DivIcon {
+    const isOutside = zoneState === 'outside';
+    const isChecking = zoneState === 'checking';
+    const bg = isOutside ? '#dc2626' : (isChecking ? '#d97706' : insideColor);
+    const border = isOutside ? '#7f1d1d' : (isChecking ? '#78350f' : '#1e293b');
     const statusText = isOutside
       ? `OUTSIDE • ${Math.round(distanceM || 0)}m`
-      : 'INSIDE ROUTE';
+      : (isChecking ? `CHECKING • ${Math.round(distanceM || 0)}m` : 'INSIDE ROUTE');
     const warnPrefix = deviceChanged ? '📱⚠️ ' : '';
-    const iconEmoji = isOutside ? '🚨' : '✅';
+    const iconEmoji = isOutside ? '🚨' : (isChecking ? '⚠️' : '✅');
 
     return L.divIcon({
       className: 'emp-live-map-marker',
@@ -551,13 +732,15 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
 
     for (const s of sessionsToDraw) {
       activeEmpIds.add(String(s.employee_id));
-      const isOutside = s.current_zone_status === 'outside';
+      const zoneState = this.getZoneState(s);
+      const isOutside = zoneState === 'outside';
+      const isChecking = zoneState === 'checking';
 
-      // Supervisor-specific color for Inside Assigned Route, compulsory RED for Outside Assigned Route!
+      // Supervisor-specific color for Inside Assigned Route, AMBER for Checking (outside), RED for Confirmed Outside!
       const supColor = this.getSupervisorColor(s.supervisor_id);
-      const mainColor = isOutside ? '#dc2626' : supColor.main;
-      const fillColor = isOutside ? '#ef4444' : supColor.fill;
-      const labelBg = isOutside ? '#fef2f2' : supColor.bg;
+      const mainColor = isOutside ? '#dc2626' : (isChecking ? '#d97706' : supColor.main);
+      const fillColor = isOutside ? '#ef4444' : (isChecking ? '#f59e0b' : supColor.fill);
+      const labelBg = isOutside ? '#fef2f2' : (isChecking ? '#fffbeb' : supColor.bg);
 
       // Determine all routes assigned to this employee (from session enrichment OR fallback to allRoutes)
       const empRoutes: any[] =
@@ -655,7 +838,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
           <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.45;">
             <strong style="color:${mainColor};font-size:13px;">${this.escapeHtml(rt.route_name)}</strong><br/>
             <b>Employee:</b> ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})<br/>
-            <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${isOutside ? '🚨 OUTSIDE ROUTE' : '✅ INSIDE ROUTE'}</span><br/>
+            <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${isOutside ? '🚨 OUTSIDE ROUTE' : (isChecking ? '⚠️ OUTSIDE (VERIFYING)' : '✅ INSIDE ROUTE')}</span><br/>
             <b>Allowed Radius:</b> ${rad}m
           </div>
         `);
@@ -706,34 +889,95 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
         }).addTo(this.layerGroup);
       }
 
-      // 3. Draw actual Live GPS Movement Trail (Green segments inside, Red segments outside!)
+      // 3. Draw Delivery-Boy Style Glowing Live GPS Movement Trail (Green = Inside, Red = Outside!)
       const trail: any[] = Array.isArray(s.live_trail) ? s.live_trail : [];
-      if (trail.length > 1) {
-        for (let i = 1; i < trail.length; i++) {
-          const prev = trail[i - 1];
-          const curr = trail[i];
-          if (!Number.isFinite(prev.latitude) || !Number.isFinite(curr.latitude)) continue;
-          const segOut = Boolean(curr.is_outside || prev.is_outside);
-          L.polyline(
-            [
-              [prev.latitude, prev.longitude],
-              [curr.latitude, curr.longitude]
-            ],
-            {
+      if (this.showMovementTrail() && trail.length > 0) {
+        // Start pin where the employee began today's tracking
+        const startPt = trail[0];
+        if (Number.isFinite(Number(startPt.latitude)) && Number.isFinite(Number(startPt.longitude))) {
+          bounds.extend([Number(startPt.latitude), Number(startPt.longitude)]);
+          const startTime = startPt.recorded_at ? new Date(startPt.recorded_at).toLocaleTimeString('en-IN') : '';
+          L.marker([Number(startPt.latitude), Number(startPt.longitude)], {
+            icon: L.divIcon({
+              className: 'trail-start-pin',
+              html: `<div style="background:#059669;color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);white-space:nowrap;">▶ START ${startTime}</div>`,
+              iconSize: [88, 22],
+              iconAnchor: [44, 11]
+            }),
+            zIndexOffset: 400
+          })
+            .addTo(this.layerGroup)
+            .bindPopup(`<div style="font-family:Inter,sans-serif;font-size:12px;">
+              <b>▶ Tracking Started (${this.escapeHtml(s.employee_name || '')})</b><br/>
+              <b>Time:</b> ${startTime}<br/>
+              <b>Location:</b> ${this.escapeHtml(startPt.address || `${startPt.latitude}, ${startPt.longitude}`)}
+            </div>`);
+        }
+
+        if (trail.length > 1) {
+          for (let i = 1; i < trail.length; i++) {
+            const prev = trail[i - 1];
+            const curr = trail[i];
+            const pLat = Number(prev.latitude), pLng = Number(prev.longitude);
+            const cLat = Number(curr.latitude), cLng = Number(curr.longitude);
+            if (!Number.isFinite(pLat) || !Number.isFinite(cLat)) continue;
+            const segOut = Boolean(curr.is_outside || prev.is_outside);
+
+            // White outer casing stroke so path stands out vividly on satellite map
+            L.polyline([[pLat, pLng], [cLat, cLng]], {
+              color: '#ffffff',
+              weight: segOut ? 8 : 7,
+              opacity: 0.82
+            }).addTo(this.layerGroup);
+
+            // Inner status-colored movement path
+            L.polyline([[pLat, pLng], [cLat, cLng]], {
               color: segOut ? '#dc2626' : '#16a34a',
-              weight: segOut ? 4.5 : 3.5,
-              opacity: 0.9,
-              dashArray: segOut ? '8 5' : undefined
-            }
-          ).addTo(this.layerGroup);
-          bounds.extend([curr.latitude, curr.longitude]);
+              weight: segOut ? 4.5 : 4,
+              opacity: 0.98,
+              dashArray: segOut ? '10 6' : undefined
+            }).addTo(this.layerGroup);
+
+            bounds.extend([cLat, cLng]);
+          }
+        }
+
+        // Clickable timestamped breadcrumb dots along the movement trail (skip tight <4m jitter)
+        let lastDotLat = -999, lastDotLng = -999;
+        for (let i = 1; i < trail.length - 1; i++) {
+          const pt = trail[i];
+          const lat = Number(pt.latitude), lng = Number(pt.longitude);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          const prevPt = trail[i - 1];
+          const statusChanged = Boolean(pt.is_outside) !== Boolean(prevPt.is_outside);
+          const movedEnough = Math.abs(lat - lastDotLat) > 0.00004 || Math.abs(lng - lastDotLng) > 0.00004;
+          if (!statusChanged && !movedEnough) continue;
+          lastDotLat = lat;
+          lastDotLng = lng;
+          const tm = pt.recorded_at ? new Date(pt.recorded_at).toLocaleTimeString('en-IN') : '';
+          L.circleMarker([lat, lng], {
+            radius: statusChanged ? 6 : 4.5,
+            color: '#ffffff',
+            weight: 1.5,
+            fillColor: pt.is_outside ? '#dc2626' : '#16a34a',
+            fillOpacity: 1
+          })
+            .addTo(this.layerGroup)
+            .bindPopup(`<div style="font-family:Inter,sans-serif;font-size:12px;">
+              <b>${pt.is_outside ? '🚨 OUTSIDE PATH' : '✅ INSIDE PATH'}</b><br/>
+              <b>Employee:</b> ${this.escapeHtml(s.employee_name || '')}<br/>
+              <b>Time:</b> ${tm}<br/>
+              <b>Distance:</b> ${Math.round(Number(pt.distance_from_area_m || 0))} m<br/>
+              <b>Location:</b> ${this.escapeHtml(pt.address || `${lat}, ${lng}`)}<br/>
+              <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" style="color:#2563eb;font-weight:700;">Open Google Maps ↗</a>
+            </div>`);
         }
       }
 
-      // 4. If OUTSIDE, draw a clear RED dashed deviation line from nearest assigned route to current position
-      if (isOutside && hasEmpPos && nearestCenter) {
+      // 4. If OUTSIDE or CHECKING, draw a clear dashed deviation line from nearest assigned route to current position
+      if ((isOutside || isChecking) && hasEmpPos && nearestCenter) {
         L.polyline([nearestCenter, [empLat, empLng]], {
-          color: '#dc2626',
+          color: isOutside ? '#dc2626' : '#d97706',
           weight: 3.5,
           dashArray: '8 6',
           opacity: 0.95
@@ -746,28 +990,32 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
         const pingTime = s.last_ping_at ? new Date(s.last_ping_at).toLocaleTimeString('en-IN') : 'Just now';
         const reasonLine = isOutside
           ? `<br/><b>Reason:</b> ${s.active_exit_reason ? this.escapeHtml(s.active_exit_reason) : '<span style="color:#dc2626;">Reason Pending</span>'}`
-          : '';
+          : (isChecking ? `<br/><b>Status Note:</b> <span style="color:#b45309;">Verifying exit from route...</span>` : '');
         const devWarn = s.device_changed
           ? `<br/><span style="color:#b45309;font-weight:700;">⚠️ Different Device Detected!</span>`
           : '';
+        const popupEmoji = isOutside ? '🚨' : (isChecking ? '⚠️' : '✅');
+        const popupStatusLabel = isOutside
+          ? 'OUTSIDE ASSIGNED ROUTE'
+          : (isChecking ? 'OUTSIDE (VERIFYING)' : 'INSIDE ASSIGNED ROUTE');
 
         L.marker([empLat, empLng], {
           icon: this.createEmployeeBadgeIcon(
             s.employee_name || 'Employee',
-            isOutside,
+            zoneState,
             Number(s.last_distance_m || 0),
             Boolean(s.device_changed),
             supColor.main
           ),
-          zIndexOffset: isOutside ? 1000 : 500
+          zIndexOffset: isOutside ? 1000 : (isChecking ? 900 : 500)
         })
           .addTo(this.layerGroup)
           .bindPopup(`
             <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.5;min-width:210px;">
               <div style="font-weight:800;font-size:13.5px;color:${mainColor};margin-bottom:4px;">
-                ${isOutside ? '🚨' : '✅'} ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})
+                ${popupEmoji} ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})
               </div>
-              <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${isOutside ? 'OUTSIDE ASSIGNED ROUTE' : 'INSIDE ASSIGNED ROUTE'}</span><br/>
+              <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${popupStatusLabel}</span><br/>
               <b>Supervisor:</b> ${this.escapeHtml(s.supervisor_name || 'Admin')}<br/>
               <b>Assigned Routes:</b> ${empRoutes.map((r) => this.escapeHtml(r.route_name)).join(', ') || 'Assigned Area'}<br/>
               <b>Distance:</b> ${Math.round(Number(s.last_distance_m || 0))} m<br/>

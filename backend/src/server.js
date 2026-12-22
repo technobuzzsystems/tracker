@@ -16,6 +16,12 @@ const db = require('./config/database');
 const port = process.env.PORT || 3000;
 const server = app.listen(port, () => {
   console.log(`App running on port ${port} in ${process.env.NODE_ENV} mode...`);
+  try {
+    const { startReportScheduler } = require('./modules/fieldOperations/reportScheduler');
+    startReportScheduler();
+  } catch (err) {
+    console.warn('[Server] Could not start IST report scheduler:', err.message);
+  }
 });
 
 const { Server } = require('socket.io');

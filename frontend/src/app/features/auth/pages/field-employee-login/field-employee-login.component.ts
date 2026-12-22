@@ -7,6 +7,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 
 import { AuthService } from '../../../../core/services/auth.service';
 import { FaceRecognitionService } from '../../../../core/services/face-recognition.service';
+import { environment } from '../../../../../environments/environment';
 
 @Component({
   selector: 'app-field-employee-login',
@@ -197,6 +198,9 @@ import { FaceRecognitionService } from '../../../../core/services/face-recogniti
               @if (showFaceCam()) {
                 <div style="margin-top:10px;border-radius:12px;overflow:hidden;border:2px solid #10b981;background:#0f172a;position:relative;">
                   <video id="fieldFaceLoginVideo" autoplay muted playsinline style="width:100%;max-height:220px;object-fit:cover;display:block;"></video>
+                  <button type="button" (click)="toggleLoginCamera()" style="position:absolute;top:8px;right:8px;border:none;background:rgba(15,23,42,0.85);color:#fff;padding:5px 10px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;">
+                    🔄 {{ loginFacingMode() === 'user' ? 'Back Cam' : 'Front Cam' }}
+                  </button>
                   <div style="padding:6px 10px;background:rgba(15,23,42,0.85);color:#e2e8f0;font-size:11.5px;text-align:center;">
                     {{ faceStatus() }}
                   </div>
@@ -443,6 +447,20 @@ export class FieldEmployeeLoginComponent {
   showFaceCam = signal(false);
   faceScanning = signal(false);
   faceStatus = signal('Starting camera...');
+  loginFacingMode = signal<'user' | 'environment'>('user');
+  private activeLoginStream: MediaStream | null = null;
+
+  async toggleLoginCamera(): Promise<void> {
+    const next = this.loginFacingMode() === 'user' ? 'environment' : 'user';
+    this.loginFacingMode.set(next);
+    const video = document.getElementById('fieldFaceLoginVideo') as HTMLVideoElement | null;
+    if (video && this.showFaceCam()) {
+      try {
+        this.activeLoginStream?.getTracks().forEach((t) => t.stop());
+        this.activeLoginStream = await this.faceService.startCamera(video, next);
+      } catch {}
+    }
+  }
 
   async startFaceLogin(): Promise<void> {
     this.errorMessage.set(null);
@@ -452,23 +470,40 @@ export class FieldEmployeeLoginComponent {
     let stream: MediaStream | null = null;
     try {
       await this.faceService.ensureModelsLoaded();
-      const video = document.getElementById('fieldFaceLoginVideo') as HTMLVideoElement | null;
-      if (!video) throw new Error('Camera element not ready.');
-      stream = await this.faceService.startCamera(video, 'user');
-      await new Promise((r) => setTimeout(r, 900));
+      let video: HTMLVideoElement | null = null;
+      for (let i = 0; i < 25; i++) {
+        video = document.getElementById('fieldFaceLoginVideo') as HTMLVideoElement | null;
+        if (video) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      if (!video) throw new Error('Camera preview could not initialize. Please try again.');
+      stream = await this.faceService.startCamera(video, this.loginFacingMode());
+      this.activeLoginStream = stream;
+      await new Promise((r) => setTimeout(r, 500));
 
-      this.faceStatus.set('Please blink your eyes...');
-      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.faceStatus.set(m));
+      this.faceStatus.set('Look straight & blink once...');
+      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.faceStatus.set(m), 10000);
       if (!blinked) {
-        throw new Error('Eye blink not detected. Please blink your eyes clearly in front of the camera.');
+        const snap = this.faceService.captureVideoSnapshot(video, 240, 180);
+        fetch(`${environment.apiBaseUrl}/work-area-tracking/field-login/face-log`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attemptType: 'face_login', status: 'liveness_failed', livenessVerified: false, photoData: snap, reason: 'Eye blink not detected during face login' })
+        }).catch(() => {});
+        throw new Error('Eye blink not detected. चांगल्या प्रकाशात समोर पाहून डोळे एकदा मिचकावा.');
       }
 
       this.faceStatus.set('Scanning your face...');
       const det = await this.faceService.extractFaceDescriptor(video);
       if (!det || !det.descriptor) {
+        const snap = this.faceService.captureVideoSnapshot(video, 240, 180);
+        fetch(`${environment.apiBaseUrl}/work-area-tracking/field-login/face-log`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attemptType: 'face_login', status: 'no_face', livenessVerified: true, photoData: snap, reason: 'No face detected after blink during face login' })
+        }).catch(() => {});
         throw new Error('No face detected. Please look directly at the camera.');
       }
       const descriptor: number[] = Array.from(det.descriptor as ArrayLike<number>);
+      const photoData = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
 
       this.faceStatus.set('Capturing GPS & logging in...');
       let coords: { latitude?: number; longitude?: number; accuracy?: number } = {};
@@ -479,7 +514,7 @@ export class FieldEmployeeLoginComponent {
         coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
       } catch {}
 
-      this.authService.fieldEmployeeFaceLogin({ descriptor, ...coords }).subscribe({
+      this.authService.fieldEmployeeFaceLogin({ descriptor, photoData, livenessVerified: true, ...coords }).subscribe({
         next: () => {
           stream?.getTracks().forEach((t) => t.stop());
           this.faceScanning.set(false);
@@ -490,7 +525,7 @@ export class FieldEmployeeLoginComponent {
           stream?.getTracks().forEach((t) => t.stop());
           this.faceScanning.set(false);
           this.showFaceCam.set(false);
-          this.errorMessage.set(err?.error?.message || err?.message || 'Your face is not registered yet.');
+          this.errorMessage.set(err?.userFriendly || err?.error?.message || err?.message || 'Your face is not registered yet.');
         }
       });
     } catch (err: any) {

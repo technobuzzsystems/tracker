@@ -15,6 +15,7 @@ import { Router } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { environment } from '../../../environments/environment';
 import * as L from 'leaflet';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
@@ -34,6 +35,8 @@ import {
   RouteMapPickerModalComponent,
   MapPickedLocation
 } from '../attendance/pages/work-area-tracking/route-map-picker-modal.component';
+import { FieldWorkflowPanelComponent } from './field-workflow-panel.component';
+import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.service';
 
 @Component({
   selector: 'app-field-employee-tracker',
@@ -45,7 +48,8 @@ import {
     MatIconModule,
     MatSnackBarModule,
     MatProgressSpinnerModule,
-    RouteMapPickerModalComponent
+    RouteMapPickerModalComponent,
+    FieldWorkflowPanelComponent
   ],
   template: `
     <div class="ft-shell">
@@ -78,6 +82,7 @@ import {
       </header>
 
       <main class="ft-main">
+        <app-field-workflow-panel #workflowPanel (breakChanged)="onBreakChanged($event)"></app-field-workflow-panel>
         @if (isLoading()) {
           <div class="ft-loading">
             <mat-spinner diameter="36"></mat-spinner>
@@ -88,12 +93,40 @@ import {
           <section class="ft-card hero-card"
             [class.hero-inside]="isTrackingActive() && activeSession()?.current_zone_status !== 'outside'"
             [class.hero-outside]="isTrackingActive() && activeSession()?.current_zone_status === 'outside'">
+            @if (empProfile() && empProfile()?.hasRegisteredFace === false) {
+              <div style="margin-bottom:12px;background:#fef3c7;border:1.5px solid #f59e0b;border-radius:12px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <div style="color:#92400e;font-size:0.84rem;line-height:1.4;">
+                  <strong>⚠️ तुमचा चेहरा अजून Register केलेला नाही (Face Not Registered)</strong><br />
+                  @if (empProfile()?.faceRequestStatus === 'pending') {
+                    <span>तुमची Face Registration request <b>Admin Approval</b> साठी प्रलंबित आहे.</span>
+                  } @else {
+                    <span>Punch-In करण्यासाठी आधी स्वतःचा चेहरा register करा किंवा Admin/Supervisor ला सांगा.</span>
+                  }
+                </div>
+                <button type="button" (click)="openFaceRegistrationRequest()" style="border:none;background:#d97706;color:#fff;padding:8px 14px;border-radius:10px;font-weight:800;font-size:0.8rem;cursor:pointer;white-space:nowrap;">
+                  {{ empProfile()?.faceRequestStatus === 'pending' ? 'View / Retake Face' : 'Request Face Registration' }}
+                </button>
+              </div>
+            }
+            @if (showPunchFaceCam()) {
+              <div style="margin-bottom:12px;border-radius:12px;overflow:hidden;border:2px solid #10b981;background:#0f172a;max-width:380px;width:100%;position:relative;">
+                <video id="trackerFacePunchVideo" autoplay muted playsinline style="width:100%;max-height:240px;object-fit:cover;display:block;"></video>
+                <button type="button" (click)="togglePunchCameraFacing()" style="position:absolute;top:8px;right:8px;border:none;background:rgba(15,23,42,0.8);color:#fff;padding:5px 10px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer;">
+                  🔄 {{ punchFacingMode() === 'user' ? 'Back Cam' : 'Front Cam' }}
+                </button>
+                <div style="padding:8px 10px;background:rgba(15,23,42,0.9);color:#e2e8f0;font-size:12px;text-align:center;font-weight:600;">
+                  {{ punchFaceStatus() }}
+                </div>
+              </div>
+            }
             <div class="hero-top">
               <div>
                 <span class="eyebrow">TODAY'S ATTENDANCE &amp; LIVE ROUTE TRACKING</span>
                 <h1>
-                  @if (isTrackingActive() && activeSession()?.current_zone_status === 'outside') {
+                  @if (isTrackingActive() && (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside')) {
                     🚨 Outside Assigned Route
+                  } @else if (isTrackingActive() && (activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location')) {
+                    ⚠️ Checking Location (Outside?)
                   } @else if (isTrackingActive()) {
                     ✅ Punched In &amp; Tracking Live
                   } @else if (attendance()?.hasPunchedOut) {
@@ -139,14 +172,6 @@ import {
                   <mat-icon>fingerprint</mat-icon>
                   <span>{{ isSubmitting() ? 'Capturing Face & GPS...' : 'Face Punch In & Start Live Tracking' }}</span>
                 </button>
-                @if (showPunchFaceCam()) {
-                  <div style="margin-top:10px;border-radius:12px;overflow:hidden;border:2px solid #10b981;background:#0f172a;max-width:340px;">
-                    <video id="trackerFacePunchVideo" autoplay muted playsinline style="width:100%;max-height:200px;object-fit:cover;display:block;"></video>
-                    <div style="padding:6px 10px;background:rgba(15,23,42,0.85);color:#e2e8f0;font-size:11.5px;text-align:center;">
-                      {{ punchFaceStatus() }}
-                    </div>
-                  </div>
-                }
               } @else if (!isTrackingActive() && !attendance()?.hasPunchedOut) {
                 <button type="button" class="btn-punch-in" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
                   <mat-icon>play_arrow</mat-icon>
@@ -159,7 +184,7 @@ import {
               } @else if (isTrackingActive()) {
                 <button type="button" class="btn-ping" [disabled]="isPinging()" (click)="sendLivePing(true)">
                   <mat-icon>my_location</mat-icon>
-                  <span>{{ isPinging() ? 'Updating GPS...' : 'Update GPS Now' }}</span>
+                  <span>{{ isPinging() ? 'Updating GPS...' : 'Update GPS Now (Auto: ' + autoGpsCountdown() + 's)' }}</span>
                 </button>
                 <button type="button" class="btn-shortcut-quick" (click)="openShortcutModal()">
                   <mat-icon>alt_route</mat-icon>
@@ -189,10 +214,15 @@ import {
               <div class="tele-strip">
                 <div class="tele-box">
                   <small>STATUS</small>
-                  <strong [class.txt-red]="activeSession()?.current_zone_status === 'outside'"
-                          [class.txt-green]="activeSession()?.current_zone_status !== 'outside'">
-                    {{ activeSession()?.current_zone_status === 'outside' ? 'OUTSIDE ROUTE' : 'INSIDE ROUTE' }}
+                  <strong [class.txt-red]="activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside'"
+                          [class.txt-amber]="activeSession()?.current_zone_status !== 'outside' && activeSession()?.gps_state !== 'outside' && (activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location')"
+                          [class.txt-green]="activeSession()?.current_zone_status !== 'outside' && activeSession()?.gps_state !== 'outside' && activeSession()?.current_zone_status !== 'checking' && activeSession()?.gps_state !== 'checking_location'">
+                    {{ (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside') ? 'OUTSIDE ROUTE' : ((activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location') ? 'CHECKING EXIT' : 'INSIDE ROUTE') }}
                   </strong>
+                </div>
+                <div class="tele-box">
+                  <small>AUTO GPS</small>
+                  <strong>{{ isPinging() ? 'Sending...' : ('Next in ' + autoGpsCountdown() + 's') }}</strong>
                 </div>
                 <div class="tele-box">
                   <small>DISTANCE</small>
@@ -541,6 +571,7 @@ import {
     .tele-box small { display: block; font-size: 0.65rem; font-weight: 800; color: #64748b; }
     .tele-box strong { font-size: 0.84rem; font-weight: 700; }
     .txt-green { color: #15803d; }
+    .txt-amber { color: #b45309; }
     .txt-red { color: #dc2626; }
 
     .reason-card.reason-urgent { border: 2px solid #f87171; background: #fff5f5; }
@@ -665,6 +696,8 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   lastGpsLat = signal<number | null>(null);
   lastGpsLng = signal<number | null>(null);
+  autoGpsCountdown = signal<number>(30);
+  Number = Number;
 
   isTrackingActive = computed(() => Boolean(this.activeSession() && this.activeSession().status === 'active'));
   currentUserName = computed(() => {
@@ -675,14 +708,28 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   private empMap: L.Map | null = null;
   private empLayerGroup: L.LayerGroup | null = null;
   private pingTimer: any;
+  private pingStartedAt = 0;
 
   private wakeLock: any = null;
   private geoWatchId: number | null = null;
   private nativeBgWatcherId: string | null = null;
   private lastNativePingAt = 0;
+  isOnBreak = signal(false);
+
+  onBreakChanged(onBreak: boolean): void {
+    this.isOnBreak.set(Boolean(onBreak));
+    if (onBreak) {
+      this.stopPingLoop();
+    } else if (this.isTrackingActive()) {
+      this.startPingLoop();
+      this.sendLivePing(false);
+    }
+  }
+
   private onVisibilityChange = () => {
-    if (document.visibilityState === 'visible' && this.isTrackingActive()) {
+    if (document.visibilityState === 'visible' && this.isTrackingActive() && !this.isOnBreak()) {
       this.acquireWakeLock();
+      this.startPingLoop();
       this.sendLivePing(false);
     }
   };
@@ -729,7 +776,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
             this.lastGpsLng.set(Number(res.data.activeSession.last_lng));
           }
 
-          if (this.isTrackingActive()) {
+          if (this.isTrackingActive() && !this.isOnBreak()) {
             this.startPingLoop();
           } else {
             this.stopPingLoop();
@@ -748,37 +795,109 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     });
   }
 
+  @ViewChild('workflowPanel') workflowPanelRef?: FieldWorkflowPanelComponent;
   showPunchFaceCam = signal(false);
   punchFaceStatus = signal('Starting camera...');
+  punchFacingMode = signal<'user' | 'environment'>('user');
+  private activePunchStream: MediaStream | null = null;
+
+  openFaceRegistrationRequest(): void {
+    this.workflowPanelRef?.openEnrollModal();
+  }
+
+  async togglePunchCameraFacing(): Promise<void> {
+    const next = this.punchFacingMode() === 'user' ? 'environment' : 'user';
+    this.punchFacingMode.set(next);
+    const video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
+    if (video && this.showPunchFaceCam()) {
+      try {
+        this.activePunchStream?.getTracks().forEach((t) => t.stop());
+        this.activePunchStream = await this.faceService.startCamera(video, next);
+      } catch {
+        this.snackBar.open('Could not switch camera on this device.', 'OK', { duration: 2500 });
+      }
+    }
+  }
 
   async punchInAndTrack(): Promise<void> {
+    // Immediately warn if employee's face is NOT registered yet — do NOT waste time asking to blink!
+    if (this.empProfile()?.hasRegisteredFace === false) {
+      const pending = this.empProfile()?.faceRequestStatus === 'pending';
+      this.snackBar.open(
+        pending
+          ? 'Your face registration is pending Admin approval. Please wait or ask Admin to approve.'
+          : 'तुमचा चेहरा अजून Register केलेला नाही! कृपया Request Face Registration करा किंवा Admin/Supervisor ला सांगा.',
+        'Register',
+        { duration: 6000 }
+      ).onAction().subscribe(() => this.openFaceRegistrationRequest());
+      return;
+    }
+
     this.isSubmitting.set(true);
     this.showPunchFaceCam.set(true);
     this.punchFaceStatus.set('Loading face models & camera...');
     let stream: MediaStream | null = null;
     try {
       await this.faceService.ensureModelsLoaded();
-      const video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
-      if (!video) throw new Error('Camera element not ready.');
-      stream = await this.faceService.startCamera(video, 'user');
-      await new Promise((r) => setTimeout(r, 900));
+      let video: HTMLVideoElement | null = null;
+      for (let i = 0; i < 25; i++) {
+        video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
+        if (video) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      if (!video) throw new Error('Camera preview could not initialize. Please tap again.');
+      stream = await this.faceService.startCamera(video, this.punchFacingMode());
+      this.activePunchStream = stream;
+      await new Promise((r) => setTimeout(r, 500));
 
-      this.punchFaceStatus.set('Please blink your eyes...');
-      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.punchFaceStatus.set(m));
+      this.punchFaceStatus.set('Look straight & blink once...');
+      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.punchFaceStatus.set(m), 10000);
       if (!blinked) {
-        throw new Error('Eye blink not detected. Please blink your eyes clearly in front of the camera.');
+        const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
+        const token = this.authService.getToken();
+        fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({
+            attemptType: 'self_punch_in',
+            status: 'liveness_failed',
+            livenessVerified: false,
+            photoData: failPhoto,
+            deviceId: this.currentDevice.deviceId,
+            deviceName: this.currentDevice.deviceName,
+            reason: 'Face / blink not clearly detected during punch-in'
+          })
+        }).catch(() => {});
+        throw new Error('Face not detected clearly. चांगल्या प्रकाशात समोर पाहून एकदा डोळे मिचकावा.');
       }
 
-      this.punchFaceStatus.set('Scanning your face...');
+      this.punchFaceStatus.set('Verifying face...');
       const det = await this.faceService.extractFaceDescriptor(video);
       if (!det || !det.descriptor) {
+        const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
+        const token = this.authService.getToken();
+        fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({
+            attemptType: 'self_punch_in',
+            status: 'no_face',
+            livenessVerified: true,
+            photoData: failPhoto,
+            deviceId: this.currentDevice.deviceId,
+            deviceName: this.currentDevice.deviceName,
+            reason: 'No face detected after liveness check during punch-in'
+          })
+        }).catch(() => {});
         throw new Error('No face detected. Please look directly at the camera.');
       }
       const faceDescriptor: number[] = Array.from(det.descriptor as ArrayLike<number>);
+      const facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
       stream.getTracks().forEach((t) => t.stop());
+      this.activePunchStream = null;
       this.showPunchFaceCam.set(false);
 
-      const pos = await this.faceService.getCurrentPosition(true);
+      const pos = await this.getGpsWithFallback(true);
       this.lastGpsLat.set(pos.latitude);
       this.lastGpsLng.set(pos.longitude);
 
@@ -790,6 +909,8 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
           accuracy: pos.accuracy,
           address: pos.address,
           faceDescriptor,
+          facePhoto,
+          livenessVerified: true,
           deviceId: this.currentDevice.deviceId,
           deviceName: this.currentDevice.deviceName,
           devicePlatform: this.currentDevice.devicePlatform,
@@ -798,12 +919,12 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
         .subscribe({
           next: (res) => {
             this.isSubmitting.set(false);
-            this.snackBar.open(res?.message || 'Face Verified, Punched In & Live Tracking Started!', 'OK', { duration: 3500 });
+            this.snackBar.open(res?.message || 'Face Verified, Punched In & Live Tracking Started!', 'OK', { duration: 4000 });
             this.loadStatus();
           },
           error: (err) => {
             this.isSubmitting.set(false);
-            this.snackBar.open(err?.error?.message || 'Failed to Punch In & Start Tracking.', 'OK', { duration: 4000 });
+            this.snackBar.open(err?.error?.message || 'Failed to Punch In & Start Tracking.', 'OK', { duration: 5000 });
           }
         });
     } catch (e: any) {
@@ -864,11 +985,30 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   private startPingLoop(): void {
     this.acquireWakeLock();
     if (!this.pingTimer) {
+      this.autoGpsCountdown.set(30);
+      // Send an initial fresh GPS update shortly after tracking starts/resumes
+      const lastPingMs = this.activeSession()?.last_ping_at
+        ? new Date(this.activeSession().last_ping_at).getTime()
+        : 0;
+      if (!lastPingMs || Date.now() - lastPingMs > 20000) {
+        setTimeout(() => {
+          if (this.isTrackingActive()) {
+            this.sendLivePing(false);
+          }
+        }, 1500);
+      }
+
+      // 1-second tick driving an automatic fresh GPS ping every 30 seconds (pauses ONLY on break or punch-out!)
       this.pingTimer = setInterval(() => {
-        if (this.isTrackingActive()) {
+        if (!this.isTrackingActive() || this.isOnBreak()) return;
+        const next = this.autoGpsCountdown() - 1;
+        if (next <= 0) {
+          this.autoGpsCountdown.set(30);
           this.sendLivePing(false);
+        } else {
+          this.autoGpsCountdown.set(next);
         }
-      }, 15000);
+      }, 1000);
     }
     if (Capacitor.isNativePlatform() && !this.nativeBgWatcherId) {
       BackgroundGeolocation.addWatcher(
@@ -957,6 +1097,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
+    this.autoGpsCountdown.set(30);
     if (this.geoWatchId !== null && 'geolocation' in navigator) {
       try {
         navigator.geolocation.clearWatch(this.geoWatchId);
@@ -968,11 +1109,38 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     this.releaseWakeLock();
   }
 
+  private getGpsWithFallback(forceRefresh: boolean): Promise<{ latitude: number; longitude: number; accuracy: number; address?: string }> {
+    return this.faceService.getCurrentPosition(forceRefresh).catch(() => {
+      return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) {
+          reject(new Error('Geolocation unavailable'));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            resolve({
+              latitude: Number(pos.coords.latitude.toFixed(6)),
+              longitude: Number(pos.coords.longitude.toFixed(6)),
+              accuracy: Math.round(pos.coords.accuracy || 50)
+            });
+          },
+          (err) => reject(err),
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 10000 }
+        );
+      });
+    });
+  }
+
   async sendLivePing(manual = false): Promise<void> {
-    if (!this.isTrackingActive() || this.isPinging()) return;
+    if (!this.isTrackingActive()) return;
+    // Safety reset: never let a stalled GPS or HTTP call block future 30s auto-pings forever
+    if (this.isPinging() && Date.now() - this.pingStartedAt < 15000) return;
+
     this.isPinging.set(true);
+    this.pingStartedAt = Date.now();
+    this.autoGpsCountdown.set(30);
     try {
-      const pos = await this.faceService.getCurrentPosition(manual);
+      const pos = await this.getGpsWithFallback(true);
       this.lastGpsLat.set(pos.latitude);
       this.lastGpsLng.set(pos.longitude);
 
@@ -988,6 +1156,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
         .subscribe({
           next: (res) => {
             this.isPinging.set(false);
+            this.autoGpsCountdown.set(30);
             this.flushOfflinePings();
             if (res?.success && res.data?.session) {
               this.activeSession.set(res.data.session);
@@ -1015,24 +1184,14 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     }
   }
 
+  private offlineQueue = inject(OfflineGpsQueueService);
+
   private queueOfflinePing(ping: any): void {
-    try {
-      const q = JSON.parse(localStorage.getItem('wat_offline_pings') || '[]');
-      q.push(ping);
-      if (q.length > 50) q.shift();
-      localStorage.setItem('wat_offline_pings', JSON.stringify(q));
-    } catch {}
+    this.offlineQueue.enqueue({ ...ping, recordedAt: new Date().toISOString() });
   }
 
   private flushOfflinePings(): void {
-    try {
-      const q: any[] = JSON.parse(localStorage.getItem('wat_offline_pings') || '[]');
-      if (q.length === 0) return;
-      localStorage.removeItem('wat_offline_pings');
-      for (const p of q) {
-        this.trackingService.recordPing(p).subscribe({ error: () => {} });
-      }
-    } catch {}
+    this.offlineQueue.flush();
   }
 
   submitOutsideReason(): void {

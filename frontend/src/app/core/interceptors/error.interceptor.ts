@@ -34,15 +34,20 @@ export const errorInterceptor: HttpInterceptorFn = (
 
   return next(req).pipe(
     catchError((error: HttpErrorResponse) => {
-      // Skip global 401 handling for the session-restore endpoint.
-      // AuthService.checkInitialAuthState() handles this directly to avoid conflicts.
-      const isSessionRestoreRequest = req.url.includes('/auth/me');
+      // Skip global 401 logout for session-restore and face/login verification endpoints
+      // (a failed face scan or wrong credential must show an error, NOT force-logout an active user!)
+      const skipLogout401 =
+        req.url.includes('/auth/me') ||
+        req.url.includes('/punch-in-track') ||
+        req.url.includes('/field-login') ||
+        req.url.includes('/face-enrollments') ||
+        req.url.includes('/face-attendance') ||
+        req.url.includes('/supervisor/scan-') ||
+        req.url.includes('/face-log');
 
       switch (error.status) {
         case 401:
-          if (!isSessionRestoreRequest) {
-            // Token is invalid or expired — clear session and redirect to login
-            // TODO: Show a "Session expired" toast notification
+          if (!skipLogout401) {
             console.warn('[ErrorInterceptor] 401 Unauthorized — clearing session and redirecting to login.');
             authService.logout();
           }

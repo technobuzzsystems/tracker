@@ -24,8 +24,8 @@ import { RealTimeService } from '../../../core/services/real-time';
         <div class="tp-brand">
           <div class="tp-brand-ico"><mat-icon>share_location</mat-icon></div>
           <div>
-            <strong>Tracker Portal</strong>
-            <small>Routes &amp; Rides Admin</small>
+            <strong>Siddhivinayak Group</strong>
+            <small>Field Operations Portal</small>
           </div>
           <button type="button" class="mob-close" (click)="mobileMenuOpen.set(false)">
             <mat-icon>close</mat-icon>
@@ -33,6 +33,18 @@ import { RealTimeService } from '../../../core/services/real-time';
         </div>
 
         <nav class="tp-nav">
+          <a routerLink="/tracker/operations" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>hub</mat-icon>
+            <span>Operations Center</span>
+          </a>
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'attendance' }" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>photo_camera</mat-icon>
+            <span>Attendance &amp; Photos</span>
+          </a>
+          <a routerLink="/tracker/operations" [queryParams]="{ tab: 'staff' }" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>person_add</mat-icon>
+            <span>Add Employee / Staff</span>
+          </a>
           <a routerLink="/tracker/dashboard" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
             <mat-icon>dashboard</mat-icon>
             <span>Tracking Dashboard</span>
@@ -204,7 +216,7 @@ import { RealTimeService } from '../../../core/services/real-time';
     .top-logout-btn:hover { background: #fef2f2; border-color: #fecaca; }
     .top-logout-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
 
-    .tp-content { flex: 1; padding: 20px 24px; max-width: 1440px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+    .tp-content { flex: 1; padding: 20px 24px 90px; max-width: 1440px; width: 100%; margin: 0 auto; box-sizing: border-box; }
 
     @media (max-width: 960px) {
       .mob-menu-btn { display: inline-flex; }

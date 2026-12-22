@@ -15,6 +15,10 @@ const MANAGEMENT_ROLES = [
   'BRANCH_ADMIN',
   'SUPERVISOR',
   'BRANCH_SUPERVISOR',
+  'INDEPENDENT_REVIEWER',
+  'INSPECTOR',
+  'TRACKER_ADMIN',
+  'TRACKING_ADMIN',
   'ADMIN',
   'HR',
 ];
@@ -28,6 +32,12 @@ const isBranchAdmin = (role) => ['BRANCH_ADMIN', 'SUPERVISOR', 'BRANCH_SUPERVISO
 const isCompanyAdmin = (role) => ['COMPANY_ADMIN', 'ADMIN', 'HR'].includes(normalizeRole(role));
 
 const isTrackerAdmin = (role) => ['TRACKER_ADMIN', 'TRACKING_ADMIN'].includes(normalizeRole(role));
+
+const isIndependentReviewer = (role) =>
+  ['INDEPENDENT_REVIEWER', 'SUPER_ADMIN', 'SUPERADMIN', 'ADMIN', 'COMPANY_ADMIN', 'TRACKER_ADMIN', 'TRACKING_ADMIN'].includes(normalizeRole(role));
+
+const isInspector = (role) =>
+  ['INSPECTOR', 'SUPER_ADMIN', 'SUPERADMIN', 'ADMIN', 'COMPANY_ADMIN', 'TRACKER_ADMIN', 'TRACKING_ADMIN'].includes(normalizeRole(role));
 
 /**
  * Build a consistent user context object from req.user
@@ -55,6 +65,8 @@ module.exports = {
   isBranchAdmin,
   isCompanyAdmin,
   isTrackerAdmin,
+  isIndependentReviewer,
+  isInspector,
   buildUserCtx,
   MANAGEMENT_ROLES,
 };

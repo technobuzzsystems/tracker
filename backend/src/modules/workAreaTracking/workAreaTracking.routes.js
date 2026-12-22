@@ -17,15 +17,19 @@ router.post('/field-login/request-otp', controller.requestFieldLoginOtp);
 router.post('/field-login/verify-otp', controller.verifyFieldLoginOtp);
 router.post('/field-login/firebase-verify', controller.verifyFirebaseFieldLogin);
 router.post('/field-login/face', controller.fieldEmployeeFaceLogin);
+router.post('/field-login/face-log', controller.recordClientFaceLog);
 
 router.use(authMiddleware.protect);
 
 // ─── ESS / Field Employee Routes (All authenticated employees) ──────────────
+router.post('/field-logout', controller.fieldEmployeeLogout);
+router.post('/face-log', controller.recordClientFaceLog);
 router.get('/my-status', controller.getMyStatus);
 router.post('/punch-in-track', controller.punchInAndStartTracking);
 router.post('/punch-out-stop', controller.stopTrackingAndPunchOut);
 router.post('/start', controller.startTracking);
 router.post('/ping', controller.recordPing);
+router.post('/pings/batch', controller.batchSyncPings);
 router.post('/reason', controller.submitReason);
 router.post('/stop', controller.stopTracking);
 router.post('/rides/start', controller.startRide);

@@ -915,7 +915,7 @@ export class EssWorkAreaTrackingComponent implements OnInit, OnDestroy {
     this.clearPingTimer();
     this.pingTimer = setInterval(() => {
       this.sendManualPing(true);
-    }, 60000); // Every 60 seconds while active
+    }, 30000); // Every 30 seconds while active
   }
 
   private clearPingTimer(): void {

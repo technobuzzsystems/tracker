@@ -1,4 +1,4 @@
-import { Component, OnInit, DestroyRef, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatIconModule } from '@angular/material/icon';
@@ -19,6 +19,14 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
           <p>Real-time employee tracking • Green = Inside Assigned Route • Red = Outside Assigned Route</p>
         </div>
         <div class="tl-actions">
+          <button
+            type="button"
+            class="btn-ref"
+            (click)="toggleAutoRefresh()"
+            [title]="autoRefreshEnabled() ? 'Click to pause auto-refresh' : 'Click to resume auto-refresh'">
+            <mat-icon>{{ autoRefreshEnabled() ? 'sync' : 'pause_circle' }}</mat-icon>
+            {{ autoRefreshEnabled() ? 'Auto: ' + countdown() + 's' : 'Paused' }}
+          </button>
           <button type="button" class="btn-map" (click)="openMap('ALL')">
             <mat-icon>map</mat-icon> See Live on Full Map
           </button>
@@ -56,7 +64,7 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
               </thead>
               <tbody>
                 @for (s of sessions(); track s.id) {
-                  <tr [class.row-alert]="s.current_zone_status === 'outside' || s.device_changed">
+                  <tr [class.row-alert]="s.current_zone_status === 'outside' || s.current_zone_status === 'checking' || s.gps_state === 'checking_location' || s.device_changed">
                     <td>
                       <strong>{{ s.employee_name }}</strong>
                       <small class="d-block text-muted">{{ s.employee_code }} • {{ s.branch_name || 'Main' }}</small>
@@ -67,8 +75,8 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
                       </span>
                     </td>
                     <td>
-                      <span class="zone-chip" [class.chip-out]="s.current_zone_status === 'outside'" [class.chip-in]="s.current_zone_status !== 'outside'">
-                        {{ s.current_zone_status === 'outside' ? '🚨 OUTSIDE' : '✅ INSIDE' }}
+                      <span class="zone-chip" [class.chip-out]="s.current_zone_status === 'outside' || s.gps_state === 'outside'" [class.chip-warn]="s.current_zone_status !== 'outside' && s.gps_state !== 'outside' && (s.current_zone_status === 'checking' || s.gps_state === 'checking_location')" [class.chip-in]="s.current_zone_status !== 'outside' && s.gps_state !== 'outside' && s.current_zone_status !== 'checking' && s.gps_state !== 'checking_location'">
+                        {{ (s.current_zone_status === 'outside' || s.gps_state === 'outside') ? '🚨 OUTSIDE' : ((s.current_zone_status === 'checking' || s.gps_state === 'checking_location') ? '⚠️ CHECKING' : '✅ INSIDE') }}
                       </span>
                     </td>
                     <td><strong>{{ s.last_distance_m ?? 0 }} m</strong></td>
@@ -88,11 +96,11 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
                       }
                     </td>
                     <td>
-                      @if (s.current_zone_status === 'outside') {
+                      @if (s.current_zone_status === 'outside' || s.gps_state === 'outside' || s.current_zone_status === 'checking' || s.gps_state === 'checking_location') {
                         @if (s.active_exit_reason) {
                           <span class="reason-pill">{{ s.active_exit_reason }}</span>
                         } @else {
-                          <span class="pending-pill">Reason Pending</span>
+                          <span class="pending-pill">{{ (s.current_zone_status === 'outside' || s.gps_state === 'outside') ? 'Reason Pending' : 'Verifying Exit' }}</span>
                         }
                       } @else {
                         <span class="text-muted">—</span>
@@ -157,6 +165,7 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
     .route-pill { background: #eef2ff; color: #4338ca; padding: 3px 9px; border-radius: 8px; font-weight: 700; font-size: 0.77rem; }
     .zone-chip { padding: 4px 10px; border-radius: 12px; font-size: 0.73rem; font-weight: 800; white-space: nowrap; }
     .chip-in { background: #dcfce7; color: #15803d; }
+    .chip-warn { background: #fef3c7; color: #b45309; }
     .chip-out { background: #fee2e2; color: #b91c1c; }
     .map-link { color: #2563eb; text-decoration: none; font-weight: 600; font-size: 0.8rem; }
     .dev-txt { font-size: 0.79rem; color: #334155; }
@@ -171,7 +180,7 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
     .btn-row-live mat-icon { font-size: 15px; width: 15px; height: 15px; }
   `]
 })
-export class TrackerLiveMapPageComponent implements OnInit {
+export class TrackerLiveMapPageComponent implements OnInit, OnDestroy {
   private trackingService = inject(WorkAreaTrackingService);
   private realTime = inject(RealTimeService);
   private destroyRef = inject(DestroyRef);
@@ -180,15 +189,46 @@ export class TrackerLiveMapPageComponent implements OnInit {
   routes = signal<AssignedWorkAreaRoute[]>([]);
   showMap = signal(false);
   mapEmpId = signal('ALL');
+  autoRefreshEnabled = signal(true);
+  countdown = signal(30);
+  Number = Number;
+  private tickTimer: any = null;
 
   ngOnInit(): void {
     this.loadAll();
     this.realTime.onWorkAreaAlert()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.loadAll());
+
+    // Auto-refresh live map & active positions every 30 seconds
+    this.tickTimer = setInterval(() => {
+      if (!this.autoRefreshEnabled()) return;
+      const next = this.countdown() - 1;
+      if (next <= 0) {
+        this.countdown.set(30);
+        this.loadAll();
+      } else {
+        this.countdown.set(next);
+      }
+    }, 1000);
+  }
+
+  ngOnDestroy(): void {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+  }
+
+  toggleAutoRefresh(): void {
+    this.autoRefreshEnabled.update((v) => !v);
+    if (this.autoRefreshEnabled()) {
+      this.countdown.set(30);
+    }
   }
 
   loadAll(): void {
+    this.countdown.set(30);
     this.trackingService.getLiveMonitor().subscribe({
       next: (res) => {
         if (res?.success && res.data) {

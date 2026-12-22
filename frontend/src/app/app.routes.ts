@@ -34,7 +34,7 @@ export const routes: Routes = [
         m => m.TrackerPortalLayoutComponent
       ),
     canActivate: [authGuard, roleGuard],
-    data: { roles: ['SUPER_ADMIN', 'COMPANY_ADMIN', 'BRANCH_ADMIN', 'ADMIN', 'HR', 'TRACKER_ADMIN', 'TRACKING_ADMIN', 'Tracker Admin'] },
+    data: { roles: ['SUPER_ADMIN', 'COMPANY_ADMIN', 'BRANCH_ADMIN', 'ADMIN', 'HR', 'TRACKER_ADMIN', 'TRACKING_ADMIN', 'Tracker Admin', 'SUPERVISOR', 'Supervisor', 'INDEPENDENT_REVIEWER', 'Independent Reviewer', 'INSPECTOR', 'Inspector'] },
     loadChildren: () =>
       import('./features/tracker-portal/tracker-portal.routes').then(m => m.trackerPortalRoutes)
   },

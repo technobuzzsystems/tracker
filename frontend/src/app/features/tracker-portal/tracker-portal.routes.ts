@@ -7,6 +7,12 @@ export const trackerPortalRoutes: Routes = [
     pathMatch: 'full'
   },
   {
+    path: 'operations',
+    loadComponent: () =>
+      import('./pages/tracker-operations-page.component').then((m) => m.TrackerOperationsPageComponent),
+    title: 'Operations Control Center – Siddhivinayak Group'
+  },
+  {
     path: 'dashboard',
     loadComponent: () =>
       import('./pages/tracker-dashboard.component').then((m) => m.TrackerDashboardComponent),

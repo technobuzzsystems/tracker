@@ -3,6 +3,9 @@ export enum Roles {
   COMPANY_ADMIN = 'COMPANY_ADMIN',
   BRANCH_ADMIN = 'BRANCH_ADMIN',
   TRACKER_ADMIN = 'TRACKER_ADMIN',
+  SUPERVISOR = 'SUPERVISOR',
+  INDEPENDENT_REVIEWER = 'INDEPENDENT_REVIEWER',
+  INSPECTOR = 'INSPECTOR',
   ADMIN = 'ADMIN',
   HR = 'HR',
   EMPLOYEE = 'EMPLOYEE',
@@ -21,6 +24,10 @@ export const MANAGEMENT_ROLES = [
   Roles.SUPER_ADMIN,
   Roles.COMPANY_ADMIN,
   Roles.BRANCH_ADMIN,
+  Roles.SUPERVISOR,
+  Roles.INDEPENDENT_REVIEWER,
+  Roles.INSPECTOR,
+  Roles.TRACKER_ADMIN,
   Roles.ADMIN,
   Roles.HR,
   'SUPERADMIN',
@@ -32,7 +39,18 @@ export function isManagementRole(role: string | null | undefined): boolean {
 
 export function isTrackerAdminRole(role: string | null | undefined): boolean {
   const n = normalizeRole(role);
-  return n === Roles.TRACKER_ADMIN || n === 'TRACKING_ADMIN';
+  return (
+    n === Roles.TRACKER_ADMIN ||
+    n === 'TRACKING_ADMIN' ||
+    n === Roles.SUPER_ADMIN ||
+    n === Roles.COMPANY_ADMIN ||
+    n === Roles.BRANCH_ADMIN ||
+    n === Roles.SUPERVISOR ||
+    n === Roles.INDEPENDENT_REVIEWER ||
+    n === Roles.INSPECTOR ||
+    n === Roles.ADMIN ||
+    n === Roles.HR
+  );
 }
 
 export function isSuperAdminRole(role: string | null | undefined): boolean {
