@@ -10,18 +10,21 @@ import {
   ElementRef,
   ViewChild,
   signal,
-  computed
+  computed,
+  inject
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import * as L from 'leaflet';
-import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service';
+import { AssignedWorkAreaRoute, WorkAreaTrackingService } from '../../services/work-area-tracking.service';
+import { EmployeeOverviewModalComponent } from '../../../tracker-portal/components/employee-overview-modal.component';
 
 @Component({
   selector: 'app-live-route-map-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatIconModule],
+  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent],
   template: `
     <div class="live-map-backdrop" (click)="close.emit()">
       <div class="live-map-modal" (click)="$event.stopPropagation()">
@@ -145,7 +148,10 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
             <div class="lm-side-card lm-detail-card">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">
                 <div>
-                  <div style="font-weight:800;font-size:14px;">{{ sel.employee_name }}</div>
+                  <button type="button" (click)="openEmpProfile(sel.employee_id)"
+                          style="border:none;background:transparent;padding:0;margin:0;text-align:left;cursor:pointer;font-weight:800;font-size:14px;color:#0f172a;text-decoration:underline;text-decoration-color:#94a3b8;">
+                    {{ sel.employee_name }} ↗
+                  </button>
                   <div style="color:#64748b;font-size:11px;">{{ sel.employee_code }} • Sup: <b>{{ sel.supervisor_name || 'Admin' }}</b></div>
                 </div>
                 <button type="button" (click)="selectEmployee('ALL')" style="border:none;background:#f1f5f9;border-radius:6px;padding:2px 7px;cursor:pointer;font-weight:700;color:#475569;">← All</button>
@@ -170,6 +176,10 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
                 <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
                   <div style="font-size:11px;color:#991b1b;font-weight:700;">⏱️ Time Outside: {{ formatOutsideDuration(sel) }}</div>
                   <div style="font-size:11px;color:#7f1d1d;margin-top:2px;">Reason: <b>{{ sel.active_exit_reason || 'Reason Pending' }}</b></div>
+                  <button type="button" [disabled]="assigningPath()" (click)="assignCurrentPath(sel)"
+                          style="margin-top:8px;width:100%;border:none;background:linear-gradient(135deg,#16a34a,#059669);color:#fff;padding:7px 10px;border-radius:8px;font-size:11.5px;font-weight:800;cursor:pointer;">
+                    {{ assigningPath() ? 'Assigning Path...' : '✅ Assign This Path (Make Inside)' }}
+                  </button>
                 </div>
               }
 
@@ -318,6 +328,13 @@ import { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service
         </div>
       </div>
     </div>
+    @if (profileEmployeeId()) {
+      <app-employee-overview-modal
+        [employeeId]="profileEmployeeId()!"
+        (close)="profileEmployeeId.set(null)"
+        (changed)="refreshRequested.emit()">
+      </app-employee-overview-modal>
+    }
   `,
   styles: [`
     .live-map-backdrop {
@@ -502,6 +519,9 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     if (changes['initialEmployeeId'] && this.initialEmployeeId) {
       this.selectedEmployeeId.set(this.initialEmployeeId);
     }
+    if (changes['sessions']) {
+      this.lastRefreshedAt.set(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    }
     if (this.map && this.layerGroup) {
       this.renderMapLayers(!this.hasFittedOnce);
     }
@@ -518,8 +538,39 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     }
   }
 
+  private trackingService = inject(WorkAreaTrackingService);
+  private snackBar = inject(MatSnackBar);
+
   zoneFilter = signal<'ALL' | 'INSIDE' | 'OUTSIDE' | 'OFFLINE'>('ALL');
   mobileListOpen = signal(false);
+  profileEmployeeId = signal<string | null>(null);
+  assigningPath = signal(false);
+
+  openEmpProfile(empId: string | null | undefined): void {
+    if (!empId) return;
+    this.profileEmployeeId.set(empId);
+  }
+
+  assignCurrentPath(sel: any): void {
+    if (!sel?.id || this.assigningPath()) return;
+    const pts = Array.isArray(sel.live_trail) ? sel.live_trail.length : 0;
+    const ok = confirm(
+      `Assign ${sel.employee_name}'s current walked path (${pts} GPS pts) as their official route for today?\n\nThey will immediately turn INSIDE ROUTE with all inside properties.`
+    );
+    if (!ok) return;
+    this.assigningPath.set(true);
+    this.trackingService.assignCurrentPathAsRoute(sel.id, { radiusM: 120 }).subscribe({
+      next: (r) => {
+        this.assigningPath.set(false);
+        this.snackBar.open(r?.message || 'Current path assigned! Employee is now INSIDE.', 'OK', { duration: 5000 });
+        this.refreshRequested.emit();
+      },
+      error: (e) => {
+        this.assigningPath.set(false);
+        this.snackBar.open(e?.error?.message || 'Failed to assign current path.', 'OK', { duration: 4000 });
+      }
+    });
+  }
   empSearch = '';
   listPage = signal(1);
   readonly listPageSize = 25;
@@ -959,7 +1010,8 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
             <strong style="color:${mainColor};font-size:13px;">${this.escapeHtml(rt.route_name)}</strong><br/>
             <b>Employee:</b> ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})<br/>
             <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${isOutside ? '🚨 OUTSIDE ROUTE' : (isChecking ? '⚠️ OUTSIDE (VERIFYING)' : '✅ INSIDE ROUTE')}</span><br/>
-            <b>Allowed Radius:</b> ${rad}m
+            <b>Allowed Radius:</b> ${rad}m<br/>
+            <b>Rule:</b> ${rt.coverage_mode === 'inside_route' ? '<span style="color:#059669;font-weight:700;">◉ Inside Route (Circle + sub-routes)</span>' : (rt.is_included_sub_route ? '<span style="color:#0284c7;font-weight:700;">↳ Sub-route inside circle</span>' : '<span style="color:#334155;font-weight:700;">● On Route (Exact only)</span>')}
           </div>
         `);
 
@@ -1167,6 +1219,18 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
           ? 'OUTSIDE ASSIGNED ROUTE'
           : (isChecking ? 'OUTSIDE (VERIFYING)' : 'INSIDE ASSIGNED ROUTE');
 
+        const tooltipPhoto = s.check_in_photo || s.registered_face_photo || '';
+        const tooltipAvatarHtml = tooltipPhoto
+          ? `<img src="${tooltipPhoto}" alt="" style="width:42px;height:42px;border-radius:50%;object-fit:cover;object-position:center top;border:2px solid ${mainColor};flex-shrink:0;" />`
+          : '';
+        const tooltipHtml = `<div style="display:flex;align-items:center;gap:8px;font-family:Inter,sans-serif;padding:2px 1px;">
+          ${tooltipAvatarHtml}
+          <div style="line-height:1.25;">
+            <div style="font-weight:800;font-size:12.5px;color:#0f172a;">${popupEmoji} ${this.escapeHtml(s.employee_name)}</div>
+            <div style="font-size:11px;font-weight:700;color:${mainColor};">${popupStatusLabel} • ${Math.round(Number(s.last_distance_m || 0))}m</div>
+          </div>
+        </div>`;
+
         const marker = L.marker([plotLat, plotLng], {
           icon: this.createEmployeeBadgeIcon(
             s.employee_name || 'Employee',
@@ -1179,8 +1243,8 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
           zIndexOffset: isOutside ? 1000 + idx : (isChecking ? 900 + idx : 500 + idx)
         })
           .addTo(this.layerGroup)
-          .bindTooltip(`${popupEmoji} ${s.employee_name} (${Math.round(Number(s.last_distance_m || 0))}m)`, {
-            direction: 'top', offset: [0, -40]
+          .bindTooltip(tooltipHtml, {
+            direction: 'top', offset: [0, -42], opacity: 0.98
           })
           .bindPopup(`
             <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.5;min-width:210px;">

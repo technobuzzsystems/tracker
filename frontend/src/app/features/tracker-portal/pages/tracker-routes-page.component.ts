@@ -103,6 +103,30 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
                   </div>
                 </div>
 
+                <div class="form-group">
+                  <label>Coverage Mode (Route Rule) *</label>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <button type="button"
+                            (click)="draft.coverageMode = 'on_route'"
+                            style="text-align:left;border-radius:10px;padding:9px 10px;cursor:pointer;font-size:12px;transition:all .15s;"
+                            [style.border]="draft.coverageMode === 'on_route' ? '2px solid #0f172a' : '1px solid #cbd5e1'"
+                            [style.background]="draft.coverageMode === 'on_route' ? '#f1f5f9' : '#fff'">
+                      <div style="font-weight:800;color:#0f172a;">● On Route (Exact)</div>
+                      <small style="color:#64748b;display:block;margin-top:2px;line-height:1.25;">Only this exact route / drawn path. Another route = OUTSIDE.</small>
+                    </button>
+                    <button type="button"
+                            (click)="draft.coverageMode = 'inside_route'"
+                            [disabled]="draft.routeType === 'path'"
+                            style="text-align:left;border-radius:10px;padding:9px 10px;cursor:pointer;font-size:12px;transition:all .15s;"
+                            [style.opacity]="draft.routeType === 'path' ? '0.5' : '1'"
+                            [style.border]="draft.coverageMode === 'inside_route' ? '2px solid #059669' : '1px solid #cbd5e1'"
+                            [style.background]="draft.coverageMode === 'inside_route' ? '#ecfdf5' : '#fff'">
+                      <div style="font-weight:800;color:#065f46;">◉ Inside Route (Circle)</div>
+                      <small style="color:#047857;display:block;margin-top:2px;line-height:1.25;">Circle + ALL smaller routes inside it are auto-assigned!</small>
+                    </button>
+                  </div>
+                </div>
+
                 <div class="loc-btn-row">
                   <button type="button" class="btn-pick-map" (click)="openRouteMapPicker(rIdx)">
                     <mat-icon>gesture</mat-icon>
@@ -217,6 +241,13 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
                             <span class="drawn-chip">✍️ Drawn Route ({{ rt.path_points.length }} pts • ±{{ rt.radius_m }}m)</span>
                           } @else {
                             <span class="rad-chip">{{ rt.radius_m }}m</span>
+                          }
+                          @if (rt.coverage_mode === 'inside_route') {
+                            <span class="wp-chip" style="background:#dcfce7;color:#166534;border:1px solid #86efac;">
+                              ◉ INSIDE ROUTE{{ rt.included_sub_routes_count ? ' (+' + rt.included_sub_routes_count + ' sub)' : '' }}
+                            </span>
+                          } @else {
+                            <span class="wp-chip" style="background:#e2e8f0;color:#334155;">● ON ROUTE</span>
                           }
                           @if (rt.waypoints?.length) {
                             <span class="wp-chip">+{{ rt.waypoints.length }} stop(s)</span>
@@ -414,6 +445,7 @@ export class TrackerRoutesPageComponent implements OnInit {
       longitude: null as number | null,
       radiusM: 250,
       routeType: 'circle' as 'circle' | 'path',
+      coverageMode: 'on_route' as 'on_route' | 'inside_route',
       pathPoints: [] as Array<{ lat: number; lng: number }>,
       waypoints: [] as RouteWaypoint[]
     };
@@ -448,6 +480,7 @@ export class TrackerRoutesPageComponent implements OnInit {
       longitude: Number(tpl.longitude),
       radiusM: Number(tpl.radius_m || 250),
       routeType: tpl.route_type === 'path' ? 'path' : 'circle',
+      coverageMode: tpl.coverage_mode === 'inside_route' ? 'inside_route' : 'on_route',
       pathPoints: Array.isArray(tpl.path_points) ? tpl.path_points.map((p) => ({ ...p })) : [],
       waypoints: Array.isArray(tpl.waypoints) ? tpl.waypoints.map((w) => ({ ...w })) : []
     };
@@ -541,6 +574,7 @@ export class TrackerRoutesPageComponent implements OnInit {
       latitude: Number(rt.latitude), longitude: Number(rt.longitude),
       radiusM: Number(rt.radius_m || 250),
       routeType: rt.route_type === 'path' ? 'path' : 'circle',
+      coverageMode: rt.coverage_mode === 'inside_route' ? 'inside_route' : 'on_route',
       pathPoints: Array.isArray(rt.path_points) ? rt.path_points.map((p) => ({ ...p })) : [],
       waypoints: Array.isArray(rt.waypoints) ? rt.waypoints.map((w) => ({ ...w })) : []
     }];
@@ -576,6 +610,7 @@ export class TrackerRoutesPageComponent implements OnInit {
         latitude: Number(d.latitude), longitude: Number(d.longitude),
         radiusM: Number(d.radiusM) || 250,
         routeType: d.routeType,
+        coverageMode: d.routeType === 'path' ? 'on_route' : d.coverageMode,
         pathPoints: d.pathPoints,
         waypoints: d.waypoints
       }).subscribe({
@@ -590,6 +625,7 @@ export class TrackerRoutesPageComponent implements OnInit {
       latitude: Number(d.latitude), longitude: Number(d.longitude),
       radiusM: Number(d.radiusM) || 250,
       routeType: d.routeType,
+      coverageMode: d.routeType === 'path' ? 'on_route' : d.coverageMode,
       pathPoints: d.pathPoints,
       waypoints: d.waypoints
     }));

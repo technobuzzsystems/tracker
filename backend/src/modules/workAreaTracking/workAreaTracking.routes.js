@@ -84,6 +84,9 @@ router.patch('/shortcuts/:id/review', managementOrTrackerAdmin, controller.revie
 router.get('/device-alerts', managementOrTrackerAdmin, controller.listDeviceAlerts);
 router.patch('/device-alerts/:id/resolve', managementOrTrackerAdmin, controller.resolveDeviceAlert);
 router.delete('/employees/:employeeId/device', managementOrTrackerAdmin, controller.resetEmployeeDevice);
+router.get('/employees/:employeeId/overview', managementOrTrackerAdmin, controller.getEmployeeOverview);
+router.patch('/employees/:employeeId/supervisor', managementOrTrackerAdmin, controller.assignEmployeeSupervisor);
+router.post('/sessions/:sessionId/assign-current-path', managementOrTrackerAdmin, controller.assignCurrentPathAsRoute);
 
 router.get('/branches', managementOrTrackerAdmin, controller.listCompanyBranches);
 router.get('/tracker-admins', trackerAdminOnly, controller.listTrackerAdmins);

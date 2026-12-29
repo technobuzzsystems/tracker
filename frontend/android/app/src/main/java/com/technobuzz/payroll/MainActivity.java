@@ -5,11 +5,18 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Debug;
+import android.os.PowerManager;
+import android.provider.Settings;
+import org.json.JSONObject;
+import java.io.File;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
@@ -17,6 +24,8 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
 
     private static final int REQ_PERMS = 4091;
+    private static final int REQ_BG_LOC = 4092;
+    private boolean pendingStartAfterPerm = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -43,22 +52,67 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void ensureRuntimeLocationPermissions() {
-        boolean needFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED;
-        boolean needNotif = Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
-        if (needFine || needNotif) {
-            if (Build.VERSION.SDK_INT >= 33) {
-                ActivityCompat.requestPermissions(this, new String[]{
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.POST_NOTIFICATIONS
-                }, REQ_PERMS);
+    @Override
+    public void onResume() {
+        super.onResume();
+        SharedPreferences prefs = getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE);
+        if (prefs.getBoolean("active", false) && hasLocationPermission()) {
+            launchLocationServiceFromPrefs();
+        }
+    }
+
+    private boolean hasLocationPermission() {
+        boolean fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        return fine || coarse;
+    }
+
+    private void launchLocationServiceFromPrefs() {
+        SharedPreferences prefs = getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE);
+        String token = prefs.getString("token", "");
+        if (token == null || token.isEmpty()) return;
+        Intent svc = new Intent(this, LiveLocationService.class);
+        svc.setAction(LiveLocationService.ACTION_START);
+        svc.putExtra("token", token);
+        svc.putExtra("apiUrl", prefs.getString("apiUrl", "https://tracker.technobuzzsystems.com/api/v1"));
+        svc.putExtra("deviceId", prefs.getString("deviceId", ""));
+        svc.putExtra("deviceName", prefs.getString("deviceName", "Android Mobile"));
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(this, svc);
             } else {
-                ActivityCompat.requestPermissions(this, new String[]{
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                }, REQ_PERMS);
+                startService(svc);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void requestBatteryOptimizationExemption() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                    Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    i.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMS && hasLocationPermission()) {
+            if (pendingStartAfterPerm || getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).getBoolean("active", false)) {
+                pendingStartAfterPerm = false;
+                launchLocationServiceFromPrefs();
+            }
+            // Ask for "Allow all the time" (background location) cleanly on Android 10+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                try {
+                    ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BG_LOC);
+                } catch (Exception ignored) {}
             }
         }
     }
@@ -67,26 +121,41 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void startTracking(String token, String apiUrl, String deviceId, String deviceName) {
             runOnUiThread(() -> {
-                ensureRuntimeLocationPermissions();
-                Intent svc = new Intent(MainActivity.this, LiveLocationService.class);
-                svc.setAction(LiveLocationService.ACTION_START);
-                svc.putExtra("token", token);
-                svc.putExtra("apiUrl", apiUrl);
-                svc.putExtra("deviceId", deviceId);
-                svc.putExtra("deviceName", deviceName);
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        ContextCompat.startForegroundService(MainActivity.this, svc);
+                if (token == null || token.isEmpty()) return;
+                getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).edit()
+                    .putBoolean("active", true)
+                    .putString("token", token)
+                    .putString("apiUrl", (apiUrl != null && !apiUrl.isEmpty()) ? apiUrl : "https://tracker.technobuzzsystems.com/api/v1")
+                    .putString("deviceId", deviceId != null ? deviceId : "")
+                    .putString("deviceName", deviceName != null ? deviceName : "Android Mobile")
+                    .apply();
+
+                if (hasLocationPermission()) {
+                    launchLocationServiceFromPrefs();
+                    requestBatteryOptimizationExemption();
+                } else {
+                    pendingStartAfterPerm = true;
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        ActivityCompat.requestPermissions(MainActivity.this, new String[]{
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        }, REQ_PERMS);
                     } else {
-                        startService(svc);
+                        ActivityCompat.requestPermissions(MainActivity.this, new String[]{
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        }, REQ_PERMS);
                     }
-                } catch (Exception ignored) {}
+                }
             });
         }
 
         @JavascriptInterface
         public void stopTracking() {
             runOnUiThread(() -> {
+                pendingStartAfterPerm = false;
+                getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).edit().putBoolean("active", false).apply();
                 Intent svc = new Intent(MainActivity.this, LiveLocationService.class);
                 svc.setAction(LiveLocationService.ACTION_STOP);
                 try {
@@ -99,8 +168,73 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean isTracking() {
-            SharedPreferences prefs = getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE);
-            return prefs.getBoolean("active", false);
+            return getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).getBoolean("active", false);
+        }
+
+        private boolean isDeviceRooted() {
+            String[] paths = {
+                "/system/app/Superuser.apk",
+                "/sbin/su",
+                "/system/bin/su",
+                "/system/xbin/su",
+                "/data/local/xbin/su",
+                "/data/local/bin/su",
+                "/system/sd/xbin/su",
+                "/data/local/su"
+            };
+            for (String p : paths) {
+                try {
+                    if (new File(p).exists()) return true;
+                } catch (Exception ignored) {}
+            }
+            String tags = Build.TAGS;
+            return tags != null && tags.contains("test-keys");
+        }
+
+        private boolean isEmulator() {
+            return (Build.FINGERPRINT != null && Build.FINGERPRINT.startsWith("generic"))
+                || (Build.MODEL != null && (Build.MODEL.contains("Emulator") || Build.MODEL.contains("Android SDK built for x86")))
+                || (Build.MANUFACTURER != null && Build.MANUFACTURER.contains("Genymotion"));
+        }
+
+        @JavascriptInterface
+        public String getSecurityStatus() {
+            JSONObject obj = new JSONObject();
+            try {
+                int devOpts = Settings.Global.getInt(getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0);
+                int adbOn = Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0);
+                obj.put("devOptionsEnabled", devOpts == 1);
+                obj.put("usbDebuggingEnabled", adbOn == 1);
+                obj.put("debuggerAttached", Debug.isDebuggerConnected());
+                obj.put("isRooted", isDeviceRooted());
+                obj.put("isEmulator", isEmulator());
+            } catch (Exception e) {
+                try {
+                    obj.put("devOptionsEnabled", false);
+                    obj.put("usbDebuggingEnabled", false);
+                    obj.put("debuggerAttached", false);
+                    obj.put("isRooted", false);
+                    obj.put("isEmulator", false);
+                } catch (Exception ignored) {}
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public void openDeveloperSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception e) {
+                    try {
+                        Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(fallback);
+                    } catch (Exception ignored) {}
+                }
+            });
         }
     }
 }

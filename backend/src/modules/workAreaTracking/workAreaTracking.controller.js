@@ -300,6 +300,15 @@ exports.verifyFirebaseFieldLogin = catchAsync(async (req, res) => {
 exports.punchInAndStartTracking = catchAsync(async (req, res) => {
   const io = req.app.get('io');
   const data = await service.punchInAndStartTracking(req.user, req.body, io);
+  if (data?.blocked) {
+    return res.status(200).json({
+      success: false,
+      blocked: true,
+      warningCode: data.warningCode || 'OUTSIDE_ROUTE',
+      message: data.warningMessage || 'Please go to your assigned work location to punch in.',
+      data
+    });
+  }
   res.status(200).json({
     success: true,
     message: data.trackingStarted
@@ -423,4 +432,28 @@ exports.fieldEmployeeLogout = catchAsync(async (req, res) => {
 exports.recordClientFaceLog = catchAsync(async (req, res) => {
   const data = await service.recordClientFaceLog(req.user, req.body);
   res.status(201).json({ success: true, data });
+});
+
+exports.assignCurrentPathAsRoute = catchAsync(async (req, res) => {
+  const io = req.app.get('io');
+  const data = await service.assignCurrentPathAsRoute(req.user, req.params.sessionId, req.body || {}, io);
+  res.status(200).json({
+    success: true,
+    message: `Current path assigned as "${data.route.route_name}"! Employee is now marked INSIDE.`,
+    data
+  });
+});
+
+exports.getEmployeeOverview = catchAsync(async (req, res) => {
+  const data = await service.getEmployeeOverview(req.user, req.params.employeeId);
+  res.status(200).json({ success: true, data });
+});
+
+exports.assignEmployeeSupervisor = catchAsync(async (req, res) => {
+  const data = await service.assignEmployeeSupervisor(req.user, req.params.employeeId, req.body?.supervisorId || null);
+  res.status(200).json({
+    success: true,
+    message: `Supervisor updated to ${data.supervisorName}.`,
+    data
+  });
 });

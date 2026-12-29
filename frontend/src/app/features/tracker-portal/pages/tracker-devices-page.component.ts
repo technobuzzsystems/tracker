@@ -58,13 +58,13 @@ import { WorkAreaTrackingService } from '../../attendance/services/work-area-tra
                     </td>
                     <td>
                       <span class="badge" [ngClass]="al.status === 'approved_new_device' ? 'b-ok' : (al.status === 'flagged' ? 'b-flg' : 'b-pend')">
-                        {{ al.status === 'approved_new_device' ? 'APPROVED NEW PHONE' : (al.status | uppercase) }}
+                        {{ al.status === 'approved_new_device' ? 'APPROVED NEW PHONE' : (al.status === 'flagged' ? 'REJECTED' : 'PENDING APPROVAL') }}
                       </span>
                     </td>
                     <td style="white-space:nowrap;">
                       @if (al.status === 'unreviewed') {
                         <button type="button" class="btn-ok" (click)="resolve(al, 'approved_new_device')">Approve New Phone</button>
-                        <button type="button" class="btn-flg" (click)="resolve(al, 'flagged')">Flag</button>
+                        <button type="button" class="btn-flg" (click)="resolve(al, 'flagged')">Reject</button>
                       } @else {
                         <span class="text-muted">Reviewed</span>
                       }

@@ -341,6 +341,7 @@ async function ensureWorkAreaTrackingSchema() {
     ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_lat DOUBLE PRECISION;
     ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_lng DOUBLE PRECISION;
     ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_address TEXT;
+    ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS coverage_mode VARCHAR(20) DEFAULT 'on_route';
     CREATE INDEX IF NOT EXISTS idx_wat_sessions_status_emp ON work_area_tracking_sessions (status, employee_id);
     CREATE INDEX IF NOT EXISTS idx_emp_loc_logs_session_time ON employee_location_logs (session_id, recorded_at DESC);
     CREATE INDEX IF NOT EXISTS idx_emp_work_areas_emp_active ON employee_work_areas (employee_id, is_active);
@@ -464,6 +465,92 @@ function pointToSegmentDistanceMeters(lat, lng, lat1, lng1, lat2, lng2) {
  * and manually finger-drawn route path corridors).
  * Returns whether the employee is OUTSIDE all allowed route zones, plus closest route & distance.
  */
+function normalizeCoverageMode(val, routeType) {
+  const raw = String(val || '').trim().toLowerCase();
+  if (raw === 'inside_route' || raw === 'inside') {
+    return routeType === 'path' ? 'on_route' : 'inside_route';
+  }
+  return 'on_route';
+}
+
+/**
+ * For every circle route with coverage_mode = 'inside_route', automatically finds ALL
+ * active routes (sub-routes) contained within that circle's radius.
+ * For 'on_route' routes, ONLY the exact route / drawn path is included.
+ */
+async function expandRoutesWithInsideSubRoutes(assignedRoutes, companyId) {
+  if (!Array.isArray(assignedRoutes) || assignedRoutes.length === 0) return [];
+  const hasInsideCircle = assignedRoutes.some(
+    (r) => String(r.coverage_mode || 'on_route') === 'inside_route' && r.route_type !== 'path'
+  );
+  if (!hasInsideCircle) {
+    return assignedRoutes.map((r) => ({ ...r, coverage_mode: r.coverage_mode || 'on_route', included_sub_routes: [] }));
+  }
+
+  const allRes = await db.query(
+    `SELECT id, employee_id, route_name, description, latitude, longitude, radius_m, route_type, path_points, waypoints, coverage_mode
+     FROM employee_work_areas
+     WHERE is_active = true
+       AND ($1::uuid IS NULL OR company_id = $1::uuid)`,
+    [companyId || null]
+  );
+  const pool = allRes.rows;
+
+  const expanded = [];
+  const seenIds = new Set();
+
+  for (const r of assignedRoutes) {
+    const mode = normalizeCoverageMode(r.coverage_mode, r.route_type);
+    const parentLat = Number(r.latitude);
+    const parentLng = Number(r.longitude);
+    const parentRad = Math.max(20, Number(r.radius_m) || 250);
+    const includedSubs = [];
+
+    if (mode === 'inside_route' && r.route_type !== 'path' && Number.isFinite(parentLat) && Number.isFinite(parentLng)) {
+      for (const cand of pool) {
+        if (String(cand.id) === String(r.id)) continue;
+        const cLat = Number(cand.latitude);
+        const cLng = Number(cand.longitude);
+        const cPts = parsePathPoints(cand.path_points);
+        let isInsideCircle = false;
+        if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+          if (haversineDistanceMeters(parentLat, parentLng, cLat, cLng) <= parentRad) {
+            isInsideCircle = true;
+          }
+        }
+        if (!isInsideCircle && cPts.length > 0) {
+          isInsideCircle = cPts.some((pt) => haversineDistanceMeters(parentLat, parentLng, pt.lat, pt.lng) <= parentRad);
+        }
+        if (isInsideCircle) {
+          includedSubs.push({
+            ...cand,
+            latitude: Number(cand.latitude),
+            longitude: Number(cand.longitude),
+            radius_m: Number(cand.radius_m || 250),
+            path_points: cPts,
+            waypoints: parseWaypoints(cand.waypoints),
+            is_included_sub_route: true,
+            parent_route_id: r.id,
+            parent_route_name: r.route_name
+          });
+        }
+      }
+    }
+
+    if (!seenIds.has(String(r.id))) {
+      seenIds.add(String(r.id));
+      expanded.push({ ...r, coverage_mode: mode, included_sub_routes: includedSubs });
+    }
+    for (const sub of includedSubs) {
+      if (!seenIds.has(String(sub.id))) {
+        seenIds.add(String(sub.id));
+        expanded.push(sub);
+      }
+    }
+  }
+  return expanded;
+}
+
 function evaluateRoutesForPoint(routes, lat, lng) {
   if (!routes || routes.length === 0) {
     return {
@@ -788,7 +875,40 @@ exports.listRoutes = async (user, query = {}) => {
     values
   );
 
-  return rows;
+  // Enrich any inside_route circle routes with automatically discovered sub-routes inside them
+  const allActiveByComp = new Map();
+  if (rows.some((r) => String(r.coverage_mode || 'on_route') === 'inside_route' && r.route_type !== 'path')) {
+    const subRes = await db.query(
+      `SELECT id, company_id, route_name, latitude, longitude, radius_m, route_type, path_points
+       FROM employee_work_areas WHERE is_active = true`
+    );
+    for (const sr of subRes.rows) {
+      const k = String(sr.company_id || '');
+      if (!allActiveByComp.has(k)) allActiveByComp.set(k, []);
+      allActiveByComp.get(k).push(sr);
+    }
+  }
+  const enriched = rows.map((r) => {
+    const mode = normalizeCoverageMode(r.coverage_mode, r.route_type);
+    const subs = [];
+    if (mode === 'inside_route' && r.route_type !== 'path') {
+      const pLat = Number(r.latitude), pLng = Number(r.longitude), pRad = Math.max(20, Number(r.radius_m) || 250);
+      const pool = allActiveByComp.get(String(r.company_id || '')) || [];
+      for (const c of pool) {
+        if (String(c.id) === String(r.id)) continue;
+        const cLat = Number(c.latitude), cLng = Number(c.longitude);
+        const cPts = parsePathPoints(c.path_points);
+        const hit = (Number.isFinite(cLat) && Number.isFinite(cLng) && haversineDistanceMeters(pLat, pLng, cLat, cLng) <= pRad) ||
+          cPts.some((pt) => haversineDistanceMeters(pLat, pLng, pt.lat, pt.lng) <= pRad);
+        if (hit) {
+          subs.push({ id: c.id, route_name: c.route_name, route_type: c.route_type, radius_m: Number(c.radius_m || 250) });
+        }
+      }
+    }
+    return { ...r, coverage_mode: mode, included_sub_routes: subs, included_sub_routes_count: subs.length };
+  });
+
+  return enriched;
 };
 
 exports.createRoute = async (user, data) => {
@@ -862,6 +982,7 @@ exports.createRoute = async (user, data) => {
       lng,
       rad,
       routeType,
+      coverageMode: normalizeCoverageMode(item.coverageMode ?? item.coverage_mode ?? data.coverageMode ?? data.coverage_mode, routeType),
       pathPoints,
       waypoints: parseWaypoints(item.waypoints || [])
     };
@@ -872,15 +993,15 @@ exports.createRoute = async (user, data) => {
     const { rows } = await db.query(
       `INSERT INTO employee_work_areas (
          employee_id, company_id, branch_id, route_name, description,
-         latitude, longitude, radius_m, route_type, path_points, waypoints, is_active, created_by
+         latitude, longitude, radius_m, route_type, coverage_mode, path_points, waypoints, is_active, created_by
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, true, $12)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, true, $13)
        RETURNING *`,
       [
         emp.id, emp.company_id, emp.branch_id,
         item.routeName, item.description,
         item.lat, item.lng, item.rad,
-        item.routeType, JSON.stringify(item.pathPoints),
+        item.routeType, item.coverageMode, JSON.stringify(item.pathPoints),
         JSON.stringify(item.waypoints), user.id
       ]
     );
@@ -914,15 +1035,19 @@ exports.updateRoute = async (user, routeId, data) => {
     : cur.radius_m;
   const isActive = data.isActive !== undefined ? Boolean(data.isActive) : (data.is_active !== undefined ? Boolean(data.is_active) : cur.is_active);
   const waypoints = data.waypoints !== undefined ? parseWaypoints(data.waypoints) : parseWaypoints(cur.waypoints);
+  const coverageMode = normalizeCoverageMode(
+    data.coverageMode ?? data.coverage_mode ?? cur.coverage_mode,
+    routeType
+  );
 
   const { rows } = await db.query(
     `UPDATE employee_work_areas
      SET route_name = $1, description = $2, latitude = $3, longitude = $4,
-         radius_m = $5, route_type = $6, path_points = $7::jsonb, waypoints = $8::jsonb,
-         is_active = $9, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $10
+         radius_m = $5, route_type = $6, coverage_mode = $7, path_points = $8::jsonb, waypoints = $9::jsonb,
+         is_active = $10, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $11
      RETURNING *`,
-    [routeName, description, lat, lng, rad, routeType, JSON.stringify(pathPoints), JSON.stringify(waypoints), isActive, routeId]
+    [routeName, description, lat, lng, rad, routeType, coverageMode, JSON.stringify(pathPoints), JSON.stringify(waypoints), isActive, routeId]
   );
   return rows[0];
 };
@@ -1175,7 +1300,8 @@ exports.startTracking = async (user, data, io) => {
     [emp.id]
   );
 
-  const evalRes = evaluateRoutesForPoint(routesToEvaluate, lat, lng);
+  const expandedForStart = await expandRoutesWithInsideSubRoutes(routesToEvaluate, emp.company_id);
+  const evalRes = evaluateRoutesForPoint(expandedForStart, lat, lng);
   const zoneStatus = evalRes.isOutside ? 'outside' : 'inside';
 
   // Create the active tracking session
@@ -1329,7 +1455,8 @@ exports.recordPing = async (user, data, io) => {
     routesToEvaluate = rRes.rows;
   }
 
-  const evalRes = evaluateRoutesForPoint(routesToEvaluate, lat, lng);
+  const expandedForPing = await expandRoutesWithInsideSubRoutes(routesToEvaluate, emp.company_id);
+  const evalRes = evaluateRoutesForPoint(expandedForPing, lat, lng);
   const displayAddr = address || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   const accNum = accuracy !== undefined && accuracy !== null && Number.isFinite(Number(accuracy)) ? Number(accuracy) : null;
   const isReliable = accNum === null || accNum <= 100;
@@ -1799,7 +1926,9 @@ exports.getLiveMonitor = async (user) => {
             w.radius_m,
             (SELECT ex.reason_category FROM work_area_exits ex WHERE ex.session_id = s.id AND ex.return_time IS NULL ORDER BY ex.exit_time DESC LIMIT 1) AS active_exit_reason,
             (SELECT ex.exit_time FROM work_area_exits ex WHERE ex.session_id = s.id AND ex.return_time IS NULL ORDER BY ex.exit_time DESC LIMIT 1) AS active_exit_time,
-            (SELECT ex.duration_minutes FROM work_area_exits ex WHERE ex.session_id = s.id AND ex.return_time IS NULL ORDER BY ex.exit_time DESC LIMIT 1) AS active_exit_duration
+            (SELECT ex.duration_minutes FROM work_area_exits ex WHERE ex.session_id = s.id AND ex.return_time IS NULL ORDER BY ex.exit_time DESC LIMIT 1) AS active_exit_duration,
+            (SELECT a.check_in_photo FROM attendance a WHERE a.employee_id = s.employee_id AND a.date = s.tracking_date AND a.check_in_photo IS NOT NULL ORDER BY a.created_at DESC LIMIT 1) AS check_in_photo,
+            (SELECT f.captures->0->>'photoData' FROM face_enrollment_requests f WHERE f.employee_id = s.employee_id AND f.status = 'approved' ORDER BY f.reviewed_at DESC NULLS LAST, f.created_at DESC LIMIT 1) AS registered_face_photo
      FROM work_area_tracking_sessions s
      JOIN employees e ON s.employee_id = e.id
      LEFT JOIN users sup ON e.created_by = sup.id
@@ -1818,7 +1947,7 @@ exports.getLiveMonitor = async (user) => {
 
     const [routesRes, trailRes] = await Promise.all([
       db.query(
-        `SELECT id, employee_id, route_name, description, latitude, longitude, radius_m, route_type, path_points, waypoints
+        `SELECT id, employee_id, route_name, description, latitude, longitude, radius_m, route_type, coverage_mode, path_points, waypoints
          FROM employee_work_areas
          WHERE employee_id = ANY($1::uuid[]) AND is_active = true
          ORDER BY created_at ASC`,
@@ -1849,6 +1978,7 @@ exports.getLiveMonitor = async (user) => {
         longitude: Number(rt.longitude),
         radius_m: Number(rt.radius_m || 250),
         route_type: rt.route_type || 'circle',
+        coverage_mode: normalizeCoverageMode(rt.coverage_mode, rt.route_type),
         path_points: parsePathPoints(rt.path_points),
         waypoints: parseWaypoints(rt.waypoints)
       });
@@ -1869,7 +1999,10 @@ exports.getLiveMonitor = async (user) => {
     }
 
     for (const s of activeSessions) {
-      s.assigned_routes = routesByEmp.get(String(s.employee_id)) || [];
+      const baseRoutes = routesByEmp.get(String(s.employee_id)) || [];
+      s.assigned_routes = baseRoutes.some((r) => r.coverage_mode === 'inside_route')
+        ? await expandRoutesWithInsideSubRoutes(baseRoutes, s.company_id)
+        : baseRoutes;
       const tr = trailBySess.get(String(s.id)) || [];
       let walkedM = 0;
       let outsidePts = 0;
@@ -2175,7 +2308,7 @@ exports.listDeviceAlerts = async (user) => {
      LEFT JOIN departments d ON e.department_id = d.id
      LEFT JOIN branches b ON e.branch_id = b.id
      WHERE ${conds.join(' AND ')}
-     ORDER BY da.created_at DESC
+     ORDER BY (da.status = 'unreviewed') DESC, da.created_at DESC
      LIMIT 200`,
     values
   );
@@ -2195,19 +2328,42 @@ exports.resolveDeviceAlert = async (user, alertId, data) => {
   }
   const alert = res.rows[0];
 
-  // If Admin approves the new phone, bind it as the employee's new trusted primary device!
+  // If Admin approves the new phone, bind it as the employee's new trusted primary device
+  // AND release the old device lock so the employee can immediately log in on the new phone!
   if (action === 'approved_new_device' && alert.new_device_id) {
     await db.query(
-      `INSERT INTO employee_registered_devices (employee_id, device_id, device_name, device_platform, user_agent, updated_by, last_seen_at)
-       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+      `INSERT INTO employee_registered_devices (employee_id, device_id, device_name, device_platform, user_agent, updated_by, last_seen_at, approval_status, revocation_reason)
+       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, 'approved', NULL)
        ON CONFLICT (employee_id) DO UPDATE SET
          device_id = EXCLUDED.device_id,
          device_name = EXCLUDED.device_name,
          device_platform = EXCLUDED.device_platform,
          user_agent = EXCLUDED.user_agent,
          updated_by = EXCLUDED.updated_by,
+         approval_status = 'approved',
+         revocation_reason = NULL,
          last_seen_at = CURRENT_TIMESTAMP`,
       [alert.employee_id, alert.new_device_id, alert.new_device_name, alert.new_device_platform, alert.new_user_agent, user.id]
+    );
+    // Invalidate old lost phone's active_session_id and bind the new approved device ID
+    await db.query(
+      `UPDATE employees
+       SET active_session_id = NULL,
+           active_device_id = $2,
+           active_device_name = $3,
+           active_session_started_at = NULL
+       WHERE id = $1`,
+      [alert.employee_id, alert.new_device_id, alert.new_device_name || 'Approved New Device']
+    );
+    // Auto-approve any duplicate pending alerts for the same employee + new device
+    await db.query(
+      `UPDATE work_area_device_alerts
+       SET status = 'approved_new_device',
+           admin_remarks = COALESCE($1, admin_remarks),
+           reviewed_by = $2,
+           reviewed_at = CURRENT_TIMESTAMP
+       WHERE employee_id = $3 AND new_device_id = $4 AND status = 'unreviewed' AND id <> $5`,
+      [data.adminRemarks || 'Approved with device-change request', user.id, alert.employee_id, alert.new_device_id, alertId]
     );
   }
 
@@ -3755,8 +3911,8 @@ exports.punchInAndStartTracking = async (user, data, io) => {
     const dist = Math.sqrt(sum);
     faceMatchDistance = Number(dist.toFixed(4));
     faceMatchConfidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
-    if (dist > 0.60) {
-      const reason = `Face mismatch (${faceMatchConfidence}% match). चेहरा जुळला नाही — चांगल्या प्रकाशात पुन्हा eye blink सह try करा.`;
+    if (dist > 0.52) {
+      const reason = `Full face did not match clearly (${faceMatchConfidence}% match). Please center your full face in good lighting and try again.`;
       await logFaceAttempt({
         companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
         attemptType: 'self_punch_in', status: 'mismatch', matchConfidence: faceMatchConfidence, distance: faceMatchDistance,
@@ -3768,6 +3924,54 @@ exports.punchInAndStartTracking = async (user, data, io) => {
   }
   const today = getISTToday();
   const nowTime = moment().tz(TZ).format('HH:mm:ss');
+
+  // STRICT GEOFENCE ATTENDANCE GATE (Req #2):
+  // Employee MUST be INSIDE their assigned route (including sub-routes for 'inside_route' mode)
+  // to punch in attendance or start live tracking!
+  const assignedForGate = await db.query(
+    'SELECT * FROM employee_work_areas WHERE employee_id = $1 AND is_active = true ORDER BY created_at ASC',
+    [emp.id]
+  );
+  if (assignedForGate.rows.length > 0) {
+    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
+      const gpsMsg = 'Please turn on GPS and go to your assigned work location to punch in and start live tracking.';
+      await logFaceAttempt({
+        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+        attemptType: 'self_punch_in', status: 'no_gps', livenessVerified: Boolean(data?.livenessVerified),
+        photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason: gpsMsg, markedBy: user.id
+      });
+      return {
+        blocked: true,
+        warningCode: 'NO_GPS',
+        warningMessage: gpsMsg,
+        justPunchedIn: false,
+        trackingStarted: false
+      };
+    }
+    const expandedGate = await expandRoutesWithInsideSubRoutes(assignedForGate.rows, emp.company_id);
+    const gateEval = evaluateRoutesForPoint(expandedGate, latNum, lngNum);
+    if (gateEval.isOutside) {
+      const distText = Math.round(gateEval.distanceM || 0);
+      const routeName = gateEval.nearestRoute?.route_name ? ` ("${gateEval.nearestRoute.route_name}")` : '';
+      const outMsg = `Please go to your assigned work location${routeName} and punch in from there. You are currently ${distText}m away (allowed: ${gateEval.allowedRadiusM}m). Attendance and live tracking will only start inside your assigned work location.`;
+      await logFaceAttempt({
+        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+        attemptType: 'self_punch_in', status: 'outside_route', matchConfidence: faceMatchConfidence, distance: faceMatchDistance,
+        livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
+        address: addrText, deviceId: devId, deviceName: devName, reason: outMsg, markedBy: user.id
+      });
+      return {
+        blocked: true,
+        warningCode: 'OUTSIDE_ROUTE',
+        warningMessage: outMsg,
+        distanceM: distText,
+        allowedRadiusM: gateEval.allowedRadiusM,
+        nearestRouteName: gateEval.nearestRoute?.route_name || null,
+        justPunchedIn: false,
+        trackingStarted: false
+      };
+    }
+  }
 
   // 1) Mark Attendance Punch In (if not already punched in today) + store Face Photo & GPS
   let attRecord = null;
@@ -4008,8 +4212,8 @@ exports.stopTrackingAndPunchOut = async (user, data, io) => {
     const dist = Math.sqrt(sum);
     matchDistance = Number(dist.toFixed(4));
     matchConfidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
-    if (dist > 0.60) {
-      const reason = `Punch-Out face mismatch (${matchConfidence}% match). चेहरा जुळला नाही — चांगल्या प्रकाशात पुन्हा try करा.`;
+    if (dist > 0.52) {
+      const reason = `Punch-Out face did not match clearly (${matchConfidence}% match). Please center your full face in good lighting and try again.`;
       await logFaceAttempt({
         companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
         attemptType: 'self_punch_out', status: 'mismatch', matchConfidence, distance: matchDistance,
@@ -4656,7 +4860,7 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, live
   }
 
   const matchConfidence = minDist < 10 ? Math.max(0, Math.min(100, Number(((1 - minDist) * 100).toFixed(1)))) : 0;
-  if (!best || minDist > 0.60) {
+  if (!best || minDist > 0.52) {
     const reason = candidates.length === 0
       ? 'No registered employee faces yet. Ask Admin/Supervisor to register your face first.'
       : `Face did not match any registered employee (best match ${matchConfidence}%).`;
@@ -4746,7 +4950,7 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, live
         io
       );
       trackingStarted = Boolean(pRes?.trackingStarted);
-      punchNote = pRes?.trackingNote || null;
+      punchNote = pRes?.warningMessage || pRes?.trackingNote || null;
     } catch (err) {
       punchNote = err.message;
       console.warn('[FaceLogin] Auto punch-in/track warning:', err.message);
@@ -4761,4 +4965,251 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, live
   }
 
   return { token, user: userObj, trackingStarted, punchNote, matchConfidence };
+};
+
+// ─── 1-Click: Assign Employee's Current Walked Outside Path as Official Route ─
+exports.assignCurrentPathAsRoute = async (user, sessionId, data = {}, io) => {
+  await ensureWorkAreaTrackingSchema();
+  const sRes = await db.query(
+    `SELECT s.*, e.employee_code, e.company_id, e.branch_id, e.created_by AS supervisor_id,
+            TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name
+     FROM work_area_tracking_sessions s
+     JOIN employees e ON s.employee_id = e.id
+     WHERE s.id = $1 LIMIT 1`,
+    [sessionId]
+  );
+  if (!sRes.rows[0]) {
+    throw new AppError('Tracking session not found.', 404);
+  }
+  const sess = sRes.rows[0];
+  if (isBranchAdmin(normalizeRole(user?.role)) && !user?.has_tracker_admin_access && sess.supervisor_id !== user.id) {
+    throw new AppError('You can only update routes for employees assigned to you.', 403);
+  }
+
+  const logsRes = await db.query(
+    `SELECT latitude, longitude, recorded_at
+     FROM employee_location_logs
+     WHERE session_id = $1
+       AND latitude IS NOT NULL AND longitude IS NOT NULL
+     ORDER BY recorded_at ASC
+     LIMIT 600`,
+    [sessionId]
+  );
+
+  // Downsample GPS trail so points are spaced >= 6m apart and max ~80 points
+  const rawPts = logsRes.rows
+    .map((r) => ({ lat: Number(r.latitude), lng: Number(r.longitude) }))
+    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+
+  const simplified = [];
+  for (const pt of rawPts) {
+    if (simplified.length === 0) {
+      simplified.push(pt);
+    } else {
+      const prev = simplified[simplified.length - 1];
+      if (haversineDistanceM(prev.lat, prev.lng, pt.lat, pt.lng) >= 6) {
+        simplified.push(pt);
+      }
+    }
+  }
+  if (sess.last_lat && sess.last_lng) {
+    const endPt = { lat: Number(sess.last_lat), lng: Number(sess.last_lng) };
+    const last = simplified[simplified.length - 1];
+    if (!last || haversineDistanceM(last.lat, last.lng, endPt.lat, endPt.lng) >= 2) {
+      simplified.push(endPt);
+    }
+  }
+  let finalPts = simplified;
+  if (finalPts.length > 80) {
+    const step = (finalPts.length - 1) / 79;
+    finalPts = Array.from({ length: 80 }, (_, idx) => simplified[Math.round(idx * step)]);
+  }
+
+  const isPath = finalPts.length >= 2;
+  const center = finalPts[0] || { lat: Number(sess.last_lat), lng: Number(sess.last_lng) };
+  if (!Number.isFinite(center.lat) || !Number.isFinite(center.lng)) {
+    throw new AppError('No live GPS path available for this employee yet.', 400);
+  }
+
+  const radiusM = Math.max(50, Math.min(2000, Number(data.radiusM) || 120));
+  const dateLabel = moment().tz(TZ).format('DD MMM');
+  const routeName = String(data.routeName || '').trim() || `${sess.employee_name || sess.employee_code} Path (${dateLabel})`;
+
+  const insRoute = await db.query(
+    `INSERT INTO employee_work_areas (
+       employee_id, company_id, branch_id, route_name, description,
+       latitude, longitude, radius_m, route_type, coverage_mode,
+       path_points, waypoints, is_active, assigned_by
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'on_route',$10::jsonb,'[]'::jsonb,true,$11)
+     RETURNING *`,
+    [
+      sess.employee_id,
+      sess.company_id,
+      sess.branch_id,
+      routeName,
+      `Assigned from live walked path on ${dateLabel} (auto-approved as INSIDE route)`,
+      center.lat,
+      center.lng,
+      radiusM,
+      isPath ? 'path' : 'circle',
+      JSON.stringify(isPath ? finalPts : []),
+      user.id
+    ]
+  );
+  const newRoute = insRoute.rows[0];
+
+  // Immediately switch session to INSIDE with zero distance & clear open exit alerts!
+  const updSess = await db.query(
+    `UPDATE work_area_tracking_sessions
+     SET work_area_id = $2,
+         route_mode = 'all',
+         current_zone_status = 'inside',
+         outside_since = NULL,
+         pending_outside_since = NULL,
+         pending_outside_count = 0,
+         last_distance_m = 0,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1
+     RETURNING *`,
+    [sessionId, newRoute.id]
+  );
+
+  await db.query(
+    `UPDATE work_area_exits
+     SET returned_at = COALESCE(returned_at, CURRENT_TIMESTAMP),
+         admin_status = 'approved',
+         incident_status = 'closed',
+         closure_reason = 'Admin assigned current live path as official route',
+         admin_remarks = COALESCE(admin_remarks, 'Auto-closed when Admin assigned walked path as inside route'),
+         reviewed_by = $2,
+         reviewed_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE session_id = $1 AND returned_at IS NULL`,
+    [sessionId, user.id]
+  );
+
+  if (io) {
+    io.emit('work_area:ping', {
+      sessionId,
+      employeeId: sess.employee_id,
+      employeeName: sess.employee_name,
+      zoneStatus: 'inside',
+      distanceM: 0,
+      newRouteId: newRoute.id
+    });
+  }
+
+  return {
+    route: newRoute,
+    session: updSess.rows[0],
+    pointsCount: finalPts.length
+  };
+};
+
+// ─── Full Employee Overview (Profile, Face, Attendance, Routes, Supervisor) ───
+exports.getEmployeeOverview = async (user, employeeId) => {
+  await ensureWorkAreaTrackingSchema();
+  const [empRes, routesRes, attRes, faceLogsRes, sessRes, supRes] = await Promise.all([
+    db.query(
+      `SELECT e.id, e.employee_code, e.first_name, e.last_name,
+              TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS full_name,
+              e.contact_number AS phone,
+              u.email AS email,
+              e.company_id, e.branch_id, e.created_by AS supervisor_id,
+              b.branch_name, d.name AS department_name,
+              TRIM(COALESCE(sup.first_name,'') || ' ' || COALESCE(sup.last_name,'')) AS supervisor_name,
+              etc.username AS tracker_username,
+              (e.face_descriptor IS NOT NULL) AS has_face_descriptor,
+              e.active_session_id, e.active_device_id, e.active_device_name, e.active_session_started_at,
+              (SELECT COALESCE(fer.captures->0->>'photoData', fer.captures->0->>'photoDataUrl', fer.captures->0->>'photo')
+               FROM face_enrollment_requests fer
+               WHERE fer.employee_id = e.id ORDER BY fer.created_at DESC LIMIT 1) AS registered_face_photo,
+              (SELECT fer.status FROM face_enrollment_requests fer
+               WHERE fer.employee_id = e.id ORDER BY fer.created_at DESC LIMIT 1) AS face_status,
+              rd.device_name AS registered_device_name, rd.approval_status AS device_approval_status
+       FROM employees e
+       LEFT JOIN users u ON u.id = e.user_id
+       LEFT JOIN branches b ON b.id = e.branch_id
+       LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN users sup ON sup.id = e.created_by
+       LEFT JOIN employee_tracker_credentials etc ON etc.employee_id = e.id
+       LEFT JOIN employee_registered_devices rd ON rd.employee_id = e.id
+       WHERE e.id = $1 AND e.deleted_at IS NULL LIMIT 1`,
+      [employeeId]
+    ),
+    db.query(
+      `SELECT id, route_name, route_type, radius_m, coverage_mode, latitude, longitude, created_at
+       FROM employee_work_areas
+       WHERE employee_id = $1 AND is_active = true
+       ORDER BY created_at DESC`,
+      [employeeId]
+    ),
+    db.query(
+      `SELECT date, status, check_in, check_out, verification_source,
+              check_in_photo, check_out_photo, check_in_lat, check_in_lng, check_in_address
+       FROM attendance
+       WHERE employee_id = $1
+       ORDER BY date DESC LIMIT 15`,
+      [employeeId]
+    ),
+    db.query(
+      `SELECT id, attempt_type, status, match_confidence, distance, liveness_verified, photo_data, reason, attempted_at
+       FROM face_attendance_logs
+       WHERE employee_id = $1
+       ORDER BY attempted_at DESC LIMIT 10`,
+      [employeeId]
+    ),
+    db.query(
+      `SELECT id, status, current_zone_status, last_lat, last_lng, last_address, last_distance_m, last_ping_at, device_name, started_at
+       FROM work_area_tracking_sessions
+       WHERE employee_id = $1 AND status = 'active'
+       ORDER BY started_at DESC LIMIT 1`,
+      [employeeId]
+    ),
+    db.query(
+      `SELECT u.id, TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')) AS full_name, r.name AS role
+       FROM users u
+       JOIN roles r ON u.role_id = r.id
+       WHERE u.deleted_at IS NULL AND u.is_active = true
+         AND UPPER(REPLACE(r.name,' ','_')) IN ('SUPERVISOR','BRANCH_ADMIN','TRACKER_ADMIN','ADMIN','COMPANY_ADMIN','SUPER_ADMIN')
+       ORDER BY r.name ASC, u.first_name ASC`
+    )
+  ]);
+
+  if (!empRes.rows[0]) {
+    throw new AppError('Employee not found.', 404);
+  }
+  const emp = empRes.rows[0];
+  if (isBranchAdmin(normalizeRole(user?.role)) && !user?.has_tracker_admin_access && emp.supervisor_id !== user.id) {
+    throw new AppError('You can only view employees assigned to you.', 403);
+  }
+  return {
+    employee: emp,
+    routes: routesRes.rows,
+    recentAttendance: attRes.rows,
+    recentFaceLogs: faceLogsRes.rows,
+    activeSession: sessRes.rows[0] || null,
+    supervisors: supRes.rows
+  };
+};
+
+exports.assignEmployeeSupervisor = async (user, employeeId, supervisorId) => {
+  await ensureWorkAreaTrackingSchema();
+  if (isBranchAdmin(normalizeRole(user?.role)) && !user?.has_tracker_admin_access) {
+    throw new AppError('Only Admin can reassign an employee to a different supervisor.', 403);
+  }
+  const supVal = supervisorId && String(supervisorId).trim() ? String(supervisorId).trim() : null;
+  const upd = await db.query(
+    `UPDATE employees SET created_by = $2, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1 AND deleted_at IS NULL
+     RETURNING id, created_by`,
+    [employeeId, supVal]
+  );
+  if (!upd.rows[0]) throw new AppError('Employee not found.', 404);
+  let supervisorName = 'Admin';
+  if (supVal) {
+    const s = await db.query(`SELECT TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')) AS n FROM users WHERE id = $1 LIMIT 1`, [supVal]);
+    if (s.rows[0]?.n) supervisorName = s.rows[0].n;
+  }
+  return { employeeId, supervisorId: supVal, supervisorName };
 };

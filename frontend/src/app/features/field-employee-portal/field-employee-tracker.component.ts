@@ -93,6 +93,16 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
           <section class="ft-card hero-card"
             [class.hero-inside]="isTrackingActive() && activeSession()?.current_zone_status !== 'outside'"
             [class.hero-outside]="isTrackingActive() && activeSession()?.current_zone_status === 'outside'">
+            @if (securityWarning(); as secMsg) {
+              <div role="alert" style="margin-bottom:14px;padding:16px;border-radius:16px;background:#fef2f2;border:2px solid #dc2626;text-align:center;">
+                <div style="font-size:2rem;line-height:1;">🔒</div>
+                <strong style="display:block;color:#991b1b;font-size:1.05rem;margin:6px 0 4px;">Security Alert — Developer Options चालू आहेत</strong>
+                <div style="font-size:0.9rem;color:#7f1d1d;line-height:1.45;margin-bottom:12px;">{{ secMsg }}</div>
+                <button type="button" (click)="openPhoneSecuritySettings()" style="border:none;background:#dc2626;color:#fff;padding:12px 22px;border-radius:12px;font-weight:800;font-size:0.95rem;cursor:pointer;width:100%;max-width:300px;">
+                  ⚙️ Settings उघडा (Turn OFF)
+                </button>
+              </div>
+            }
             @if (empProfile() && empProfile()?.hasRegisteredFace === false) {
               <div style="margin-bottom:12px;background:#fef3c7;border:1.5px solid #f59e0b;border-radius:12px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
                 <div style="color:#92400e;font-size:0.84rem;line-height:1.4;">
@@ -108,6 +118,18 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                 </button>
               </div>
             }
+            @if (locationWarning(); as warn) {
+              <div role="alert" style="margin-bottom:12px;padding:12px 14px;border-radius:12px;background:#fffbeb;border:1.5px solid #f59e0b;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+                <div style="display:flex;align-items:flex-start;gap:9px;">
+                  <span style="font-size:1.15rem;line-height:1.2;">⚠️</span>
+                  <div style="font-size:0.84rem;color:#92400e;line-height:1.45;">
+                    <strong style="display:block;color:#78350f;margin-bottom:2px;">{{ warn.title }}</strong>
+                    <span>{{ warn.message }}</span>
+                  </div>
+                </div>
+                <button type="button" (click)="locationWarning.set(null)" aria-label="Dismiss warning" style="border:none;background:transparent;color:#92400e;font-size:1.1rem;font-weight:800;cursor:pointer;line-height:1;padding:2px 4px;">×</button>
+              </div>
+            }
             @if (showPunchFaceCam()) {
               <div style="margin-bottom:12px;border-radius:12px;overflow:hidden;border:2px solid #10b981;background:#0f172a;max-width:380px;width:100%;position:relative;">
                 <video id="trackerFacePunchVideo" autoplay muted playsinline style="width:100%;max-height:240px;object-fit:cover;display:block;"></video>
@@ -121,32 +143,32 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
             }
             <div class="hero-top">
               <div>
-                <span class="eyebrow">TODAY'S ATTENDANCE &amp; LIVE ROUTE TRACKING</span>
-                <h1>
+                <span class="eyebrow">माझे आजचे काम • TODAY'S DUTY</span>
+                <h1 style="font-size:1.38rem;margin:4px 0 0;">
                   @if (isTrackingActive() && (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside')) {
-                    🚨 Outside Assigned Route
+                    🚨 एरियाच्या बाहेर (Outside Area)
                   } @else if (isTrackingActive() && (activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location')) {
-                    ⚠️ Checking Location (Outside?)
+                    ⚠️ लोकेशन तपासत आहे...
                   } @else if (isTrackingActive()) {
-                    ✅ Punched In &amp; Tracking Live
+                    🟢 काम सुरू आहे (Working Live)
                   } @else if (attendance()?.hasPunchedOut) {
-                    🏁 Shift Completed (Punched Out)
+                    ✅ आजचे काम पूर्ण (Done Today)
                   } @else if (attendance()?.hasPunchedIn) {
-                    🟢 Punched In (Tracking Paused)
+                    🟡 हजेरी लागली आहे (Paused)
                   } @else {
-                    👋 Ready to Start Duty
+                    👋 काम सुरू करा (Start Duty)
                   }
                 </h1>
               </div>
 
               <div class="punch-times-pill">
                 <div>
-                  <small>PUNCH IN</small>
+                  <small>सुरू (IN)</small>
                   <strong>{{ attendance()?.checkIn || '--:--' }}</strong>
                 </div>
                 <div class="divider"></div>
                 <div>
-                  <small>PUNCH OUT</small>
+                  <small>बंद (OUT)</small>
                   <strong>{{ attendance()?.checkOut || '--:--' }}</strong>
                 </div>
               </div>
@@ -155,7 +177,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
             <!-- Route selector before starting -->
             @if (!isTrackingActive() && assignedRoutes().length > 1) {
               <div class="route-pick-row">
-                <label>Track Route:</label>
+                <label>मार्ग / Route निवडा:</label>
                 <select class="ft-select" [ngModel]="selectedRouteId()" (ngModelChange)="selectedRouteId.set($event)">
                   <option value="ALL">All Assigned Routes ({{ assignedRoutes().length }})</option>
                   @for (rt of assignedRoutes(); track rt.id) {
@@ -165,42 +187,46 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
               </div>
             }
 
-            <!-- Big Action Buttons -->
-            <div class="hero-actions">
+            <!-- Big Easy One-Tap Action Buttons (Simple Marathi + English) -->
+            <div class="hero-actions" style="display:flex;flex-direction:column;gap:12px;">
               @if (!attendance()?.hasPunchedIn) {
-                <button type="button" class="btn-punch-in" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
-                  <mat-icon>fingerprint</mat-icon>
-                  <span>{{ isSubmitting() ? 'Capturing Face & GPS...' : 'Face Punch In & Start Live Tracking' }}</span>
+                <button type="button" class="btn-punch-in" style="width:100%;justify-content:center;min-height:60px;font-size:1.1rem;border-radius:16px;" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
+                  <mat-icon style="font-size:28px;width:28px;height:28px;">fingerprint</mat-icon>
+                  <span>{{ isSubmitting() ? 'चेहरा स्कॅन होत आहे...' : '🟢 काम सुरू करा (FACE PUNCH IN)' }}</span>
                 </button>
               } @else if (!isTrackingActive() && !attendance()?.hasPunchedOut) {
-                <button type="button" class="btn-punch-in" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
-                  <mat-icon>play_arrow</mat-icon>
-                  <span>{{ isSubmitting() ? 'Starting Live GPS...' : 'Resume Live Route Tracking' }}</span>
+                <button type="button" class="btn-punch-in" style="width:100%;justify-content:center;min-height:58px;font-size:1.05rem;border-radius:16px;" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
+                  <mat-icon style="font-size:26px;width:26px;height:26px;">play_arrow</mat-icon>
+                  <span>{{ isSubmitting() ? 'सुरू होत आहे...' : '▶ काम पुन्हा सुरू करा (Resume)' }}</span>
                 </button>
-                <button type="button" class="btn-punch-out" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
+                <button type="button" class="btn-punch-out" style="width:100%;justify-content:center;min-height:54px;font-size:1rem;border-radius:14px;" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
                   <mat-icon>logout</mat-icon>
-                  <span>Punch Out</span>
+                  <span>🔴 काम बंद करा (PUNCH OUT)</span>
                 </button>
               } @else if (isTrackingActive()) {
-                <button type="button" class="btn-ping" [disabled]="isPinging()" (click)="sendLivePing(true)">
-                  <mat-icon>my_location</mat-icon>
-                  <span>{{ isPinging() ? 'Updating GPS...' : 'Update GPS Now (Auto: ' + autoGpsCountdown() + 's)' }}</span>
-                </button>
-                <button type="button" class="btn-shortcut-quick" (click)="openShortcutModal()">
-                  <mat-icon>alt_route</mat-icon>
-                  <span>Mention Route Shortcut</span>
-                </button>
-                <label style="cursor:pointer;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;">
-                  📷 Before Work Photo
-                  <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'before_work')" />
-                </label>
-                <label style="cursor:pointer;background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;">
-                  📷 After Work Photo
-                  <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'after_work')" />
-                </label>
-                <button type="button" class="btn-punch-out" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
-                  <mat-icon>stop_circle</mat-icon>
-                  <span>{{ isSubmitting() ? 'Scanning Face...' : 'Stop Tracking & Face Punch Out' }}</span>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                  <button type="button" class="btn-ping" style="justify-content:center;min-height:52px;border-radius:14px;font-size:0.9rem;flex-direction:column;gap:2px;padding:10px 8px;" [disabled]="isPinging()" (click)="sendLivePing(true)">
+                    <mat-icon>my_location</mat-icon>
+                    <span>{{ isPinging() ? 'अपडेट...' : '📍 लोकेशन (' + autoGpsCountdown() + 's)' }}</span>
+                  </button>
+                  <button type="button" class="btn-shortcut-quick" style="justify-content:center;min-height:52px;border-radius:14px;font-size:0.9rem;flex-direction:column;gap:2px;padding:10px 8px;" (click)="openShortcutModal()">
+                    <mat-icon>alt_route</mat-icon>
+                    <span>🛣️ शॉर्टकट सांगा</span>
+                  </button>
+                  <label style="cursor:pointer;background:#eff6ff;color:#1d4ed8;border:2px solid #93c5fd;padding:12px 8px;border-radius:14px;font-size:0.88rem;font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-align:center;min-height:58px;">
+                    <span style="font-size:1.3rem;">📸</span>
+                    <span>आधीचा फोटो (Before)</span>
+                    <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'before_work')" />
+                  </label>
+                  <label style="cursor:pointer;background:#f0fdf4;color:#15803d;border:2px solid #86efac;padding:12px 8px;border-radius:14px;font-size:0.88rem;font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-align:center;min-height:58px;">
+                    <span style="font-size:1.3rem;">📸</span>
+                    <span>नंतरचा फोटो (After)</span>
+                    <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'after_work')" />
+                  </label>
+                </div>
+                <button type="button" class="btn-punch-out" style="width:100%;justify-content:center;min-height:58px;font-size:1.05rem;border-radius:16px;" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
+                  <mat-icon style="font-size:26px;width:26px;height:26px;">stop_circle</mat-icon>
+                  <span>{{ isSubmitting() ? 'चेहरा स्कॅन होत आहे...' : '🔴 काम बंद करा (FACE PUNCH OUT)' }}</span>
                 </button>
               } @else {
                 <div class="done-shift-msg">
@@ -748,6 +774,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   private onVisibilityChange = () => {
     if (document.visibilityState === 'visible') {
+      this.checkDeviceSecurity();
       if (this.isTrackingActive() && !this.isOnBreak()) {
         this.acquireWakeLock();
         this.startPingLoop();
@@ -761,6 +788,9 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   ngOnInit(): void {
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.checkDeviceSecurity();
+    // Pre-warm face detection models immediately so Punch-In / Punch-Out is instant (1–2 blinks)
+    this.faceService.ensureModelsLoaded().catch(() => {});
     this.loadStatus();
   }
 
@@ -827,6 +857,40 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   @ViewChild('workflowPanel') workflowPanelRef?: FieldWorkflowPanelComponent;
   showPunchFaceCam = signal(false);
+  locationWarning = signal<{ title: string; message: string; distanceM?: number; allowedRadiusM?: number } | null>(null);
+  securityWarning = signal<string | null>(null);
+
+  checkDeviceSecurity(): boolean {
+    try {
+      const bridge = (window as any)?.AndroidLocationTracker;
+      if (!bridge || typeof bridge.getSecurityStatus !== 'function') {
+        this.securityWarning.set(null);
+        return true;
+      }
+      const raw = bridge.getSecurityStatus();
+      const s = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (s?.devOptionsEnabled || s?.usbDebuggingEnabled || s?.debuggerAttached) {
+        const msg = 'कृपया फोनमधील "Developer Options" आणि "USB Debugging" बंद करा, मगच हजेरी व ट्रॅकिंग सुरू होईल. (Please turn OFF Developer Options in phone Settings to continue.)';
+        this.securityWarning.set(msg);
+        return false;
+      }
+      if (s?.isRooted) {
+        this.securityWarning.set('Rooted device detected! For security reasons, attendance cannot be marked on this phone.');
+        return false;
+      }
+      this.securityWarning.set(null);
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  openPhoneSecuritySettings(): void {
+    try {
+      const bridge = (window as any)?.AndroidLocationTracker;
+      bridge?.openDeveloperSettings?.();
+    } catch {}
+  }
   punchFaceStatus = signal('Starting camera...');
   punchFacingMode = signal<'user' | 'environment'>('user');
   private activePunchStream: MediaStream | null = null;
@@ -850,6 +914,12 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   }
 
   async punchInAndTrack(): Promise<void> {
+    this.locationWarning.set(null);
+    if (!this.checkDeviceSecurity()) {
+      this.snackBar.open('Please turn OFF Developer Options in Settings first.', 'Settings', { duration: 6000 })
+        .onAction().subscribe(() => this.openPhoneSecuritySettings());
+      return;
+    }
     // Immediately warn if employee's face is NOT registered yet — do NOT waste time asking to blink!
     if (this.empProfile()?.hasRegisteredFace === false) {
       const pending = this.empProfile()?.faceRequestStatus === 'pending';
@@ -881,10 +951,11 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       await new Promise((r) => setTimeout(r, 500));
 
       this.punchFaceStatus.set('Look straight & blink once...');
-      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.punchFaceStatus.set(m), 10000);
-      if (!blinked) {
+      const det = await this.faceService.scanFaceWithFastBlink(video, (m) => this.punchFaceStatus.set(m), 8000);
+      if (!det || !det.descriptor) {
         const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
         const token = this.authService.getToken();
+        const reasonMsg = this.faceService.getLastRejectionReason() || 'Full face not detected clearly. Look straight at the camera and blink once.';
         fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -895,31 +966,10 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
             photoData: failPhoto,
             deviceId: this.currentDevice.deviceId,
             deviceName: this.currentDevice.deviceName,
-            reason: 'Face / blink not clearly detected during punch-in'
+            reason: reasonMsg
           })
         }).catch(() => {});
-        throw new Error('Face not detected clearly. चांगल्या प्रकाशात समोर पाहून एकदा डोळे मिचकावा.');
-      }
-
-      this.punchFaceStatus.set('Verifying face...');
-      const det = await this.faceService.extractFaceDescriptor(video);
-      if (!det || !det.descriptor) {
-        const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
-        const token = this.authService.getToken();
-        fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({
-            attemptType: 'self_punch_in',
-            status: 'no_face',
-            livenessVerified: true,
-            photoData: failPhoto,
-            deviceId: this.currentDevice.deviceId,
-            deviceName: this.currentDevice.deviceName,
-            reason: 'No face detected after liveness check during punch-in'
-          })
-        }).catch(() => {});
-        throw new Error('No face detected. Please look directly at the camera.');
+        throw new Error(reasonMsg);
       }
       const faceDescriptor: number[] = Array.from(det.descriptor as ArrayLike<number>);
       const facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
@@ -949,12 +999,29 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
         .subscribe({
           next: (res) => {
             this.isSubmitting.set(false);
+            if (res?.blocked || res?.success === false) {
+              const warningMsg = res?.message || 'Please go to your assigned work location to punch in.';
+              const isNoGps = res?.warningCode === 'NO_GPS' || res?.data?.warningCode === 'NO_GPS';
+              this.locationWarning.set({
+                title: isNoGps ? 'Location (GPS) Required' : 'Outside Assigned Work Location',
+                message: warningMsg,
+                distanceM: res?.data?.distanceM,
+                allowedRadiusM: res?.data?.allowedRadiusM
+              });
+              this.snackBar.open(warningMsg, 'OK', { duration: 8000 });
+              return;
+            }
+            this.locationWarning.set(null);
+            this.syncNativeLocationService(true);
             this.snackBar.open(res?.message || 'Face Verified, Punched In & Live Tracking Started!', 'OK', { duration: 4000 });
             this.loadStatus();
           },
           error: (err) => {
             this.isSubmitting.set(false);
-            this.snackBar.open(err?.error?.message || 'Failed to Punch In & Start Tracking.', 'OK', { duration: 5000 });
+            this.showPunchFaceCam.set(false);
+            stream?.getTracks().forEach((t) => t.stop());
+            const msg = err?.error?.message || 'Unable to punch in right now. Please try again.';
+            this.snackBar.open(msg, 'OK', { duration: 6000 });
           }
         });
     } catch (e: any) {
@@ -990,25 +1057,22 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       await new Promise((r) => setTimeout(r, 500));
 
       this.punchFaceStatus.set('Look straight & blink once to Punch Out...');
-      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.punchFaceStatus.set(m), 10000);
-      if (!blinked) {
+      const det = await this.faceService.scanFaceWithFastBlink(video, (m) => this.punchFaceStatus.set(m), 8000);
+      if (!det || !det.descriptor) {
         const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
         const token = this.authService.getToken();
+        const reasonMsg = this.faceService.getLastRejectionReason() || 'Full face not detected clearly for Punch Out. Look straight & blink once.';
         fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           body: JSON.stringify({
             attemptType: 'self_punch_out', status: 'liveness_failed', livenessVerified: false,
             photoData: failPhoto, deviceId: this.currentDevice.deviceId, deviceName: this.currentDevice.deviceName,
-            reason: 'Face / blink not detected during punch-out'
+            reason: reasonMsg
           })
         }).catch(() => {});
-        throw new Error('Face not detected clearly for Punch Out. चांगल्या प्रकाशात पुन्हा try करा.');
+        throw new Error(reasonMsg);
       }
-
-      this.punchFaceStatus.set('Verifying face for Punch Out...');
-      const det = await this.faceService.extractFaceDescriptor(video);
-      if (!det || !det.descriptor) throw new Error('No face detected. Please look directly at the camera.');
       faceDescriptor = Array.from(det.descriptor as ArrayLike<number>);
       facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
       livenessVerified = true;

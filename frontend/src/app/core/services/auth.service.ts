@@ -166,7 +166,12 @@ export class AuthService {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
     const isAndroid = /Android/i.test(ua);
     const isIos = /iPhone|iPad|iPod/i.test(ua);
-    const deviceName = isAndroid ? 'Android Mobile' : (isIos ? 'iPhone / iOS' : 'Web Browser');
+    const modelMatch = isAndroid ? ua.match(/Android[^;]*;\s*([^)]+?)\s*(?:Build\/|\))/i) : null;
+    const baseName = isAndroid
+      ? (modelMatch?.[1]?.trim() ? `Android (${modelMatch[1].trim().slice(0, 28)})` : 'Android Mobile')
+      : (isIos ? 'iPhone / iOS' : 'Web Browser');
+    const shortTag = deviceId.replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase();
+    const deviceName = shortTag ? `${baseName} #${shortTag}` : baseName;
     return { deviceId, deviceName };
   }
 

@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
@@ -8,12 +8,13 @@ import { ActivatedRoute } from '@angular/router';
 import { FieldOperationsService } from '../../../core/services/field-operations.service';
 import { WorkAreaTrackingService } from '../../attendance/services/work-area-tracking.service';
 import { FaceRecognitionService } from '../../../core/services/face-recognition.service';
+import { EmployeeOverviewModalComponent } from '../components/employee-overview-modal.component';
 import * as L from 'leaflet';
 
 @Component({
   selector: 'app-tracker-operations-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, DatePipe, MatIconModule, MatSnackBarModule],
+  imports: [CommonModule, FormsModule, DatePipe, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent],
   template: `
     <div class="ops-page">
       <div class="ops-head">
@@ -115,7 +116,9 @@ import * as L from 'leaflet';
                 @for (row of filteredAttendanceRows(); track row.employee_id) {
                   <tr>
                     <td>
-                      <strong>{{ row.employee_name }}</strong>
+                      <button type="button" (click)="selectedProfileEmpId.set(row.employee_id)" style="border:none;background:transparent;padding:0;text-align:left;cursor:pointer;font-weight:800;color:#0f172a;text-decoration:underline;text-decoration-color:#94a3b8;">
+                        {{ row.employee_name }}
+                      </button>
                       <small class="d-block text-muted">{{ row.employee_code }} • {{ row.street_name || '—' }}</small>
                       <small class="d-block text-muted">In: <b>{{ row.check_in || '—' }}</b> | Out: <b>{{ row.check_out || '—' }}</b></small>
                       @if (row.failed_face_attempts_today > 0) {
@@ -286,7 +289,13 @@ import * as L from 'leaflet';
                       }
                     </td>
                     <td>
-                      <strong>{{ log.employee_name || 'Unidentified Face' }}</strong>
+                      @if (log.employee_id) {
+                        <button type="button" (click)="selectedProfileEmpId.set(log.employee_id)" style="border:none;background:transparent;padding:0;text-align:left;cursor:pointer;font-weight:800;color:#0f172a;text-decoration:underline;text-decoration-color:#94a3b8;">
+                          {{ log.employee_name || 'Unidentified Face' }}
+                        </button>
+                      } @else {
+                        <strong>{{ log.employee_name || 'Unidentified Face' }}</strong>
+                      }
                       <small class="d-block text-muted">{{ log.employee_code || '—' }} • Sup: {{ log.supervisor_name || 'Admin' }}</small>
                     </td>
                     <td><small><b>{{ log.attempt_type }}</b></small></td>
@@ -647,8 +656,55 @@ import * as L from 'leaflet';
 
       <!-- TAB 3: DEVICE APPROVALS & 5-CAPTURE FACE ENROLLMENTS (SEPARATE QUEUES!) -->
       @if (tab() === 'approvals') {
+        <div class="panel-card" [style.border]="pendingDeviceAlertCount() > 0 ? '2px solid #f59e0b' : null">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <h3 style="margin:0;">
+              1. New Device Login Requests (Lost Phone / Device Change)
+              @if (pendingDeviceAlertCount() > 0) {
+                <span class="badge b-escalated" style="margin-left:8px;">{{ pendingDeviceAlertCount() }} PENDING</span>
+              }
+            </h3>
+            <button type="button" class="btn-ref" (click)="loadApprovals()"><mat-icon>refresh</mat-icon> Refresh</button>
+          </div>
+          <p class="text-muted" style="margin:0 0 10px;font-size:0.82rem;">
+            When an employee tries to log in from a new/second phone, their request appears here. Clicking <strong>Approve New Phone</strong> logs out the old phone and allows login on the new phone.
+          </p>
+          <div class="table-wrap">
+            <table class="data-tbl">
+              <thead>
+                <tr><th>Employee</th><th>Old Device</th><th>New Device Requested</th><th>Requested At</th><th>Status</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                @for (al of deviceAlerts(); track al.id) {
+                  <tr [style.background]="al.status === 'unreviewed' ? '#fffbeb' : null">
+                    <td><strong>{{ al.employee_name }}</strong><small class="d-block text-muted">{{ al.employee_code }} • {{ al.branch_name || 'Main' }}</small></td>
+                    <td>{{ al.previous_device_name || al.previous_device_id || '—' }}</td>
+                    <td><strong style="color:#b45309;">{{ al.new_device_name || al.new_device_id }}</strong></td>
+                    <td>{{ al.created_at | date:'dd MMM yyyy, hh:mm a' }}</td>
+                    <td>
+                      <span class="badge" [ngClass]="al.status === 'approved_new_device' ? 'b-closed' : (al.status === 'flagged' ? 'b-open' : 'b-escalated')">
+                        {{ al.status === 'approved_new_device' ? 'APPROVED' : (al.status === 'flagged' ? 'REJECTED' : 'PENDING APPROVAL') }}
+                      </span>
+                    </td>
+                    <td class="act-cell">
+                      @if (al.status === 'unreviewed') {
+                        <button type="button" class="btn-sm btn-green" (click)="resolveNewDeviceRequest(al, 'approved_new_device')">Approve New Phone</button>
+                        <button type="button" class="btn-sm btn-red" (click)="resolveNewDeviceRequest(al, 'flagged')">Reject</button>
+                      } @else {
+                        <span class="text-muted">Reviewed</span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="6" class="empty-td">No new device login requests yet.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="panel-card">
-          <h3>1. Phone / Device Approval Queue (Separate from Face Enrollment)</h3>
+          <h3>2. Registered Phone / Device Links</h3>
           <div class="table-wrap">
             <table class="data-tbl">
               <thead>
@@ -678,7 +734,7 @@ import * as L from 'leaflet';
         </div>
 
         <div class="panel-card">
-          <h3>2. Face Enrollment Queue (Eye-Blink Single Capture / 5-Pose Compatible)</h3>
+          <h3>3. Face Enrollment Queue (Eye-Blink Single Capture / 5-Pose Compatible)</h3>
           <div class="table-wrap">
             <table class="data-tbl">
               <thead>
@@ -728,7 +784,7 @@ import * as L from 'leaflet';
               <tbody>
                 @for (m of team(); track m.employee_id) {
                   <tr>
-                    <td><strong>{{ m.employee_name }}</strong><small class="d-block text-muted">{{ m.employee_code }}</small></td>
+                    <td><button type="button" (click)="selectedProfileEmpId.set(m.employee_id)" style="border:none;background:transparent;padding:0;text-align:left;cursor:pointer;font-weight:800;color:#0f172a;text-decoration:underline;text-decoration-color:#94a3b8;">{{ m.employee_name }}</button><small class="d-block text-muted">{{ m.employee_code }}</small></td>
                     <td>{{ m.street_name || '—' }}<small class="d-block text-muted">{{ m.ward_name || '—' }}</small></td>
                     <td>
                       <div style="display:flex;align-items:center;gap:8px;">
@@ -1006,6 +1062,13 @@ import * as L from 'leaflet';
           </div>
         </div>
       }
+      @if (selectedProfileEmpId()) {
+        <app-employee-overview-modal
+          [employeeId]="selectedProfileEmpId()!"
+          (close)="selectedProfileEmpId.set(null)"
+          (changed)="refreshCurrent()">
+        </app-employee-overview-modal>
+      }
     </div>
   `,
   styles: [`
@@ -1130,6 +1193,9 @@ export class TrackerOperationsPageComponent implements OnInit {
   employees = signal<any[]>([]);
   rosters = signal<any[]>([]);
   previousRoutes = signal<any[]>([]);
+  deviceAlerts = signal<any[]>([]);
+  selectedProfileEmpId = signal<string | null>(null);
+  pendingDeviceAlertCount = computed(() => this.deviceAlerts().filter((a) => a.status === 'unreviewed').length);
   devices = signal<any[]>([]);
   faceEnrollments = signal<any[]>([]);
   team = signal<any[]>([]);
@@ -1335,7 +1401,7 @@ export class TrackerOperationsPageComponent implements OnInit {
         : await this.faceService.extractFaceDescriptor(video);
       if (!det || !det.descriptor) {
         this.empFaceModalBusy.set(false);
-        this.empFaceModalStatus.set('No face detected! Move closer & check light.');
+        this.empFaceModalStatus.set(this.faceService.getLastRejectionReason() || 'No full face detected! Center full face clearly inside the frame.');
         return;
       }
       await this.submitEmpFaceResult(emp, mode, Array.from(det.descriptor as ArrayLike<number>), det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 280, 210));
@@ -1553,8 +1619,28 @@ export class TrackerOperationsPageComponent implements OnInit {
     });
   }
   loadApprovals(): void {
+    this.tracking.listDeviceAlerts().subscribe({ next: (r: any) => this.deviceAlerts.set(r?.data?.alerts || []) });
     this.ops.listDevices().subscribe({ next: (r: any) => this.devices.set(r?.data || []) });
     this.ops.listFaceEnrollments().subscribe({ next: (r: any) => this.faceEnrollments.set(r?.data || []) });
+  }
+  resolveNewDeviceRequest(al: any, action: 'approved_new_device' | 'flagged'): void {
+    const label = action === 'approved_new_device'
+      ? `Approve new device "${al.new_device_name || al.new_device_id}" for ${al.employee_name}? Old phone will be logged out.`
+      : `Reject new device request from ${al.employee_name}?`;
+    if (!confirm(label)) return;
+    this.tracking.resolveDeviceAlert(al.id, action).subscribe({
+      next: () => {
+        this.snack.open(
+          action === 'approved_new_device'
+            ? 'New device approved! Old phone logged out — employee can now log in on the new phone.'
+            : 'Device-change request rejected.',
+          'OK',
+          { duration: 4500 }
+        );
+        this.loadApprovals();
+      },
+      error: (e) => this.snack.open(e?.error?.message || 'Failed to update request', 'OK', { duration: 4000 })
+    });
   }
   loadTeam(): void {
     this.ops.getMyTeam().subscribe({ next: (r: any) => this.team.set(r?.data || []) });

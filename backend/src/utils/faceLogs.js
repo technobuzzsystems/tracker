@@ -135,20 +135,40 @@ async function checkAndClaimActiveSession(employeeId, deviceId, deviceName) {
       const startedMs = cur.active_session_started_at ? new Date(cur.active_session_started_at).getTime() : 0;
       const ageDays = startedMs ? (Date.now() - startedMs) / (1000 * 60 * 60 * 24) : 0;
       if (ageDays < 365) {
-        // Record pending device-change request so Admin sees it and can approve/reset in Devices & Face tab
+        // Record (or refresh) pending device-change request so Admin sees it and can approve in Device & Face Approvals
         try {
           const empInfo = await db.query(`SELECT company_id, branch_id FROM employees WHERE id = $1 LIMIT 1`, [employeeId]);
           const ei = empInfo.rows[0] || {};
-          await db.query(
-            `INSERT INTO work_area_device_alerts
-               (employee_id, company_id, branch_id, previous_device_id, previous_device_name,
-                new_device_id, new_device_name, status)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,'unreviewed')`,
-            [employeeId, ei.company_id || null, ei.branch_id || null, cur.active_device_id, cur.active_device_name, incomingDevId, incomingDevName]
+          const existing = await db.query(
+            `SELECT id FROM work_area_device_alerts
+             WHERE employee_id = $1 AND new_device_id = $2 AND status = 'unreviewed'
+             ORDER BY created_at DESC LIMIT 1`,
+            [employeeId, incomingDevId]
           );
-        } catch (_) {}
+          if (existing.rows[0]) {
+            await db.query(
+              `UPDATE work_area_device_alerts
+               SET previous_device_id = $1,
+                   previous_device_name = $2,
+                   new_device_name = $3,
+                   created_at = CURRENT_TIMESTAMP
+               WHERE id = $4`,
+              [cur.active_device_id, cur.active_device_name, incomingDevName, existing.rows[0].id]
+            );
+          } else {
+            await db.query(
+              `INSERT INTO work_area_device_alerts
+                 (employee_id, company_id, branch_id, previous_device_id, previous_device_name,
+                  new_device_id, new_device_name, status)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,'unreviewed')`,
+              [employeeId, ei.company_id || null, ei.branch_id || null, cur.active_device_id, cur.active_device_name, incomingDevId, incomingDevName]
+            );
+          }
+        } catch (alertErr) {
+          console.warn('[DeviceAlert] Failed to record device-change request:', alertErr.message);
+        }
         throw new AppError(
-          `Already registered/logged in on another device (${cur.active_device_name || 'Unknown Device'}). नवीन device वर login करण्यासाठी Admin चे approval गरजेचे आहे (request Admin कडे पाठवली आहे).`,
+          `Your account is currently active on another device (${cur.active_device_name || 'Old Device'}). A device-change request has been sent to Admin for approval. Once Admin approves, you can log in on this new device.`,
           403
         );
       }

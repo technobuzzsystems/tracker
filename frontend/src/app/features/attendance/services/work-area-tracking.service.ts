@@ -28,6 +28,9 @@ export interface AssignedWorkAreaRoute {
   longitude: number;
   radius_m: number;
   route_type?: 'circle' | 'path';
+  coverage_mode?: 'on_route' | 'inside_route';
+  included_sub_routes?: Array<{ id: string; route_name: string; route_type?: string; radius_m?: number }>;
+  included_sub_routes_count?: number;
   path_points?: RoutePathPoint[];
   waypoints: RouteWaypoint[];
   is_active: boolean;
@@ -259,6 +262,18 @@ export class WorkAreaTrackingService {
 
   resetEmployeeDevice(employeeId: string): Observable<any> {
     return this.http.delete<any>(`${this.baseUrl}/employees/${employeeId}/device`);
+  }
+
+  assignCurrentPathAsRoute(sessionId: string, payload: { routeName?: string; radiusM?: number } = {}): Observable<any> {
+    return this.http.post<any>(`${this.baseUrl}/sessions/${sessionId}/assign-current-path`, payload);
+  }
+
+  getEmployeeOverview(employeeId: string): Observable<any> {
+    return this.http.get<any>(`${this.baseUrl}/employees/${employeeId}/overview`);
+  }
+
+  assignEmployeeSupervisor(employeeId: string, supervisorId: string | null): Observable<any> {
+    return this.http.patch<any>(`${this.baseUrl}/employees/${employeeId}/supervisor`, { supervisorId });
   }
 
   // ─── Tracker Portal: Dashboard, Safe Employees, Rides & Reports ────────────

@@ -330,9 +330,10 @@ exports.listWorkPhotos = async (user, { date, employeeId, page, limit, search } 
        AND wp.work_date = $2::date
        AND ($3::uuid IS NULL OR wp.employee_id = $3)
        AND ($4::text IS NULL OR LOWER(COALESCE(e.employee_code,'') || ' ' || COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'') || ' ' || COALESCE(wp.address,'')) LIKE $4)
+       AND ($5::uuid IS NULL OR e.created_by = $5)
      ORDER BY wp.captured_at DESC
-     LIMIT $5 OFFSET $6`,
-    [getCompFilter(user), targetDate, employeeId || null, searchLike, wantsPage ? safeLimit : 200, wantsPage ? offset : 0]
+     LIMIT $6 OFFSET $7`,
+    [getCompFilter(user), targetDate, employeeId || null, searchLike, getSupFilter(user), wantsPage ? safeLimit : 200, wantsPage ? offset : 0]
   );
   const total = rows[0]?._total_count || 0;
   const cleanRows = rows.map(({ _total_count, ...r }) => r);
@@ -525,6 +526,7 @@ exports.listSupervisors = async (user) => {
 
 exports.listStaff = async (user, { page, limit, search, approvalStatus } = {}) => {
   const comp = getCompFilter(user);
+  const supFilter = getSupFilter(user);
   const q = String(search || '').trim().toLowerCase();
   const ap = String(approvalStatus || '').trim().toLowerCase();
   const wantsPage = page !== undefined || limit !== undefined || q !== '' || (ap !== '' && ap !== 'all');
@@ -551,9 +553,10 @@ exports.listStaff = async (user, { page, limit, search, approvalStatus } = {}) =
        AND ($1::uuid IS NULL OR u.company_id = $1 OR e.company_id = $1)
        AND ($2::text IS NULL OR LOWER(COALESCE(e.employee_code,'') || ' ' || COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'') || ' ' || COALESCE(u.email,'') || ' ' || COALESCE(etc.username,'') || ' ' || COALESCE(e.contact_number,'') || ' ' || COALESCE(sup.first_name,'')) LIKE $2)
        AND ($3::text IS NULL OR COALESCE(e.approval_status, 'approved') = $3)
+       AND ($4::uuid IS NULL OR e.created_by = $4)
      ORDER BY CASE WHEN COALESCE(e.approval_status, 'approved') = 'pending_approval' THEN 0 ELSE 1 END, u.created_at DESC
-     LIMIT $4 OFFSET $5`,
-    [comp, searchLike, apFilter, wantsPage ? safeLimit : 5000, wantsPage ? offset : 0]
+     LIMIT $5 OFFSET $6`,
+    [comp, searchLike, apFilter, supFilter, wantsPage ? safeLimit : 5000, wantsPage ? offset : 0]
   );
   const total = rows[0]?._total_count || 0;
   const cleanRows = rows.map(({ _total_count, ...r }) => r);
@@ -1854,7 +1857,7 @@ exports.getControlRoom = async (user, { date, zoneId, wardId, supervisorId } = {
        AND ($2::uuid IS NULL OR e.created_by = $2)
      ORDER BY CASE ex.incident_status WHEN 'open' THEN 0 WHEN 'escalated' THEN 1 WHEN 'acknowledged' THEN 2 ELSE 3 END, ex.exit_time DESC
      LIMIT 100`,
-    [getCompFilter(user), supervisorId || getSupFilter(user)]
+    [getCompFilter(user), getSupFilter(user) || supervisorId || null]
   );
 
   return {
@@ -1918,8 +1921,9 @@ exports.listTransfers = async (user) => {
      LEFT JOIN employee_work_areas ta ON t.to_work_area_id = ta.id
      LEFT JOIN users u ON t.authorized_by = u.id
      WHERE ($1::uuid IS NULL OR t.company_id = $1)
+       AND ($2::uuid IS NULL OR e.created_by = $2)
      ORDER BY t.effective_at DESC LIMIT 100`,
-    [getCompFilter(user)]
+    [getCompFilter(user), getSupFilter(user)]
   );
   return rows;
 };
@@ -2022,8 +2026,9 @@ exports.listInspections = async (user) => {
      LEFT JOIN employees e ON i.employee_id = e.id
      LEFT JOIN users ins ON i.inspector_id = ins.id
      WHERE ($1::uuid IS NULL OR i.company_id = $1)
+       AND ($2::uuid IS NULL OR e.created_by = $2 OR i.inspector_id = $2)
      ORDER BY i.created_at DESC LIMIT 150`,
-    [getCompFilter(user)]
+    [getCompFilter(user), getSupFilter(user)]
   );
   return rows;
 };
@@ -2294,7 +2299,7 @@ exports.getReport = async (user, query = {}) => {
   const sDate = query.startDate || getTodayIST();
   const eDate = query.endDate || sDate;
   const comp = getCompFilter(user);
-  const sup = query.supervisorId || getSupFilter(user);
+  const sup = getSupFilter(user) || query.supervisorId || null;
   const empFilter = query.employeeId || null;
   const zoneFilter = query.zoneId || null;
   const wardFilter = query.wardId || null;
