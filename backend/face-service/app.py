@@ -106,7 +106,7 @@ def pose(img):
             "Show only one face in good light.")
     pts = result.face_landmarks[0]
     left, right = pts[33].x, pts[263].x
-    require(right - left > 0.06 and all(0.01 < p.x < 0.99 and 0.01 < p.y < 0.99 for p in pts),
+    require(right - left > 0.055 and all(0.005 < p.x < 0.995 and 0.005 < p.y < 0.995 for p in pts),
             "Keep your whole face inside the oval.")
     eyes = {c.category_name: c.score for c in result.face_blendshapes[0]}
     return ((pts[1].x - left) / (right - left) - 0.5, eyes.get("eyeBlinkLeft", -1), eyes.get("eyeBlinkRight", -1))
@@ -116,11 +116,11 @@ def check_pose(step, values):
     yaw, left, right = values
     require(min(left, right) >= 0)
     if step == "blink":
-        require(abs(yaw) < 0.21 and min(left, right) >= 0.36, "Close both eyes briefly, then open.")
+        require(abs(yaw) < 0.24 and min(left, right) >= 0.30, "Close both eyes briefly, then open.")
     elif step == "front":
-        require(abs(yaw) <= 0.17 and max(left, right) <= 0.33, "Look straight with both eyes open.")
+        require(abs(yaw) <= 0.20 and max(left, right) <= 0.35, "Look straight with both eyes open.")
     else:
-        require(step in ("left", "right") and yaw * (1 if step == "right" else -1) >= 0.18)
+        require(step in ("left", "right") and yaw * (1 if step == "right" else -1) >= 0.14)
 
 
 class DetectRequest(BaseModel):

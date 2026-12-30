@@ -75,6 +75,7 @@ router.get('/rides-report', managementOrTrackerAdmin, controller.getRidesReport)
 router.get('/live-monitor', managementOrTrackerAdmin, controller.getLiveMonitor);
 router.get('/history-trail', managementOrTrackerAdmin, controller.getHistoryTrail);
 router.get('/report', managementOrTrackerAdmin, controller.getReport);
+router.get('/reports/monthly-attendance', managementOrTrackerAdmin, controller.getMonthlyAttendanceRouteReport);
 router.get('/exits/:id/trail', managementOrTrackerAdmin, controller.getExitTrail);
 router.patch('/exits/:id/review', managementOrTrackerAdmin, controller.reviewExit);
 

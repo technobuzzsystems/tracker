@@ -9,7 +9,7 @@
  */
 
 function getConfig() {
-  const url = String(process.env.FACE_SERVICE_URL ?? 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
+  const url = String(process.env.FACE_SERVICE_URL ?? 'http://127.0.0.1:8009').trim().replace(/\/+$/, '');
   const threshold = Number(process.env.FACE_SERVICE_THRESHOLD || 0.363);
   const timeoutMs = Number(process.env.FACE_SERVICE_TIMEOUT_MS || 8000);
   if (!(threshold > 0 && threshold < 1) || !(timeoutMs > 0 && timeoutMs <= 30000)) throw new Error('Invalid face service configuration');

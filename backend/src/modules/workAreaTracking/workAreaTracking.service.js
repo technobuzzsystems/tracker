@@ -5180,3 +5180,469 @@ exports.assignEmployeeSupervisor = async (user, employeeId, supervisorId) => {
   }
   return { employeeId, supervisorId: supVal, supervisorName };
 };
+
+// ============================================================================
+// MONTHLY ATTENDANCE & EXACT INSIDE-ROUTE HOURS MATRIX REPORT
+// ============================================================================
+
+function parseTimeToHours(timeStr) {
+  if (!timeStr) return null;
+  const parts = String(timeStr).trim().split(':');
+  const h = Number(parts[0]);
+  const m = Number(parts[1] || 0);
+  const s = Number(parts[2] || 0);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s)) return null;
+  return h + m / 60 + s / 3600;
+}
+
+function shiftDurationHours(shiftStart, shiftEnd, fallbackHours = 8) {
+  const s = parseTimeToHours(shiftStart);
+  const e = parseTimeToHours(shiftEnd);
+  if (s == null || e == null) return fallbackHours;
+  let diff = e - s;
+  if (diff <= 0) diff += 24; // handle overnight shift
+  return diff > 0 && diff <= 24 ? Number(diff.toFixed(2)) : fallbackHours;
+}
+
+function formatHoursHM(hours) {
+  const totalMin = Math.max(0, Math.round((Number(hours) || 0) * 60));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function toIsoDate(year, month1, day) {
+  return `${year}-${String(month1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+exports.getMonthlyAttendanceRouteReport = async (user, query = {}) => {
+  await ensureWorkAreaTrackingSchema();
+  const role = normalizeRole(user?.role);
+  const nowIST = moment().tz(TZ);
+  const rawMonth = String(query.month || nowIST.format('YYYY-MM')).trim();
+  const mMatch = rawMonth.match(/^(\d{4})-(\d{2})$/);
+  const year = mMatch ? Number(mMatch[1]) : nowIST.year();
+  const month1 = mMatch ? Number(mMatch[2]) : (nowIST.month() + 1);
+  if (month1 < 1 || month1 > 12 || year < 2020 || year > 2100) {
+    throw new AppError('Invalid month format. Use YYYY-MM.', 400);
+  }
+
+  const monthStr = `${year}-${String(month1).padStart(2, '0')}`;
+  const daysInMonth = moment.tz(`${monthStr}-01`, 'YYYY-MM-DD', TZ).daysInMonth();
+  const startDate = toIsoDate(year, month1, 1);
+  const endDate = toIsoDate(year, month1, daysInMonth);
+  const todayStr = nowIST.format('YYYY-MM-DD');
+
+  const employeeIdFilter = query.employeeId && String(query.employeeId).trim() && String(query.employeeId).toUpperCase() !== 'ALL'
+    ? String(query.employeeId).trim()
+    : null;
+
+  const empValues = [];
+  const empConds = buildTenantFilter(user, 'e', empValues);
+  empConds.push(`e.status = 'active'`);
+  // Multi-supervisor strict data isolation
+  if (isBranchAdmin(role) && !user?.has_tracker_admin_access) {
+    empValues.push(user.id);
+    empConds.push(`e.created_by = $${empValues.length}::uuid`);
+  }
+  if (employeeIdFilter) {
+    empValues.push(employeeIdFilter);
+    empConds.push(`e.id = $${empValues.length}::uuid`);
+  }
+
+  const { rows: employees } = await db.query(
+    `SELECT e.id, e.employee_code, e.company_id,
+            COALESCE(e.joining_date, (e.created_at AT TIME ZONE 'Asia/Kolkata')::date)::text AS joined_date,
+            TRIM(COALESCE(e.first_name, '') || ' ' || COALESCE(e.last_name, '')) AS employee_name,
+            COALESCE(NULLIF(TRIM(COALESCE(sup.first_name, '') || ' ' || COALESCE(sup.last_name, '')), ''), 'Admin') AS supervisor_name,
+            b.branch_name
+     FROM employees e
+     LEFT JOIN users sup ON e.created_by = sup.id
+     LEFT JOIN branches b ON e.branch_id = b.id
+     WHERE ${empConds.join(' AND ')}
+     ORDER BY e.first_name ASC, e.last_name ASC, e.employee_code ASC`,
+    empValues
+  );
+
+  if (employeeIdFilter && employees.length === 0) {
+    throw new AppError('Employee not found or outside your assigned team.', 404);
+  }
+
+  const dayHeaders = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    dayHeaders.push({
+      day: String(d).padStart(2, '0'),
+      date: toIsoDate(year, month1, d),
+      weekday: moment.tz(toIsoDate(year, month1, d), 'YYYY-MM-DD', TZ).day(), // 0=Sun..6=Sat
+      isFuture: toIsoDate(year, month1, d) > todayStr
+    });
+  }
+
+  if (employees.length === 0) {
+    return {
+      month: monthStr,
+      monthLabel: moment.tz(`${monthStr}-01`, 'YYYY-MM-DD', TZ).format('MMMM YYYY'),
+      startDate,
+      endDate,
+      daysInMonth,
+      dayHeaders,
+      standardHoursPerDay: 8,
+      employees: [],
+      summary: { totalEmployees: 0, totalAssignedHours: 0, totalInsideRouteHours: 0, totalOutsideRouteHours: 0 }
+    };
+  }
+
+  const empIds = employees.map((e) => e.id);
+  const companyId = user?.company_id || employees[0]?.company_id || null;
+
+  const [policyRes, attRes, rosterRes, sessRes, logsRes] = await Promise.all([
+    db.query(
+      `SELECT standard_hours_per_day, shift_start_time, shift_end_time, weekly_off_days
+       FROM attendance_policy_settings
+       WHERE company_id = $1::uuid OR company_id IS NULL
+       ORDER BY (company_id IS NULL) ASC, effective_from DESC
+       LIMIT 1`,
+      [companyId]
+    ),
+    db.query(
+      `SELECT employee_id, date::text AS date_str, status, check_in::text AS check_in, check_out::text AS check_out, work_hours
+       FROM attendance
+       WHERE employee_id = ANY($1::uuid[])
+         AND deleted_at IS NULL
+         AND date >= $2::date AND date <= $3::date`,
+      [empIds, startDate, endDate]
+    ),
+    db.query(
+      `SELECT employee_id, start_date::text AS start_date, end_date::text AS end_date,
+              shift_start::text AS shift_start, shift_end::text AS shift_end, shift_name,
+              weekdays, is_leave, is_cancelled, status
+       FROM street_rosters
+       WHERE employee_id = ANY($1::uuid[])
+         AND COALESCE(is_cancelled, false) = false
+         AND start_date <= $3::date AND end_date >= $2::date
+       ORDER BY start_date ASC`,
+      [empIds, startDate, endDate]
+    ),
+    db.query(
+      `SELECT employee_id, tracking_date::text AS date_str,
+              SUM(COALESCE(inside_minutes, 0))::float AS inside_minutes,
+              SUM(COALESCE(outside_minutes, 0))::float AS outside_minutes,
+              SUM(COALESCE(break_minutes, 0))::float AS break_minutes,
+              SUM(COALESCE(target_minutes, 0))::float AS target_minutes
+       FROM work_area_tracking_sessions
+       WHERE employee_id = ANY($1::uuid[])
+         AND tracking_date >= $2::date AND tracking_date <= $3::date
+       GROUP BY employee_id, tracking_date`,
+      [empIds, startDate, endDate]
+    ),
+    db.query(
+      `SELECT employee_id, session_id, is_outside,
+              (recorded_at AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
+              recorded_at
+       FROM employee_location_logs
+       WHERE employee_id = ANY($1::uuid[])
+         AND recorded_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Kolkata')
+         AND recorded_at < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+       ORDER BY employee_id, session_id, recorded_at ASC`,
+      [empIds, startDate, endDate]
+    )
+  ]);
+
+  const policy = policyRes.rows[0] || {};
+  const stdHours = Number(policy.standard_hours_per_day || 8) || 8;
+  const weeklyOffs = Array.isArray(policy.weekly_off_days)
+    ? policy.weekly_off_days.map((n) => Number(n))
+    : [0];
+
+  const attMap = new Map();
+  for (const a of attRes.rows) {
+    attMap.set(`${a.employee_id}|${a.date_str.slice(0, 10)}`, a);
+  }
+
+  const rostersByEmp = new Map();
+  for (const r of rosterRes.rows) {
+    const k = String(r.employee_id);
+    if (!rostersByEmp.has(k)) rostersByEmp.set(k, []);
+    rostersByEmp.get(k).push(r);
+  }
+
+  const sessMap = new Map();
+  for (const s of sessRes.rows) {
+    sessMap.set(`${s.employee_id}|${s.date_str.slice(0, 10)}`, s);
+  }
+
+  // Exact inside-route & outside-route seconds from real GPS ping intervals (gap-capped at 10 min / 600s)
+  const MAX_GAP_SEC = 600;
+  const DEFAULT_SINGLE_PING_SEC = 30;
+  const logDurationMap = new Map(); // key: emp|date -> { insideSec, outsideSec, pingCount }
+  let prev = null;
+  for (const row of logsRes.rows) {
+    const dateKey = String(row.date_str).slice(0, 10);
+    const mapKey = `${row.employee_id}|${dateKey}`;
+    if (!logDurationMap.has(mapKey)) {
+      logDurationMap.set(mapKey, { insideSec: 0, outsideSec: 0, pingCount: 0 });
+    }
+    const bucket = logDurationMap.get(mapKey);
+    bucket.pingCount += 1;
+
+    const tsMs = new Date(row.recorded_at).getTime();
+    if (prev && prev.employee_id === row.employee_id && prev.session_id === row.session_id && prev.dateKey === dateKey) {
+      const gapSec = Math.max(0, Math.min(MAX_GAP_SEC, (tsMs - prev.tsMs) / 1000));
+      const prevKey = `${prev.employee_id}|${prev.dateKey}`;
+      const prevBucket = logDurationMap.get(prevKey);
+      if (prev.is_outside) prevBucket.outsideSec += gapSec;
+      else prevBucket.insideSec += gapSec;
+    } else if (bucket.pingCount === 1) {
+      // Minimal credit for a single standalone ping
+      if (row.is_outside) bucket.outsideSec += DEFAULT_SINGLE_PING_SEC;
+      else bucket.insideSec += DEFAULT_SINGLE_PING_SEC;
+    }
+
+    prev = {
+      employee_id: row.employee_id,
+      session_id: row.session_id,
+      dateKey,
+      tsMs,
+      is_outside: Boolean(row.is_outside)
+    };
+  }
+
+  let grandAssigned = 0;
+  let grandInside = 0;
+  let grandOutside = 0;
+
+  const reportRows = employees.map((emp) => {
+    const empRosters = rostersByEmp.get(String(emp.id)) || [];
+    const hasMonthlyRosters = empRosters.length > 0;
+    const joinedDate = String(emp.joined_date || '').slice(0, 10) || startDate;
+    let presentDays = 0;
+    let halfDays = 0;
+    let leaveDays = 0;
+    let absentDays = 0;
+    let assignedTotal = 0;
+    let insideTotal = 0;
+    let outsideTotal = 0;
+
+    const days = dayHeaders.map((dh) => {
+      const key = `${emp.id}|${dh.date}`;
+      const att = attMap.get(key) || null;
+      const sess = sessMap.get(key) || null;
+      const logDur = logDurationMap.get(key) || null;
+      const isBeforeJoin = dh.date < joinedDate;
+
+      // Match active roster for this date (if any)
+      const dayRoster = empRosters.find((r) => {
+        const s = String(r.start_date).slice(0, 10);
+        const e = String(r.end_date).slice(0, 10);
+        if (dh.date < s || dh.date > e) return false;
+        if (Array.isArray(r.weekdays) && r.weekdays.length > 0) {
+          return r.weekdays.map(Number).includes(dh.weekday);
+        }
+        return true;
+      });
+
+      const isWeeklyOff = weeklyOffs.includes(dh.weekday);
+
+      // Inside & outside route hours from real GPS pings (fallback to session summary only if zero pings)
+      let insideHours = 0;
+      let outsideHours = 0;
+      if (logDur && logDur.pingCount > 0) {
+        insideHours = Number((logDur.insideSec / 3600).toFixed(2));
+        outsideHours = Number((logDur.outsideSec / 3600).toFixed(2));
+      } else if (sess) {
+        insideHours = Number(((Number(sess.inside_minutes) || 0) / 60).toFixed(2));
+        outsideHours = Number(((Number(sess.outside_minutes) || 0) / 60).toFixed(2));
+      }
+
+      const rawStatus = String(att?.status || '').toLowerCase();
+      const hasWorkRecord = Boolean(rawStatus) || insideHours > 0 || outsideHours > 0;
+
+      // Dates before employee joined (with no actual punch/GPS record) must NEVER be marked Absent or assigned hours!
+      let code = '—';
+      let assignedHours = 0;
+      if (isBeforeJoin && !hasWorkRecord) {
+        code = '—';
+        assignedHours = 0;
+      } else {
+        if (dayRoster && !dayRoster.is_leave) {
+          assignedHours = shiftDurationHours(dayRoster.shift_start, dayRoster.shift_end, stdHours);
+        } else if (!dh.isFuture && !isWeeklyOff) {
+          assignedHours = stdHours;
+        } else if (hasWorkRecord) {
+          assignedHours = stdHours;
+        }
+
+        if (rawStatus === 'present' || rawStatus === 'late' || rawStatus === 'wfh') {
+          code = 'P';
+          presentDays += 1;
+        } else if (rawStatus === 'half_day') {
+          code = 'HD';
+          halfDays += 1;
+        } else if (rawStatus === 'on_leave' || rawStatus === 'leave' || dayRoster?.is_leave) {
+          code = 'L';
+          leaveDays += 1;
+        } else if (rawStatus === 'absent') {
+          code = 'A';
+          absentDays += 1;
+        } else if (insideHours > 0 || outsideHours > 0) {
+          code = 'P';
+          presentDays += 1;
+        } else if (isWeeklyOff && !dh.isFuture) {
+          code = 'WO';
+        } else if (!dh.isFuture) {
+          code = 'A';
+          absentDays += 1;
+        }
+
+        if (code === 'L' || code === 'WO') {
+          assignedHours = 0;
+        }
+      }
+
+      assignedTotal += assignedHours;
+      insideTotal += insideHours;
+      outsideTotal += outsideHours;
+
+      return {
+        day: dh.day,
+        date: dh.date,
+        code,
+        before_join: isBeforeJoin && !hasWorkRecord,
+        status: att?.status || null,
+        check_in: att?.check_in ? String(att.check_in).slice(0, 8) : null,
+        check_out: att?.check_out ? String(att.check_out).slice(0, 8) : null,
+        assigned_hours: Number(assignedHours.toFixed(2)),
+        inside_hours: insideHours,
+        outside_hours: outsideHours,
+        tracked_hours: Number((insideHours + outsideHours).toFixed(2)),
+        ping_count: logDur?.pingCount || 0
+      };
+    });
+
+    assignedTotal = Number(assignedTotal.toFixed(2));
+    insideTotal = Number(insideTotal.toFixed(2));
+    outsideTotal = Number(outsideTotal.toFixed(2));
+    const trackedTotal = Number((insideTotal + outsideTotal).toFixed(2));
+    const compliancePct = assignedTotal > 0 ? Math.min(100, Number(((insideTotal / assignedTotal) * 100).toFixed(1))) : 0;
+
+    grandAssigned += assignedTotal;
+    grandInside += insideTotal;
+    grandOutside += outsideTotal;
+
+    return {
+      employee_id: emp.id,
+      employee_code: emp.employee_code,
+      employee_name: emp.employee_name,
+      joined_date: joinedDate,
+      supervisor_name: emp.supervisor_name,
+      branch_name: emp.branch_name || 'Main',
+      assigned_source: hasMonthlyRosters ? 'roster' : 'policy_default',
+      present_days: presentDays,
+      half_days: halfDays,
+      leave_days: leaveDays,
+      absent_days: absentDays,
+      assigned_hours_total: assignedTotal,
+      assigned_hours_formatted: formatHoursHM(assignedTotal),
+      inside_route_hours_total: insideTotal,
+      inside_route_hours_formatted: formatHoursHM(insideTotal),
+      outside_route_hours_total: outsideTotal,
+      outside_route_hours_formatted: formatHoursHM(outsideTotal),
+      total_tracked_hours: trackedTotal,
+      compliance_pct: compliancePct,
+      days
+    };
+  });
+
+  return {
+    month: monthStr,
+    monthLabel: moment.tz(`${monthStr}-01`, 'YYYY-MM-DD', TZ).format('MMMM YYYY'),
+    startDate,
+    endDate,
+    daysInMonth,
+    dayHeaders,
+    standardHoursPerDay: stdHours,
+    employees: reportRows,
+    summary: {
+      totalEmployees: reportRows.length,
+      totalAssignedHours: Number(grandAssigned.toFixed(2)),
+      totalAssignedFormatted: formatHoursHM(grandAssigned),
+      totalInsideRouteHours: Number(grandInside.toFixed(2)),
+      totalInsideRouteFormatted: formatHoursHM(grandInside),
+      totalOutsideRouteHours: Number(grandOutside.toFixed(2)),
+      totalOutsideRouteFormatted: formatHoursHM(grandOutside)
+    }
+  };
+};
+
+function buildMonthlyMatrixRows(report) {
+  const headers = [
+    'Employee Name',
+    'Code',
+    'Joined Date',
+    'Supervisor',
+    ...report.dayHeaders.map((d) => d.day),
+    'Present',
+    'Half Day',
+    'Leave',
+    'Absent',
+    'Assigned Hours',
+    'Inside Route Hours',
+    'Outside Route Hours',
+    'Compliance %'
+  ];
+  const rows = report.employees.map((e) => [
+    e.employee_name,
+    e.employee_code || '',
+    e.joined_date || '',
+    e.supervisor_name || 'Admin',
+    ...e.days.map((d) => {
+      if (d.inside_hours > 0) return `${d.code} (${d.inside_hours.toFixed(1)}h)`;
+      return d.code;
+    }),
+    e.present_days,
+    e.half_days,
+    e.leave_days,
+    e.absent_days,
+    e.assigned_hours_total,
+    e.inside_route_hours_total,
+    e.outside_route_hours_total,
+    `${e.compliance_pct}%`
+  ]);
+  return { headers, rows };
+}
+
+exports.buildMonthlyAttendanceXlsxBuffer = (report) => {
+  const XLSX = require('xlsx');
+  const { headers, rows } = buildMonthlyMatrixRows(report);
+  const titleRow = [`Siddhivinayak Group — Monthly Attendance & Inside-Route Hours Report (${report.monthLabel})`];
+  const noteRow = ['Inside Route Hours are calculated strictly from GPS pings inside the assigned tracking route (gaps capped at 10m).'];
+  const aoa = [titleRow, noteRow, [], headers, ...rows];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [
+    { wch: 24 }, // Employee Name
+    { wch: 10 }, // Code
+    { wch: 12 }, // Joined Date
+    { wch: 18 }, // Supervisor
+    ...report.dayHeaders.map(() => ({ wch: 9 })), // 01..31
+    { wch: 9 }, // Present
+    { wch: 9 }, // Half Day
+    { wch: 7 }, // Leave
+    { wch: 8 }, // Absent
+    { wch: 15 }, // Assigned Hours
+    { wch: 18 }, // Inside Route Hours
+    { wch: 18 }, // Outside Route Hours
+    { wch: 13 }  // Compliance %
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Monthly Attendance');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+};
+
+exports.buildMonthlyAttendanceCsv = (report) => {
+  const { headers, rows } = buildMonthlyMatrixRows(report);
+  const esc = (v) => {
+    const s = String(v ?? '');
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+};

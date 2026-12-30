@@ -212,7 +212,7 @@ export class FaceRecognitionService {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d')!;
     let lastTime = -1;
-    const deadline = performance.now() + 22000;
+    const deadline = performance.now() + 35000;
     let nextFrame = 0;
     let lastPrompt = '';
     const prompt = (step: ScanStep) => {

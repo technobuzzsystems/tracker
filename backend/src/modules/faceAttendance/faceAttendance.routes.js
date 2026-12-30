@@ -4,9 +4,11 @@ const controller = require('./faceAttendance.controller');
 const authMiddleware = require('../../middlewares/authMiddleware');
 
 const liveScan = require('./liveScan');
-router.post('/challenge', (req, res) => {
-  res.set('Cache-Control', 'no-store').json(liveScan.issue(req.body?.purpose));
-});
+const catchAsync = require('../../utils/catchAsync');
+router.post('/challenge', catchAsync(async (req, res) => {
+  const challenge = await liveScan.issue(req.body?.purpose);
+  res.set('Cache-Control', 'no-store').json(challenge);
+}));
 
 router.use(authMiddleware.protect);
 

@@ -1,11 +1,52 @@
 const { randomInt, randomUUID, createHash } = require('node:crypto');
+const db = require('../../config/database');
 const AppError = require('../../utils/AppError');
 const sface = require('./sface.service');
 
 const MAX_DISTANCE = 0.50;
 const purposes = new Set(['login', 'in', 'out', 'supervisor', 'enroll', 'ess-in', 'ess-out', 'kiosk', 'bulk']);
-const pending = new Map();
-const used = new Map();
+
+// PostgreSQL-backed challenge & replay store (safe across PM2 restarts & multi-worker cluster mode for 3k+ users).
+let schemaReadyPromise = null;
+let lastPruneMs = 0;
+
+function ensureSchema() {
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = db.query(`
+      CREATE TABLE IF NOT EXISTS face_live_challenges (
+        id UUID PRIMARY KEY,
+        purpose VARCHAR(32) NOT NULL,
+        steps JSONB NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_flc_expires ON face_live_challenges(expires_at);
+      CREATE TABLE IF NOT EXISTS face_live_used_frames (
+        sha256 CHAR(64) PRIMARY KEY,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_fluf_expires ON face_live_used_frames(expires_at);
+    `).catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+  return schemaReadyPromise;
+}
+
+async function pruneExpired() {
+  const now = Date.now();
+  if (now - lastPruneMs < 30000) return;
+  lastPruneMs = now;
+  try {
+    await Promise.all([
+      db.query('DELETE FROM face_live_challenges WHERE expires_at <= NOW()'),
+      db.query('DELETE FROM face_live_used_frames WHERE expires_at <= NOW()')
+    ]);
+  } catch (err) {
+    console.warn('[liveScan] prune warning:', err.message);
+  }
+}
 
 function descriptor(raw) {
   try {
@@ -14,52 +55,67 @@ function descriptor(raw) {
   } catch { return null; }
 }
 
-function prune(map, now) {
-  for (const [key, item] of map) {
-    if (item.expires > now) break;
-    map.delete(key);
-  }
-}
-
-// The API runs in one process. Keep no biometric images in the challenge store.
-function issue(purpose) {
+async function issue(purpose) {
   if (!purposes.has(purpose)) throw new AppError('Choose a valid scan.', 400);
   if (!sface.isConfigured()) throw new AppError('Face scanner unavailable. Contact your supervisor.', 503);
-  const now = Date.now();
-  prune(pending, now);
-  if (pending.size >= 4096) throw new AppError('Scanner busy. Try again.', 429);
+  await ensureSchema();
+  void pruneExpired();
   const id = randomUUID();
   const moves = ['blink', randomInt(2) ? 'left' : 'right'];
   if (randomInt(2)) moves.reverse();
   const steps = ['front', moves[0], 'front', moves[1], 'front'];
-  pending.set(id, { purpose, steps, expires: now + 90000 });
+  await db.query(
+    `INSERT INTO face_live_challenges (id, purpose, steps, expires_at)
+     VALUES ($1::uuid, $2, $3::jsonb, NOW() + INTERVAL '90 seconds')`,
+    [id, purpose, JSON.stringify(steps)]
+  );
   return { id, steps };
 }
 
-function consume(proof, purpose, photo) {
-  const item = pending.get(proof?.id);
-  const now = Date.now();
-  if (!item || item.expires <= now || item.purpose !== purpose) {
+async function consume(proof, purpose, photo) {
+  await ensureSchema();
+  const rawId = typeof proof?.id === 'string' ? proof.id.trim() : '';
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId)) {
     throw new AppError('Scan expired. Please scan again.', 400);
   }
-  pending.delete(proof.id);
+  // Atomic single-use delete: works safely across all cluster workers & prevents race reuse.
+  const delRes = await db.query(
+    `DELETE FROM face_live_challenges
+     WHERE id = $1::uuid AND purpose = $2 AND expires_at > NOW()
+     RETURNING steps`,
+    [rawId, purpose]
+  );
+  const item = delRes.rows[0];
+  if (!item) {
+    throw new AppError('Scan expired. Please scan again.', 400);
+  }
+  const steps = Array.isArray(item.steps) ? item.steps : JSON.parse(item.steps || '[]');
   const frames = proof.frames;
   if (!Array.isArray(frames) || frames.length !== 5 || photo !== frames[0] ||
       frames.some(f => typeof f !== 'string' || f.length > 600000 || !f.startsWith('data:image/jpeg;base64,'))) {
     throw new AppError('Follow the camera instructions and scan again.', 400);
   }
-  prune(used, now);
   const hashes = frames.map(f => createHash('sha256').update(f).digest('hex'));
-  if (hashes.some(h => used.has(h)) || new Set(hashes).size !== frames.length) {
+  if (new Set(hashes).size !== frames.length) {
     throw new AppError('Take a fresh live scan.', 400);
   }
-  if (used.size >= 50000) throw new AppError('Scanner busy. Try again.', 429);
-  hashes.forEach(h => used.set(h, { expires: now + 600000 }));
-  return { steps: item.steps, frames };
+  const insRes = await db.query(
+    `INSERT INTO face_live_used_frames (sha256, expires_at)
+     SELECT h, NOW() + INTERVAL '10 minutes'
+     FROM UNNEST($1::char(64)[]) AS h
+     ON CONFLICT (sha256) DO NOTHING
+     RETURNING sha256`,
+    [hashes]
+  );
+  if (insRes.rowCount !== hashes.length) {
+    throw new AppError('Take a fresh live scan.', 400);
+  }
+  void pruneExpired();
+  return { steps, frames };
 }
 
 async function verify(purpose, proof, photo, reference) {
-  const challenge = consume(proof, purpose, photo);
+  const challenge = await consume(proof, purpose, photo);
   if (purpose !== 'enroll' && !reference) throw new AppError('Ask your supervisor to register your face.', 403);
   const { threshold } = sface.getConfig();
   let result;
@@ -78,9 +134,9 @@ async function verify(purpose, proof, photo, reference) {
   return { score, confidence: Number((score * 100).toFixed(1)), distance: Number((1 - score).toFixed(4)) };
 }
 
-async function field(db, employeeId, purpose, proof, photo) {
-  const reference = await sface.getEmployeeReferencePhoto(db, employeeId);
+async function field(dbClient, employeeId, purpose, proof, photo) {
+  const reference = await sface.getEmployeeReferencePhoto(dbClient, employeeId);
   return verify(purpose, proof, photo, reference);
 }
 
-module.exports = { descriptor, MAX_DISTANCE, issue, verify, field };
+module.exports = { descriptor, MAX_DISTANCE, issue, verify, field, ensureSchema };

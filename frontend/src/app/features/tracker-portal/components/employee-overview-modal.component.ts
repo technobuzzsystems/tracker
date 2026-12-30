@@ -5,11 +5,12 @@ import { RouterModule } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { WorkAreaTrackingService } from '../../attendance/services/work-area-tracking.service';
+import { MonthlyAttendanceReportModalComponent } from './monthly-attendance-report-modal.component';
 
 @Component({
   selector: 'app-employee-overview-modal',
   standalone: true,
-  imports: [CommonModule, DatePipe, FormsModule, RouterModule, MatIconModule, MatSnackBarModule],
+  imports: [CommonModule, DatePipe, FormsModule, RouterModule, MatIconModule, MatSnackBarModule, MonthlyAttendanceReportModalComponent],
   template: `
     <div class="eo-backdrop" (click)="close.emit()">
       <div class="eo-modal" (click)="$event.stopPropagation()">
@@ -126,6 +127,12 @@ import { WorkAreaTrackingService } from '../../attendance/services/work-area-tra
             }
 
             @if (tab() === 'attendance') {
+              <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
+                <button type="button" (click)="showMonthlyReport.set(true)"
+                        style="border:none;background:#0f766e;color:#fff;padding:7px 12px;border-radius:8px;font-size:0.79rem;font-weight:700;cursor:pointer;">
+                  📊 Monthly Attendance &amp; Route-Hours Report
+                </button>
+              </div>
               <div class="eo-card" style="overflow-x:auto;">
                 <table class="eo-tbl">
                   <thead>
@@ -190,6 +197,13 @@ import { WorkAreaTrackingService } from '../../attendance/services/work-area-tra
         </div>
       </div>
     </div>
+    @if (showMonthlyReport()) {
+      <app-monthly-attendance-report-modal
+        [initialEmployeeId]="employeeId"
+        [employeeName]="data()?.employee?.full_name || null"
+        (close)="showMonthlyReport.set(false)">
+      </app-monthly-attendance-report-modal>
+    }
   `,
   styles: [`
     .eo-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.65); z-index: 10500; display: flex; align-items: center; justify-content: center; padding: 14px; }
@@ -237,6 +251,7 @@ export class EmployeeOverviewModalComponent implements OnInit {
   tab = signal<'profile' | 'face' | 'attendance' | 'routes'>('profile');
   loading = signal(true);
   savingSup = signal(false);
+  showMonthlyReport = signal(false);
   data = signal<any>(null);
   selectedSupervisorId = '';
 

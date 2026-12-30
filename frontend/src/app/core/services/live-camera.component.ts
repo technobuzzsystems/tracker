@@ -88,6 +88,7 @@ export class LiveCamera {
       } @else {
         <div class="scan-steps" aria-hidden="true">@for (i of [0,1,2,3,4]; track i) { <i [class.done]="i < count()"></i> }</div>
         <h2 aria-live="polite">{{say(step())}}</h2>
+        <div style="font-size:0.82rem;color:#97ffdc;font-weight:700;">{{ step() === 'checking' ? '5 / 5' : ((count() < 5 ? count() + 1 : 5) + ' / 5') }} • {{ say('light') }}</div>
       }
       <footer>
         <button type="button" [disabled]="sending()" (click)="close()">✕ {{ say('cancel') }}</button>

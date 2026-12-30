@@ -492,4 +492,25 @@ export class WorkAreaTrackingService {
   revokeTrackerAccess(userId: string): Observable<any> {
     return this.http.delete<any>(`${this.baseUrl}/access-grants/${userId}`);
   }
+
+  // ─── Monthly Attendance & Exact Inside-Route Hours Report ─────────────────
+
+  getMonthlyAttendanceReport(month: string, employeeId?: string | null): Observable<any> {
+    let params = new HttpParams().set('month', month);
+    if (employeeId && employeeId !== 'ALL') {
+      params = params.set('employeeId', employeeId);
+    }
+    return this.http.get<any>(`${this.baseUrl}/reports/monthly-attendance`, { params });
+  }
+
+  downloadMonthlyAttendanceReport(month: string, format: 'xlsx' | 'csv', employeeId?: string | null): Observable<Blob> {
+    let params = new HttpParams().set('month', month).set('format', format);
+    if (employeeId && employeeId !== 'ALL') {
+      params = params.set('employeeId', employeeId);
+    }
+    return this.http.get(`${this.baseUrl}/reports/monthly-attendance`, {
+      params,
+      responseType: 'blob'
+    });
+  }
 }

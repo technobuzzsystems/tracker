@@ -457,3 +457,23 @@ exports.assignEmployeeSupervisor = catchAsync(async (req, res) => {
     data
   });
 });
+
+exports.getMonthlyAttendanceRouteReport = catchAsync(async (req, res) => {
+  const format = String(req.query?.format || 'json').toLowerCase();
+  const report = await service.getMonthlyAttendanceRouteReport(req.user, req.query || {});
+  if (format === 'xlsx') {
+    const buf = service.buildMonthlyAttendanceXlsxBuffer(report);
+    const fname = `attendance-route-hours-${report.month}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+    return res.status(200).send(buf);
+  }
+  if (format === 'csv') {
+    const csv = service.buildMonthlyAttendanceCsv(report);
+    const fname = `attendance-route-hours-${report.month}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+    return res.status(200).send('\uFEFF' + csv);
+  }
+  res.status(200).json({ success: true, data: report });
+});

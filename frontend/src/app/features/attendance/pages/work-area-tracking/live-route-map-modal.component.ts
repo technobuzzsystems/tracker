@@ -21,11 +21,12 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import * as L from 'leaflet';
 import { AssignedWorkAreaRoute, WorkAreaTrackingService } from '../../services/work-area-tracking.service';
 import { EmployeeOverviewModalComponent } from '../../../tracker-portal/components/employee-overview-modal.component';
+import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/components/monthly-attendance-report-modal.component';
 
 @Component({
   selector: 'app-live-route-map-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent],
+  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent, MonthlyAttendanceReportModalComponent],
   template: `
     <div class="live-map-backdrop" (click)="close.emit()">
       <div class="live-map-modal" (click)="$event.stopPropagation()">
@@ -47,6 +48,9 @@ import { EmployeeOverviewModalComponent } from '../../../tracker-portal/componen
                 Updated {{ lastRefreshedAt() }}
               </span>
             }
+            <button type="button" class="btn-lm-action" style="background:#0f766e;border-color:#14b8a6;" (click)="openMonthlyReport(null, null)">
+              <mat-icon>assessment</mat-icon> Monthly Report
+            </button>
             <button type="button" class="btn-lm-action" (click)="fitAllBounds()">
               <mat-icon>center_focus_strong</mat-icon> Fit All
             </button>
@@ -147,7 +151,7 @@ import { EmployeeOverviewModalComponent } from '../../../tracker-portal/componen
 
           @if (selectedSession(); as sel) {
             <div class="lm-side-card lm-detail-card">
-              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">
                 <div>
                   <button type="button" (click)="openEmpProfile(sel.employee_id)"
                           style="border:none;background:transparent;padding:0;margin:0;text-align:left;cursor:pointer;font-weight:800;font-size:14px;color:#0f172a;text-decoration:underline;text-decoration-color:#94a3b8;">
@@ -156,6 +160,12 @@ import { EmployeeOverviewModalComponent } from '../../../tracker-portal/componen
                   <div style="color:#64748b;font-size:11px;">{{ sel.employee_code }} • Sup: <b>{{ sel.supervisor_name || 'Admin' }}</b></div>
                 </div>
                 <button type="button" (click)="selectEmployee('ALL')" style="border:none;background:#f1f5f9;border-radius:6px;padding:2px 7px;cursor:pointer;font-weight:700;color:#475569;">← All</button>
+              </div>
+              <div style="display:flex;gap:6px;margin-bottom:10px;">
+                <button type="button" (click)="openMonthlyReport(sel.employee_id, sel.employee_name)"
+                        style="flex:1;border:none;background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;padding:7px 9px;border-radius:8px;font-size:11px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;">
+                  📊 Monthly Attendance &amp; Route Hours
+                </button>
               </div>
 
               @if (isOfflineSession(sel)) {
@@ -335,6 +345,13 @@ import { EmployeeOverviewModalComponent } from '../../../tracker-portal/componen
         (close)="profileEmployeeId.set(null)"
         (changed)="refreshRequested.emit()">
       </app-employee-overview-modal>
+    }
+    @if (monthlyReportOpen()) {
+      <app-monthly-attendance-report-modal
+        [initialEmployeeId]="monthlyReportEmpId()"
+        [employeeName]="monthlyReportEmpName()"
+        (close)="monthlyReportOpen.set(false)">
+      </app-monthly-attendance-report-modal>
     }
   `,
   styles: [`
@@ -545,11 +562,20 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   zoneFilter = signal<'ALL' | 'INSIDE' | 'OUTSIDE' | 'OFFLINE'>('ALL');
   mobileListOpen = signal(false);
   profileEmployeeId = signal<string | null>(null);
+  monthlyReportOpen = signal(false);
+  monthlyReportEmpId = signal<string | null>(null);
+  monthlyReportEmpName = signal<string | null>(null);
   assigningPath = signal(false);
 
   openEmpProfile(empId: string | null | undefined): void {
     if (!empId) return;
     this.profileEmployeeId.set(empId);
+  }
+
+  openMonthlyReport(empId: string | null | undefined, empName: string | null | undefined): void {
+    this.monthlyReportEmpId.set(empId || null);
+    this.monthlyReportEmpName.set(empName || null);
+    this.monthlyReportOpen.set(true);
   }
 
   assignCurrentPath(sel: any): void {
