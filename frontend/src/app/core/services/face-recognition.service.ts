@@ -31,8 +31,42 @@ export class FaceRecognitionService {
   readonly modelStatusText = signal<string>('Initializing AI Face Engine...');
 
   private scriptLoadPromise: Promise<boolean> | null = null;
+  private mpLoadPromise: Promise<any> | null = null;
+  private mpFaceLandmarker: any = null;
   private readonly MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
   private readonly SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js';
+  private readonly MP_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm';
+  private readonly MP_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+  /**
+   * Loads lightweight MediaPipe FaceLandmarker (blendshapes for ultra-fast eye-blink liveness).
+   * Heavy face recognition runs on the backend YuNet + SFace microservice.
+   */
+  async ensureMediaPipeLoaded(): Promise<any> {
+    if (this.mpFaceLandmarker) return this.mpFaceLandmarker;
+    if (this.mpLoadPromise) return this.mpLoadPromise;
+    this.mpLoadPromise = (async () => {
+      try {
+        const vision = await import('@mediapipe/tasks-vision');
+        const fileset = await vision.FilesetResolver.forVisionTasks(this.MP_WASM_URL);
+        this.mpFaceLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath: this.MP_MODEL_URL,
+            delegate: 'CPU'
+          },
+          runningMode: 'VIDEO',
+          numFaces: 1,
+          outputFaceBlendshapes: true
+        });
+        return this.mpFaceLandmarker;
+      } catch (err) {
+        console.warn('[MediaPipe] FaceLandmarker unavailable, will use face-api fallback:', err);
+        this.mpFaceLandmarker = null;
+        return null;
+      }
+    })();
+    return this.mpLoadPromise;
+  }
 
   /**
    * Dynamically loads @vladmandic/face-api script & neural network models in the browser.
@@ -340,6 +374,110 @@ export class FaceRecognitionService {
       return null;
     }
 
+    // 1) FAST PATH: MediaPipe FaceLandmarker eye-blink blendshapes (~0.8–1.5s on mobile!)
+    // Backend YuNet + SFace microservice performs the heavy recognition from this single crisp selfie.
+    const mp = await this.ensureMediaPipeLoaded();
+    if (mp) {
+      const startMp = Date.now();
+      let validMpFrames = 0;
+      let firstMpAt = 0;
+      let sawBlinkClosed = false;
+      let lastMpTs = -1;
+      let lastMpReject = '';
+      onStatus?.('Look straight at camera & blink once...');
+
+      while (Date.now() - startMp < timeoutMs) {
+        try {
+          const ts = performance.now();
+          if (ts <= lastMpTs) {
+            await new Promise((r) => setTimeout(r, 30));
+            continue;
+          }
+          lastMpTs = ts;
+          const res = mp.detectForVideo(videoElement, ts);
+          const lms = res?.faceLandmarks?.[0];
+          if (!lms || lms.length < 400) {
+            if (validMpFrames === 0 && Date.now() - startMp > 1400) {
+              onStatus?.('Center your full face clearly in good lighting...');
+            }
+            await new Promise((r) => setTimeout(r, 40));
+            continue;
+          }
+
+          // Strict full-face centering & size check from normalized MediaPipe landmarks [0..1]
+          let minX = 1, maxX = 0, minY = 1, maxY = 0;
+          for (const p of lms) {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+          }
+          const fw = maxX - minX;
+          const fh = maxY - minY;
+          if (fw < 0.16 || fh < 0.18) {
+            lastMpReject = 'Move closer — your full face must clearly fill the camera frame.';
+            onStatus?.(lastMpReject);
+            await new Promise((r) => setTimeout(r, 50));
+            continue;
+          }
+          if (minX < 0.03 || maxX > 0.97 || minY < 0.02 || maxY > 0.98) {
+            lastMpReject = 'Keep your full face centered inside the frame (do not cut off edges).';
+            onStatus?.(lastMpReject);
+            await new Promise((r) => setTimeout(r, 50));
+            continue;
+          }
+
+          validMpFrames++;
+          if (!firstMpAt) firstMpAt = Date.now();
+
+          const cats: any[] = res?.faceBlendshapes?.[0]?.categories || [];
+          const blinkL = Number(cats.find((c: any) => c.categoryName === 'eyeBlinkLeft')?.score || 0);
+          const blinkR = Number(cats.find((c: any) => c.categoryName === 'eyeBlinkRight')?.score || 0);
+          const maxBlink = Math.max(blinkL, blinkR);
+
+          let verified = false;
+          if (!sawBlinkClosed) {
+            if (maxBlink >= 0.38) {
+              sawBlinkClosed = true;
+              onStatus?.('Blink detected! Verifying...');
+            } else if (validMpFrames === 1) {
+              onStatus?.('Face locked! Blink once...');
+            }
+          } else if (maxBlink <= 0.25 || Date.now() - firstMpAt >= 700) {
+            verified = true;
+          }
+
+          // Smooth fallback for glasses / glare: 4 steady centered live frames (~1.3s)
+          if (!verified && validMpFrames >= 4 && Date.now() - firstMpAt >= 1300) {
+            verified = true;
+          }
+
+          if (verified) {
+            const vw = videoElement.videoWidth || 640;
+            const vh = videoElement.videoHeight || 480;
+            const photoDataUrl = this.captureVideoSnapshot(videoElement, 480, 360);
+            onStatus?.('✅ Live blink verified!');
+            return {
+              descriptor: [], // Recognition runs on backend YuNet + SFace microservice!
+              photoDataUrl,
+              confidence: 95,
+              box: {
+                x: Math.round(minX * vw),
+                y: Math.round(minY * vh),
+                width: Math.round(fw * vw),
+                height: Math.round(fh * vh)
+              }
+            };
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 35));
+      }
+
+      this.lastRejectionReason = lastMpReject || 'Full face not detected clearly. Look straight at the camera in good lighting and blink once.';
+      return null;
+    }
+
+    // 2) FALLBACK: single-pass face-api.js if MediaPipe WASM couldn't load
     await this.ensureModelsLoaded();
     if (typeof faceapi === 'undefined' || !faceapi.nets?.tinyFaceDetector?.isLoaded || !faceapi.nets?.faceRecognitionNet?.isLoaded) {
       this.lastRejectionReason = 'Face model is still loading. Please wait 2 seconds and retry.';

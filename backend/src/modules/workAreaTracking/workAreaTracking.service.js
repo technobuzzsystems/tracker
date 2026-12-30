@@ -6,6 +6,7 @@ const AppError = require('../../utils/AppError');
 const moment = require('moment-timezone');
 const { isSuperAdmin, isCompanyAdmin, isBranchAdmin, isTrackerAdmin, normalizeRole } = require('../../utils/roleUtils');
 const { ensureFaceAndSessionSchema, logFaceAttempt, checkAndClaimActiveSession, clearActiveSession } = require('../../utils/faceLogs');
+const sface = require('../faceAttendance/sface.service');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
 
@@ -1430,10 +1431,29 @@ exports.recordPing = async (user, data, io) => {
   if (sessRows.length === 0) {
     return {
       trackingActive: false,
+      stopped: true,
       message: 'Tracking is not started. Please start Work Area Tracking from ESS.'
     };
   }
   let session = sessRows[0];
+
+  // Safety guard: if Admin/Supervisor manually checked out today's attendance, stop tracking & pings immediately!
+  const attOutCheck = await db.query(
+    `SELECT check_out FROM attendance WHERE employee_id = $1 AND date = $2::date LIMIT 1`,
+    [emp.id, today]
+  );
+  if (attOutCheck.rows[0]?.check_out) {
+    await db.query(
+      `UPDATE work_area_tracking_sessions SET status = 'stopped', stopped_at = COALESCE(stopped_at, NOW()), updated_at = NOW()
+       WHERE employee_id = $1 AND status = 'active'`,
+      [emp.id]
+    ).catch(() => {});
+    return {
+      trackingActive: false,
+      stopped: true,
+      message: 'Attendance already checked out — live tracking stopped.'
+    };
+  }
 
   // Check if device switched mid-session
   const deviceCheck = await verifyOrRegisterDevice(
@@ -1940,10 +1960,9 @@ exports.getLiveMonitor = async (user) => {
     values
   );
 
-  // Enrich each active session with ALL assigned routes + live GPS trail for interactive Live Map
+  // Enrich each active session with ALL assigned routes + FULL-DAY GPS trail (survives breaks & resumes!)
   if (activeSessions.length > 0) {
     const empIds = [...new Set(activeSessions.map((s) => s.employee_id))];
-    const sessIds = activeSessions.map((s) => s.id);
 
     const [routesRes, trailRes] = await Promise.all([
       db.query(
@@ -1954,17 +1973,25 @@ exports.getLiveMonitor = async (user) => {
         [empIds]
       ),
       db.query(
-        `SELECT session_id, latitude, longitude, is_outside, distance_from_area_m, address, recorded_at
+        `SELECT employee_id, session_id, latitude, longitude, accuracy, is_outside, distance_from_area_m, address, recorded_at
          FROM (
-           SELECT session_id, latitude, longitude, is_outside, distance_from_area_m, address, recorded_at,
-                  ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY recorded_at DESC) AS rn
+           SELECT employee_id, session_id, latitude, longitude, accuracy, is_outside, distance_from_area_m, address, recorded_at,
+                  ROW_NUMBER() OVER (PARTITION BY employee_id ORDER BY recorded_at DESC) AS rn
            FROM employee_location_logs
-            WHERE session_id = ANY($1::uuid[])
-              AND recorded_at >= NOW() - INTERVAL '24 hours'
+            WHERE employee_id = ANY($1::uuid[])
+              AND (
+                (recorded_at AT TIME ZONE 'Asia/Kolkata')::date = $2::date
+                OR recorded_at >= (
+                  SELECT MIN(ws.started_at)
+                  FROM work_area_tracking_sessions ws
+                  WHERE ws.employee_id = employee_location_logs.employee_id
+                    AND ws.status = 'active'
+                )
+              )
           ) ranked
-          WHERE rn <= 500
+          WHERE rn <= 800
           ORDER BY recorded_at ASC`,
-        [sessIds]
+        [empIds, today]
       )
     ]);
 
@@ -1984,13 +2011,15 @@ exports.getLiveMonitor = async (user) => {
       });
     }
 
-    const trailBySess = new Map();
+    // Group full-day trail by EMPLOYEE (not session_id!) so taking a break & resuming NEVER wipes morning route!
+    const rawTrailByEmp = new Map();
     for (const pt of trailRes.rows) {
-      const k = String(pt.session_id);
-      if (!trailBySess.has(k)) trailBySess.set(k, []);
-      trailBySess.get(k).push({
+      const k = String(pt.employee_id);
+      if (!rawTrailByEmp.has(k)) rawTrailByEmp.set(k, []);
+      rawTrailByEmp.get(k).push({
         latitude: Number(pt.latitude),
         longitude: Number(pt.longitude),
+        accuracy: pt.accuracy != null ? Number(pt.accuracy) : null,
         is_outside: Boolean(pt.is_outside),
         distance_from_area_m: Number(pt.distance_from_area_m || 0),
         address: pt.address,
@@ -1998,12 +2027,36 @@ exports.getLiveMonitor = async (user) => {
       });
     }
 
+    // Filter out indoor low-accuracy GPS bounce pings (accuracy > 45m) & teleport spikes to eliminate spiderweb lines!
+    const cleanGpsTrail = (pts) => {
+      if (!pts || pts.length <= 2) return pts || [];
+      const accurate = pts.filter((p) => p.accuracy == null || p.accuracy <= 45);
+      const source = accurate.length >= 2 ? accurate : pts;
+      const cleaned = [];
+      for (const p of source) {
+        if (cleaned.length === 0) {
+          cleaned.push(p);
+          continue;
+        }
+        const prev = cleaned[cleaned.length - 1];
+        const stepM = haversineDistanceMeters(prev.latitude, prev.longitude, p.latitude, p.longitude);
+        const dtSec = Math.max(1, (new Date(p.recorded_at).getTime() - new Date(prev.recorded_at).getTime()) / 1000);
+        // Reject impossible indoor bounce / teleport spikes (e.g. >120m jump in <35s when accuracy > 28m)
+        if (p.accuracy != null && p.accuracy > 28 && stepM > 120 && dtSec < 35) {
+          continue;
+        }
+        cleaned.push(p);
+      }
+      return cleaned;
+    };
+
     for (const s of activeSessions) {
       const baseRoutes = routesByEmp.get(String(s.employee_id)) || [];
       s.assigned_routes = baseRoutes.some((r) => r.coverage_mode === 'inside_route')
         ? await expandRoutesWithInsideSubRoutes(baseRoutes, s.company_id)
         : baseRoutes;
-      const tr = trailBySess.get(String(s.id)) || [];
+      const rawTr = rawTrailByEmp.get(String(s.employee_id)) || [];
+      const tr = rawTr; // Keep ALL exact visited GPS points visible (no filtering)
       let walkedM = 0;
       let outsidePts = 0;
       for (let i = 0; i < tr.length; i++) {
@@ -2018,6 +2071,7 @@ exports.getLiveMonitor = async (user) => {
       s.trail = tr; // backward-compatible alias for any UI checking .trail
       s.total_walked_m = Math.round(walkedM);
       s.outside_points_count = outsidePts;
+      s.raw_points_count = rawTr.length;
 
       // 5-minute offline detection (app swiped from recents / GPS off / no network)
       const lastRefMs = s.last_ping_at ? new Date(s.last_ping_at).getTime() : (s.started_at ? new Date(s.started_at).getTime() : Date.now());
@@ -3886,10 +3940,43 @@ exports.punchInAndStartTracking = async (user, data, io) => {
     throw new AppError(reason, 403);
   }
 
-  // Verify employee face if faceDescriptor is provided (NEVER return 401 — avoid auto-logout!)
+  // Verify employee face: prefer backend YuNet + SFace microservice when configured & photo provided!
   let faceMatchConfidence = null;
   let faceMatchDistance = null;
-  if (Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
+  let sfaceVerified = false;
+  if (sface.isConfigured() && photoData) {
+    try {
+      const sf = await sface.verifyEmployeeSelfie(db, emp.id, photoData);
+      if (sf.used) {
+        sfaceVerified = true;
+        faceMatchConfidence = sf.confidence;
+        faceMatchDistance = sf.distance;
+        if (!sf.matched) {
+          const reason = `Full face did not match clearly (${sf.confidence}% similarity). Please center your full face in good lighting and try again.`;
+          await logFaceAttempt({
+            companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+            attemptType: 'self_punch_in', status: 'mismatch', matchConfidence: sf.confidence, distance: sf.distance,
+            livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
+            address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+          });
+          throw new AppError(reason, 400);
+        }
+      }
+    } catch (sfErr) {
+      if (sfErr instanceof AppError) throw sfErr;
+      if (sfErr.status === 422) {
+        const reason = sfErr.message || 'No clear full face detected in selfie. Please look straight at the camera.';
+        await logFaceAttempt({
+          companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+          attemptType: 'self_punch_in', status: 'no_face', livenessVerified: Boolean(data?.livenessVerified),
+          photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+        });
+        throw new AppError(reason, 400);
+      }
+      console.warn('[SFace] punch-in service warning, checking descriptor fallback:', sfErr.message);
+    }
+  }
+  if (!sfaceVerified && Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
     let stored = empMeta.face_descriptor || emp.face_descriptor;
     if (typeof stored === 'string') {
       try { stored = JSON.parse(stored); } catch { stored = null; }
@@ -4185,12 +4272,45 @@ exports.stopTrackingAndPunchOut = async (user, data, io) => {
   const devId = data?.deviceId || null;
   const devName = data?.deviceName || null;
 
-  // Verify face for Punch-Out if faceDescriptor is provided (NEVER throw 401 — avoid logout!)
+  // Verify face for Punch-Out: prefer backend YuNet + SFace microservice when configured & photo provided!
   const empMetaRes = await db.query(`SELECT face_descriptor, created_by FROM employees WHERE id = $1 LIMIT 1`, [emp.id]);
   const empMeta = empMetaRes.rows[0] || {};
   let matchConfidence = null;
   let matchDistance = null;
-  if (Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
+  let sfaceOutVerified = false;
+  if (sface.isConfigured() && photoData) {
+    try {
+      const sf = await sface.verifyEmployeeSelfie(db, emp.id, photoData);
+      if (sf.used) {
+        sfaceOutVerified = true;
+        matchConfidence = sf.confidence;
+        matchDistance = sf.distance;
+        if (!sf.matched) {
+          const reason = `Punch-Out face did not match clearly (${sf.confidence}% similarity). Please center your full face in good lighting and try again.`;
+          await logFaceAttempt({
+            companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+            attemptType: 'self_punch_out', status: 'mismatch', matchConfidence: sf.confidence, distance: sf.distance,
+            livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
+            address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+          });
+          throw new AppError(reason, 400);
+        }
+      }
+    } catch (sfErr) {
+      if (sfErr instanceof AppError) throw sfErr;
+      if (sfErr.status === 422) {
+        const reason = sfErr.message || 'No clear full face detected in punch-out selfie.';
+        await logFaceAttempt({
+          companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+          attemptType: 'self_punch_out', status: 'no_face', livenessVerified: Boolean(data?.livenessVerified),
+          photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
+        });
+        throw new AppError(reason, 400);
+      }
+      console.warn('[SFace] punch-out service warning, checking descriptor fallback:', sfErr.message);
+    }
+  }
+  if (!sfaceOutVerified && Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
     let stored = empMeta.face_descriptor;
     if (typeof stored === 'string') {
       try { stored = JSON.parse(stored); } catch { stored = null; }

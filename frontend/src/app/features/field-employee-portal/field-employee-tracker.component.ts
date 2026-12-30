@@ -789,7 +789,8 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   ngOnInit(): void {
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.checkDeviceSecurity();
-    // Pre-warm face detection models immediately so Punch-In / Punch-Out is instant (1–2 blinks)
+    // Pre-warm MediaPipe FaceLandmarker immediately so Punch-In / Punch-Out is instant (1–2 blinks)
+    this.faceService.ensureMediaPipeLoaded().catch(() => {});
     this.faceService.ensureModelsLoaded().catch(() => {});
     this.loadStatus();
   }
@@ -952,7 +953,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
       this.punchFaceStatus.set('Look straight & blink once...');
       const det = await this.faceService.scanFaceWithFastBlink(video, (m) => this.punchFaceStatus.set(m), 8000);
-      if (!det || !det.descriptor) {
+      if (!det || (!det.photoDataUrl && (!det.descriptor || det.descriptor.length === 0))) {
         const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
         const token = this.authService.getToken();
         const reasonMsg = this.faceService.getLastRejectionReason() || 'Full face not detected clearly. Look straight at the camera and blink once.';
@@ -971,7 +972,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
         }).catch(() => {});
         throw new Error(reasonMsg);
       }
-      const faceDescriptor: number[] = Array.from(det.descriptor as ArrayLike<number>);
+      const faceDescriptor: number[] = Array.isArray(det.descriptor) && det.descriptor.length === 128 ? Array.from(det.descriptor as ArrayLike<number>) : [];
       const facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
       stream.getTracks().forEach((t) => t.stop());
       this.activePunchStream = null;
@@ -1058,7 +1059,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
       this.punchFaceStatus.set('Look straight & blink once to Punch Out...');
       const det = await this.faceService.scanFaceWithFastBlink(video, (m) => this.punchFaceStatus.set(m), 8000);
-      if (!det || !det.descriptor) {
+      if (!det || (!det.photoDataUrl && (!det.descriptor || det.descriptor.length === 0))) {
         const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
         const token = this.authService.getToken();
         const reasonMsg = this.faceService.getLastRejectionReason() || 'Full face not detected clearly for Punch Out. Look straight & blink once.';
@@ -1073,7 +1074,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
         }).catch(() => {});
         throw new Error(reasonMsg);
       }
-      faceDescriptor = Array.from(det.descriptor as ArrayLike<number>);
+      faceDescriptor = Array.isArray(det.descriptor) && det.descriptor.length === 128 ? Array.from(det.descriptor as ArrayLike<number>) : undefined;
       facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
       livenessVerified = true;
       stream.getTracks().forEach((t) => t.stop());

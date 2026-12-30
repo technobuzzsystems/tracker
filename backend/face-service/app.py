@@ -39,7 +39,7 @@ SFACE_URL = (
 )
 
 DEFAULT_COSINE_THRESHOLD = float(os.getenv("SFACE_COSINE_THRESHOLD", "0.363"))
-DETECTION_SCORE_THRESHOLD = float(os.getenv("YUNET_SCORE_THRESHOLD", "0.75"))
+DETECTION_SCORE_THRESHOLD = float(os.getenv("YUNET_SCORE_THRESHOLD", "0.65"))
 
 app = FastAPI(title="Siddhivinayak YuNet + SFace Face Service", version="1.0.0")
 

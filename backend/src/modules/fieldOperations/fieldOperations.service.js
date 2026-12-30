@@ -14,6 +14,7 @@ const {
 } = require('../../utils/roleUtils');
 const { encryptDescriptor, decryptDescriptor, euclideanDistance } = require('../../utils/faceCrypto');
 const { ensureFaceAndSessionSchema, logFaceAttempt, clearActiveSession } = require('../../utils/faceLogs');
+const sface = require('../faceAttendance/sface.service');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
 
@@ -489,6 +490,23 @@ exports.manageAttendance = async (user, { employeeId, date, action, remarks }) =
       [employeeId, targetDate, nowTime, remarks || 'Checked out by Admin/Supervisor', user.id]
     );
     if (!rows[0]) throw new AppError('Employee has not checked in yet for this date.', 400);
+    // Immediately stop active live tracking & close open exit incidents when Admin/Supervisor manually punches out!
+    await db.query(
+      `UPDATE work_area_tracking_sessions
+       SET status = 'stopped',
+           stopped_at = COALESCE(stopped_at, NOW()),
+           updated_at = NOW()
+       WHERE employee_id = $1 AND status = 'active'`,
+      [employeeId]
+    ).catch(() => {});
+    await db.query(
+      `UPDATE work_area_exits
+       SET return_time = COALESCE(return_time, NOW()),
+           closure_reason = COALESCE(closure_reason, 'Stopped on manual check-out by Admin/Supervisor'),
+           updated_at = NOW()
+       WHERE employee_id = $1 AND return_time IS NULL`,
+      [employeeId]
+    ).catch(() => {});
     return rows[0];
   }
   if (action === 'mark_absent' || action === 'mark_leave') {
@@ -502,6 +520,13 @@ exports.manageAttendance = async (user, { employeeId, date, action, remarks }) =
        RETURNING *`,
       [employeeId, branchId, targetDate, st, remarks || `Marked ${st} by Admin/Supervisor`, user.id]
     );
+    // Stop active tracking if employee is marked absent or on leave
+    await db.query(
+      `UPDATE work_area_tracking_sessions
+       SET status = 'stopped', stopped_at = COALESCE(stopped_at, NOW()), updated_at = NOW()
+       WHERE employee_id = $1 AND status = 'active'`,
+      [employeeId]
+    ).catch(() => {});
     return rows[0];
   }
   throw new AppError('Invalid action. Use mark_present, check_out, mark_absent, or mark_leave.', 400);
@@ -1296,15 +1321,27 @@ exports.submitFaceEnrollment = async (user, { consentAccepted, captures, descrip
 exports.directEnrollFace = async (user, { employeeId, descriptor, photoDataUrl, livenessVerified = true }) => {
   await ensureFaceAndSessionSchema();
   if (!employeeId) throw new AppError('employeeId is required.', 400);
-  if (!Array.isArray(descriptor) || descriptor.length !== 128) {
-    throw new AppError('Valid 128D live face scan is required.', 400);
+  const safePhoto = typeof photoDataUrl === 'string' && photoDataUrl.startsWith('data:image/') && photoDataUrl.length < 600000 ? photoDataUrl : null;
+  const hasDesc = Array.isArray(descriptor) && descriptor.length === 128;
+  if (!hasDesc && !(sface.isConfigured() && safePhoto)) {
+    throw new AppError('Valid live face photo is required.', 400);
+  }
+  if (sface.isConfigured() && safePhoto) {
+    try {
+      const det = await sface.detectFace(safePhoto);
+      if (!det || Number(det.faceCount || 0) === 0) {
+        throw new AppError('No clear face detected in enrollment photo. Please center the full face and retry.', 400);
+      }
+    } catch (sfErr) {
+      if (sfErr instanceof AppError) throw sfErr;
+      console.warn('[SFace] directEnrollFace detect warning:', sfErr.message);
+    }
   }
   const empRes = await db.query(`SELECT id, company_id, branch_id, first_name, last_name, created_by FROM employees WHERE id = $1 AND deleted_at IS NULL LIMIT 1`, [employeeId]);
   const emp = empRes.rows[0];
   if (!emp) throw new AppError('Employee not found.', 404);
 
-  const safePhoto = typeof photoDataUrl === 'string' && photoDataUrl.startsWith('data:image/') && photoDataUrl.length < 600000 ? photoDataUrl : null;
-  const encryptedDesc = encryptDescriptor(descriptor);
+  const encryptedDesc = hasDesc ? encryptDescriptor(descriptor) : null;
   const captures = [{
     angle: 'front',
     quality: 'good',
@@ -1327,16 +1364,18 @@ exports.directEnrollFace = async (user, { employeeId, descriptor, photoDataUrl, 
     ]
   );
 
-  await db.query(
-    `UPDATE employees SET face_descriptor = $2::jsonb, updated_at = NOW() WHERE id = $1`,
-    [emp.id, JSON.stringify(descriptor)]
-  );
-  await db.query(
-    `INSERT INTO employee_face_profiles (employee_id, face_descriptor, enrolled_by, updated_at)
-     VALUES ($1, $2::jsonb, $3, NOW())
-     ON CONFLICT (employee_id) DO UPDATE SET face_descriptor = $2::jsonb, enrolled_by = $3, updated_at = NOW()`,
-    [emp.id, JSON.stringify(descriptor), user.id]
-  ).catch(() => {});
+  if (hasDesc) {
+    await db.query(
+      `UPDATE employees SET face_descriptor = $2::jsonb, updated_at = NOW() WHERE id = $1`,
+      [emp.id, JSON.stringify(descriptor)]
+    );
+    await db.query(
+      `INSERT INTO employee_face_profiles (employee_id, face_descriptor, enrolled_by, updated_at)
+       VALUES ($1, $2::jsonb, $3, NOW())
+       ON CONFLICT (employee_id) DO UPDATE SET face_descriptor = $2::jsonb, enrolled_by = $3, updated_at = NOW()`,
+      [emp.id, JSON.stringify(descriptor), user.id]
+    ).catch(() => {});
+  }
 
   return { message: `Face registered & approved for ${emp.first_name} ${emp.last_name || ''}!`, enrollment: rows[0] };
 };
@@ -1354,51 +1393,90 @@ exports.supervisorScanVerifyEmployee = async (user, { employeeId, descriptor, ph
   const lngNum = longitude != null && Number.isFinite(Number(longitude)) ? Number(longitude) : null;
   const addrText = address || (latNum != null && lngNum != null ? `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}` : null);
 
-  if (!Array.isArray(descriptor) || descriptor.length !== 128) {
-    await logFaceAttempt({
-      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-      attemptType: 'supervisor_scan', status: 'no_face', livenessVerified: Boolean(livenessVerified),
-      photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText,
-      reason: 'No valid face detected during supervisor scan', markedBy: user.id
-    });
-    throw new AppError('No face detected. Please hold the employee face straight in front of the camera and blink.', 400);
-  }
+  let confidence = null;
+  let dist = null;
+  let sfaceOk = false;
 
-  let stored = emp.face_descriptor;
-  if (typeof stored === 'string') {
-    try { stored = JSON.parse(stored); } catch { stored = null; }
-  }
-  if (!Array.isArray(stored) || stored.length !== 128) {
-    const reqRes = await db.query(
-      `SELECT descriptor FROM face_enrollment_requests WHERE employee_id = $1 AND status = 'approved' AND descriptor IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1`,
-      [emp.id]
-    );
-    if (reqRes.rows[0]?.descriptor) {
-      stored = decryptDescriptor(reqRes.rows[0].descriptor);
+  if (sface.isConfigured() && safePhoto) {
+    try {
+      const sf = await sface.verifyEmployeeSelfie(db, emp.id, safePhoto);
+      if (sf.used) {
+        sfaceOk = true;
+        confidence = sf.confidence;
+        dist = sf.distance;
+        if (!sf.matched) {
+          const reason = `Face mismatch for ${emp.first_name} (${confidence}% similarity). Please retry in good light.`;
+          await logFaceAttempt({
+            companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
+            attemptType: 'supervisor_scan', status: 'mismatch', matchConfidence: confidence, distance: dist,
+            livenessVerified: Boolean(livenessVerified), photoData: safePhoto, latitude: latNum, longitude: lngNum,
+            address: addrText, reason, markedBy: user.id
+          });
+          throw new AppError(reason, 400);
+        }
+      }
+    } catch (sfErr) {
+      if (sfErr instanceof AppError) throw sfErr;
+      if (sfErr.status === 422) {
+        const reason = sfErr.message || 'No clear face detected during supervisor scan.';
+        await logFaceAttempt({
+          companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
+          attemptType: 'supervisor_scan', status: 'no_face', livenessVerified: Boolean(livenessVerified),
+          photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText, reason, markedBy: user.id
+        });
+        throw new AppError(reason, 400);
+      }
+      console.warn('[SFace] supervisorScan warning, falling back to descriptor:', sfErr.message);
     }
   }
 
-  if (!Array.isArray(stored) || stored.length !== 128) {
-    const reason = `${emp.first_name} चा चेहरा अजून registered नाही. Click "Register Face" first!`;
-    await logFaceAttempt({
-      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-      attemptType: 'supervisor_scan', status: 'not_enrolled', livenessVerified: Boolean(livenessVerified),
-      photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText, reason, markedBy: user.id
-    });
-    throw new AppError(reason, 400);
-  }
+  if (!sfaceOk) {
+    if (!Array.isArray(descriptor) || descriptor.length !== 128) {
+      await logFaceAttempt({
+        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
+        attemptType: 'supervisor_scan', status: 'no_face', livenessVerified: Boolean(livenessVerified),
+        photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText,
+        reason: 'No valid face detected during supervisor scan', markedBy: user.id
+      });
+      throw new AppError('No face detected. Please hold the employee face straight in front of the camera and blink.', 400);
+    }
 
-  const dist = euclideanDistance(descriptor, stored);
-  const confidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
-  if (dist > 0.60) {
-    const reason = `Face mismatch for ${emp.first_name} (${confidence}% match). Please retry in good light.`;
-    await logFaceAttempt({
-      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-      attemptType: 'supervisor_scan', status: 'mismatch', matchConfidence: confidence, distance: Number(dist.toFixed(4)),
-      livenessVerified: Boolean(livenessVerified), photoData: safePhoto, latitude: latNum, longitude: lngNum,
-      address: addrText, reason, markedBy: user.id
-    });
-    throw new AppError(reason, 400);
+    let stored = emp.face_descriptor;
+    if (typeof stored === 'string') {
+      try { stored = JSON.parse(stored); } catch { stored = null; }
+    }
+    if (!Array.isArray(stored) || stored.length !== 128) {
+      const reqRes = await db.query(
+        `SELECT descriptor FROM face_enrollment_requests WHERE employee_id = $1 AND status = 'approved' AND descriptor IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1`,
+        [emp.id]
+      );
+      if (reqRes.rows[0]?.descriptor) {
+        stored = decryptDescriptor(reqRes.rows[0].descriptor);
+      }
+    }
+
+    if (!Array.isArray(stored) || stored.length !== 128) {
+      const reason = `${emp.first_name} चा चेहरा अजून registered नाही. Click "Register Face" first!`;
+      await logFaceAttempt({
+        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
+        attemptType: 'supervisor_scan', status: 'not_enrolled', livenessVerified: Boolean(livenessVerified),
+        photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText, reason, markedBy: user.id
+      });
+      throw new AppError(reason, 400);
+    }
+
+    dist = euclideanDistance(descriptor, stored);
+    confidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
+    if (dist > 0.52) {
+      const reason = `Face mismatch for ${emp.first_name} (${confidence}% match). Please retry in good light.`;
+      await logFaceAttempt({
+        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
+        attemptType: 'supervisor_scan', status: 'mismatch', matchConfidence: confidence, distance: Number(dist.toFixed(4)),
+        livenessVerified: Boolean(livenessVerified), photoData: safePhoto, latitude: latNum, longitude: lngNum,
+        address: addrText, reason, markedBy: user.id
+      });
+      throw new AppError(reason, 400);
+    }
   }
 
   const today = getTodayIST();

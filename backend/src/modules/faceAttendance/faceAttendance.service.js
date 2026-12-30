@@ -2,6 +2,7 @@ const db = require('../../config/database');
 const AppError = require('../../utils/AppError');
 const moment = require('moment-timezone');
 const { isSuperAdmin, isCompanyAdmin, isBranchAdmin, normalizeRole } = require('../../utils/roleUtils');
+const sface = require('./sface.service');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
 const FACE_MATCH_THRESHOLD = 0.68; // 128D face-api Euclidean distance threshold (tolerant to dusty workplace / <50% score)
@@ -280,26 +281,47 @@ exports.essFaceGeoPunch = async (user, data) => {
       throw new AppError('Your face is not registered yet. Please click "Register Face" first.', 400);
     }
   } else {
-    const storedDescriptor = parseDescriptor(faceRes.rows[0].descriptor);
-    const dist = euclideanDistance(descriptor, storedDescriptor);
-    if (dist <= FACE_MATCH_THRESHOLD) {
-      faceScore = Number(Math.max(0, 1 - dist).toFixed(4));
-      matchedEmpLabel = `${faceRes.rows[0].first_name} ${faceRes.rows[0].last_name} (${faceRes.rows[0].employee_code})`;
-    } else {
-      // Scanned face did not match the logged-in user's own face.
-      // Check if an Admin/User is scanning another enrolled employee's face (e.g., Sudarshan Bangar EMP014)!
-      const branchMatch = await tryMatchBranchEmployee();
-      if (branchMatch) {
-        targetEmployeeId = branchMatch.best.id;
-        targetCompanyId = branchMatch.best.company_id || user.company_id;
-        targetBranchId = branchMatch.best.branch_id || user.branch_id;
+    let sfaceMatchedHere = false;
+    if (sface.isConfigured() && photoData) {
+      try {
+        const sf = await sface.verifyEmployeeSelfie(db, targetEmployeeId, photoData);
+        if (sf.used) {
+          if (sf.matched) {
+            sfaceMatchedHere = true;
+            faceScore = Number(Math.max(0, sf.score).toFixed(4));
+            matchedEmpLabel = `${faceRes.rows[0].first_name} ${faceRes.rows[0].last_name} (${faceRes.rows[0].employee_code})`;
+          } else {
+            throw new AppError(`Face did not match (${sf.confidence}% similarity). Please center your full face and retry.`, 400);
+          }
+        }
+      } catch (sfErr) {
+        if (sfErr instanceof AppError) throw sfErr;
+        if (sfErr.status === 422) throw new AppError(sfErr.message || 'No clear face detected in selfie.', 400);
+        console.warn('[SFace] essFaceGeoPunch warning, falling back to descriptor:', sfErr.message);
+      }
+    }
+    if (!sfaceMatchedHere) {
+      const storedDescriptor = parseDescriptor(faceRes.rows[0].descriptor);
+      const dist = euclideanDistance(descriptor, storedDescriptor);
+      if (dist <= FACE_MATCH_THRESHOLD) {
+        faceScore = Number(Math.max(0, 1 - dist).toFixed(4));
+        matchedEmpLabel = `${faceRes.rows[0].first_name} ${faceRes.rows[0].last_name} (${faceRes.rows[0].employee_code})`;
+      } else {
+        // Scanned face did not match the logged-in user's own face.
+        // Check if an Admin/User is scanning another enrolled employee's face (e.g., Sudarshan Bangar EMP014)!
+        const branchMatch = await tryMatchBranchEmployee();
+        if (branchMatch) {
+          targetEmployeeId = branchMatch.best.id;
+          targetCompanyId = branchMatch.best.company_id || user.company_id;
+          targetBranchId = branchMatch.best.branch_id || user.branch_id;
         faceScore = Number(Math.max(0, 1 - branchMatch.minD).toFixed(4));
         matchedEmpLabel = `${branchMatch.best.first_name} ${branchMatch.best.last_name} (${branchMatch.best.employee_code})`;
-      } else {
-        throw new AppError(
-          `Face verification failed! Scanned face does not match your registered profile (score: ${(Math.max(0, 1 - dist) * 100).toFixed(0)}%).`,
-          403
-        );
+        } else {
+          throw new AppError(
+            `Face verification failed! Scanned face does not match your registered profile (score: ${(Math.max(0, 1 - dist) * 100).toFixed(0)}%).`,
+            403
+          );
+        }
       }
     }
   }
