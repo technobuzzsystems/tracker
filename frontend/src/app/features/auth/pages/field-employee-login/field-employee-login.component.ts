@@ -66,7 +66,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
           </div>
 
           <h2>हजेरी लावा • Attendance</h2>
-          <p class="sub">Use your approved phone</p>
+          <p class="sub">एकदा डोळे मिचकावा • Blink once on your approved phone</p>
 
           <button type="button" class="btn-submit" (click)="startFaceLogin()" [disabled]="isLoading() || faceScanning()"
             style="min-height:64px;background:#047857;font-size:1.05rem;margin-bottom:18px">
@@ -173,7 +173,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
                 <div class="inp-box">
                   <mat-icon>lock_outline</mat-icon>
                   <input [type]="hidePwd() ? 'password' : 'text'" formControlName="password" placeholder="Enter password" autocomplete="current-password" />
-                  <button type="button" class="eye-btn" (click)="hidePwd.set(!hidePwd())">
+                  <button type="button" class="eye-btn" [attr.aria-label]="hidePwd() ? 'Show password' : 'Hide password'" (click)="hidePwd.set(!hidePwd())">
                     <mat-icon>{{ hidePwd() ? 'visibility_off' : 'visibility' }}</mat-icon>
                   </button>
                 </div>
@@ -312,11 +312,28 @@ import { MatSnackBar } from '@angular/material/snack-bar';
     .back-link:hover { color: #2563eb; }
     .back-link mat-icon { font-size: 16px; width: 16px; height: 16px; }
 
+    .fl-wrapper { min-height:100dvh; }
+    .fl-right,.fl-card,.fl-form,.fg,.inp-box,.inp-box input,.mode-tab { min-width:0; }
+    .fl-card { overflow-wrap:anywhere; }
+    .btn-submit { width:100%; min-height:52px; box-shadow:none; }
+    .mode-tab,.inp-box,.eye-btn,.change-btn,.back-link,.admin-link { min-height:46px; }
+    .eye-btn { min-width:44px; justify-content:center; align-items:center; }
+    mat-icon { flex-shrink:0; }
     @media (max-width: 900px) {
-      .fl-wrapper { grid-template-columns: 1fr; }
+      .fl-wrapper { grid-template-columns:minmax(0,1fr); }
+      .mode-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .mode-tab { padding:8px 4px; line-height:1.3; }
       .fl-left { display: none; }
       .fl-right { padding: 18px 14px; }
-      .fl-card { padding: 26px 20px; }
+      .fl-card { padding:22px 18px; box-shadow:none; }
+    }
+    @media(max-width:380px), (max-height:560px) {
+      .fl-right { padding:8px; }
+      .fl-card { padding:16px 12px; }
+      .fl-badge { margin-bottom:10px; }
+      .fl-card .sub { margin-bottom:14px; }
+      .mode-tab { flex-direction:column; gap:3px; }
+      .fl-form { gap:12px; }
     }
   `]
 })

@@ -112,11 +112,13 @@ def pose(img):
     return ((pts[1].x - left) / (right - left) - 0.5, eyes.get("eyeBlinkLeft", -1), eyes.get("eyeBlinkRight", -1))
 
 
-def check_pose(step, values):
+def check_pose(step, values, *, blink_only=False):
     yaw, left, right = values
     require(min(left, right) >= 0)
     if step == "blink":
-        require(abs(yaw) < 0.24 and min(left, right) >= 0.30, "Close both eyes briefly, then open.")
+        # Without a head turn, both eyes must close beyond the open-eye score range.
+        require(abs(yaw) < 0.24 and min(left, right) >= (0.36 if blink_only else 0.30),
+                "Close both eyes briefly, then open.")
     elif step == "front":
         require(abs(yaw) <= 0.20 and max(left, right) <= 0.35, "Look straight with both eyes open.")
     else:
@@ -134,8 +136,8 @@ class CompareRequest(BaseModel):
 
 
 class LiveRequest(BaseModel):
-    frames: list[str] = Field(min_length=5, max_length=5)
-    steps: list[Literal["front", "blink", "left", "right"]] = Field(min_length=5, max_length=5)
+    frames: list[str] = Field(min_length=3, max_length=5)
+    steps: list[Literal["front", "blink", "left", "right"]] = Field(min_length=3, max_length=5)
     reference: str | None = None
     threshold: float = Field(default=THRESHOLD, gt=0, lt=1)
 
@@ -163,13 +165,18 @@ def compare(req: CompareRequest):
 
 @app.post("/live")
 def live(req: LiveRequest):
+    require(len(req.frames) == len(req.steps))
+    blink_only = req.steps == ["front", "blink", "front"]
+    if blink_only:
+        require(req.reference is not None)
+    else:
+        require(len(req.steps) == 5 and req.steps[::2] == ["front"] * 3
+                and "blink" in req.steps[1::2] and any(s in ("left", "right") for s in req.steps[1::2]))
     with LOCK:
-        require(req.steps[::2] == ["front"] * 3 and "blink" in req.steps[1::2]
-                and any(s in ("left", "right") for s in req.steps[1::2]))
         features = []
         for step, data in zip(req.steps, req.frames):
             img = decode(data)
-            check_pose(step, pose(img))
+            check_pose(step, pose(img), blink_only=blink_only)
             features.append(feature(img))
         require(all(similarity(features[0], f) >= req.threshold for f in features[1:]),
                 "Keep the same face in view.")

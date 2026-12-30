@@ -1,3 +1,4 @@
+import { prepareWorkPhoto } from './work-photo';
 import { LiveCamera } from '../../core/services/live-camera.component';
 import { firstValueFrom } from 'rxjs';
 import { Component, OnInit, Output, EventEmitter, inject, signal, computed } from '@angular/core';
@@ -165,7 +166,7 @@ import { FIELD_LABELS, FieldLang } from '../../core/utils/field-i18n';
             <label class="wp-btn wp-before">
               <mat-icon>photo_camera</mat-icon>
               <span>{{ uploadingPhoto() === 'before_work' ? 'Uploading...' : (lang() === 'mr' ? 'फोटो काढा (Before)' : (lang() === 'hi' ? 'फ़ोटो लें (Before)' : 'Capture Before Photo')) }}</span>
-              <input type="file" accept="image/*" capture="environment" (change)="onWorkPhotoSelected($event, 'before_work')" hidden />
+              <input type="file" accept="image/*" capture="environment" [disabled]="!!uploadingPhoto()" (change)="onWorkPhotoSelected($event, 'before_work')" hidden />
             </label>
           </div>
 
@@ -183,7 +184,7 @@ import { FIELD_LABELS, FieldLang } from '../../core/utils/field-i18n';
             <label class="wp-btn wp-after">
               <mat-icon>check_circle</mat-icon>
               <span>{{ uploadingPhoto() === 'after_work' ? 'Uploading...' : (lang() === 'mr' ? 'फोटो काढा (After)' : (lang() === 'hi' ? 'फ़ोटो लें (After)' : 'Capture After Photo')) }}</span>
-              <input type="file" accept="image/*" capture="environment" (change)="onWorkPhotoSelected($event, 'after_work')" hidden />
+              <input type="file" accept="image/*" capture="environment" [disabled]="!!uploadingPhoto()" (change)="onWorkPhotoSelected($event, 'after_work')" hidden />
             </label>
           </div>
         </div>
@@ -285,10 +286,30 @@ import { FIELD_LABELS, FieldLang } from '../../core/utils/field-i18n';
     .wp-btn mat-icon { font-size: 16px; width: 16px; height: 16px; }
     .wp-before { background: #2563eb; }
     .wp-after { background: #059669; }
+    :host { display:block; min-width:0; overflow-wrap:anywhere; }
+    .fwp-wrap { margin:0; }
+    .fwp-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); }
+    .fwp-card,.wp-box,.handoff-card > *,.lang-group,.status-chips { min-width:0; }
+    .lang-group,.card-head { flex-wrap:wrap; }
+    mat-icon { flex-shrink:0; }
+    @media(max-width:600px) {
+      .fwp-grid { grid-template-columns:minmax(0,1fr); }
+      .fwp-card,.fwp-topbar,.enroll-card,.handoff-card { padding:12px; }
+      .wp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .wp-box { padding:6px; }
+      button,.lang-group button,.wp-btn,.quick-btns button { min-height:46px; font-size:.88rem; }
+      .lang-group { width:100%; }
+      .lang-group button { flex:1; padding:5px; border-radius:10px; }
+      .quick-btns button { flex:1 1 120px; justify-content:center; }
+      .chip,.text-muted { font-size:.8rem; }
+      .wp-btn { flex-wrap:wrap; padding:6px; }
+    }
+    @media(max-width:340px) { .wp-grid { grid-template-columns:1fr; } .lang-group mat-icon { display:none; } }
   `]
 })
 export class FieldWorkflowPanelComponent implements OnInit {
   @Output() breakChanged = new EventEmitter<boolean>();
+  @Output() trackingStarted = new EventEmitter<void>();
 
   private ops = inject(FieldOperationsService);
   private cameraDialog = inject(LiveCamera);
@@ -341,53 +362,31 @@ export class FieldWorkflowPanelComponent implements OnInit {
     });
   }
 
-  onWorkPhotoSelected(event: Event, photoType: 'before_work' | 'after_work'): void {
+  async onWorkPhotoSelected(event: Event, photoType: 'before_work' | 'after_work'): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file) return;
-    this.uploadingPhoto.set(photoType);
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxW = 900;
-        const scale = Math.min(1, maxW / img.width);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d')!;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.72);
-
-        const upload = (lat?: number, lng?: number, acc?: number) => {
-          this.ops.uploadWorkPhoto({ photoType, photoData: compressed, latitude: lat, longitude: lng, accuracy: acc }).subscribe({
-            next: () => {
-              this.uploadingPhoto.set(null);
-              this.snack.open(`${photoType === 'before_work' ? 'Before' : 'After'} Work Photo uploaded with live GPS!`, 'OK', { duration: 3500 });
-              this.loadWorkPhotos();
-            },
-            error: (e) => {
-              this.uploadingPhoto.set(null);
-              this.snack.open(e?.error?.message || 'Photo upload failed', 'OK', { duration: 3500 });
-            },
-          });
-        };
-
-        if (navigator.geolocation) {
-          navigator.geolocation.getCurrentPosition(
-            (p) => upload(p.coords.latitude, p.coords.longitude, p.coords.accuracy),
-            () => upload(),
-            { enableHighAccuracy: true, timeout: 6000 }
-          );
-        } else {
-          upload();
-        }
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
     input.value = '';
+    if (!file || this.uploadingPhoto()) return;
+    this.uploadingPhoto.set(photoType);
+    try {
+      const [photoData, coords] = await Promise.all([
+        prepareWorkPhoto(file),
+        new Promise<GeolocationCoordinates | undefined>(resolve => {
+          if (!navigator.geolocation) return resolve(undefined);
+          navigator.geolocation.getCurrentPosition(p => resolve(p.coords), () => resolve(undefined),
+            { enableHighAccuracy: true, timeout: 6000 });
+        })
+      ]);
+      await firstValueFrom(this.ops.uploadWorkPhoto({
+        photoType, photoData, latitude: coords?.latitude, longitude: coords?.longitude, accuracy: coords?.accuracy
+      }));
+      this.snack.open(coords ? 'Work photo and location uploaded' : 'Photo uploaded without GPS', 'OK', { duration: 3000 });
+      this.loadWorkPhotos();
+    } catch (err: any) {
+      this.snack.open(err?.error?.message || 'Could not upload photo. Try again.', 'OK', { duration: 3500 });
+    } finally {
+      this.uploadingPhoto.set(null);
+    }
   }
 
   setLang(l: FieldLang): void {
@@ -446,7 +445,11 @@ export class FieldWorkflowPanelComponent implements OnInit {
     if (!h) return;
     const go = (lat?: number, lng?: number) => {
       this.ops.startTrackingFromHandoff(h.id, { latitude: lat, longitude: lng, deviceName: 'Employee Approved Phone' }).subscribe({
-        next: (r: any) => { this.snack.open(r?.data?.message || 'Tracking started!', 'OK', { duration: 4500 }); this.loadAll(); },
+        next: (r: any) => {
+          this.snack.open(r?.data?.message || 'Tracking started!', 'OK', { duration: 4500 });
+          this.trackingStarted.emit();
+          this.loadAll();
+        },
         error: (e) => this.snack.open(e?.error?.message || 'Could not start tracking', 'OK', { duration: 4000 }),
       });
     };

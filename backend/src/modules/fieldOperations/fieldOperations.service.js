@@ -801,7 +801,7 @@ exports.listStreets = async (user, { zoneId, wardId } = {}) => {
      LEFT JOIN street_zones z ON w.zone_id = z.id
      LEFT JOIN street_wards wd ON w.ward_id = wd.id
      LEFT JOIN employees e ON w.employee_id = e.id
-     WHERE ($1::uuid IS NULL OR w.company_id = $1)
+     WHERE w.is_active = true AND ($1::uuid IS NULL OR w.company_id = $1)
        AND ($2::uuid IS NULL OR w.zone_id = $2)
        AND ($3::uuid IS NULL OR w.ward_id = $3)
      ORDER BY w.created_at DESC`,
@@ -894,6 +894,12 @@ exports.createRoster = async (user, body) => {
   const safeStartDate = cleanDate(startDate);
   const safeEndDate = cleanDate(endDate);
   if (!safeEmpId || !safeStartDate) throw new AppError('employeeId and startDate are required.', 400);
+  if (cleanUuid(workAreaId)) {
+    const assignment = await db.query(
+      `SELECT id FROM employee_work_areas WHERE id = $1 AND employee_id = $2 AND is_active
+       AND ($3::uuid IS NULL OR company_id = $3)`, [workAreaId, safeEmpId, getCompFilter(user)]);
+    if (!assignment.rowCount) throw new AppError('Assign this route to the selected employee first.', 409);
+  }
   if (rosterType === 'temporary' && !safeEndDate) {
     throw new AppError('Temporary reassignment requires an end date so it expires back to the normal street.', 400);
   }
@@ -971,7 +977,7 @@ exports.listPreviousRoutes = async (user, { employeeId, beforeDate, page, limit,
        WHERE ($1::uuid IS NULL OR r.company_id = $1::uuid)
          AND ($2::uuid IS NULL OR r.employee_id = $2::uuid)
          AND ($3::uuid IS NULL OR r.supervisor_id = $3::uuid OR e.created_by = $3::uuid)
-         AND r.work_area_id IS NOT NULL
+         AND w.is_active AND w.employee_id = r.employee_id
          AND r.start_date <= $4::date
 
        UNION ALL
@@ -1004,7 +1010,7 @@ exports.listPreviousRoutes = async (user, { employeeId, beforeDate, page, limit,
        WHERE ($1::uuid IS NULL OR COALESCE(w.company_id, e.company_id) = $1::uuid)
          AND ($2::uuid IS NULL OR w.employee_id = $2::uuid)
          AND ($3::uuid IS NULL OR e.created_by = $3::uuid)
-         AND w.employee_id IS NOT NULL
+         AND w.is_active
      )
      SELECT DISTINCT ON (employee_id, work_area_id)
             roster_id, employee_id, employee_code, employee_name,
@@ -1052,7 +1058,8 @@ exports.reassignPreviousRoute = async (user, { employeeId, workAreaId, targetDat
        JOIN employees e ON r.employee_id = e.id AND e.deleted_at IS NULL
        WHERE ($1::uuid IS NULL OR r.company_id = $1)
          AND ($2::uuid IS NULL OR r.supervisor_id = $2 OR e.created_by = $2)
-         AND r.work_area_id IS NOT NULL
+         AND EXISTS (SELECT 1 FROM employee_work_areas w WHERE w.id = r.work_area_id
+                     AND w.employee_id = r.employee_id AND w.is_active)
          AND r.start_date <= $3::date AND (r.end_date IS NULL OR r.end_date >= $3::date)
          AND (r.weekdays IS NULL OR array_length(r.weekdays,1) IS NULL OR $4 = ANY(r.weekdays))
        ORDER BY r.employee_id, CASE WHEN r.roster_type = 'temporary' THEN 0 ELSE 1 END, r.start_date DESC`,
@@ -1091,7 +1098,11 @@ exports.reassignPreviousRoute = async (user, { employeeId, workAreaId, targetDat
     [employeeId, workAreaId]
   );
   const empRes = await db.query(`SELECT company_id, created_by FROM employees WHERE id = $1::uuid LIMIT 1`, [employeeId]);
-  const waRes = await db.query(`SELECT company_id, zone_id, ward_id, shift_name FROM employee_work_areas WHERE id = $1::uuid LIMIT 1`, [workAreaId]);
+  const waRes = await db.query(
+    `SELECT company_id, zone_id, ward_id, shift_name FROM employee_work_areas
+     WHERE id = $1 AND employee_id = $2 AND is_active AND ($3::uuid IS NULL OR company_id = $3)`,
+    [workAreaId, employeeId, getCompFilter(user)]);
+  if (!waRes.rowCount) throw new AppError('This route is no longer assigned. Select it in Assign Routes first.', 409);
   const prev = prevRes.rows[0] || {};
   const emp = empRes.rows[0] || {};
   const wa = waRes.rows[0] || {};
@@ -1119,8 +1130,6 @@ exports.reassignPreviousRoute = async (user, { employeeId, workAreaId, targetDat
     ]
   );
 
-  // Also ensure the route itself is active on employee_work_areas so GPS tracking recognizes it immediately
-  await db.query(`UPDATE employee_work_areas SET is_active = true, updated_at = NOW() WHERE id = $1`, [workAreaId]).catch(() => {});
   return { roster: rows[0], message: `Previous route re-assigned for ${destDate}!` };
 };
 

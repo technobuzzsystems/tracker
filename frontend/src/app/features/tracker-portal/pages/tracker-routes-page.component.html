@@ -1,0 +1,294 @@
+<main class="routes" [attr.inert]="draft() || assigning().length ? '' : null">
+  <header class="top">
+    <div>
+      <h1>Assign routes</h1>
+      <p>Map each route once, then assign it to sweepers.</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="icon" aria-label="Refresh routes" title="Refresh routes"
+              [disabled]="loading() || saving()" (click)="load()"><mat-icon>refresh</mat-icon></button>
+      @if (catalog()?.admin) {
+        <button type="button" class="primary" [disabled]="loading() || saving() || !!loadError()" (click)="openEditor()">
+          <mat-icon>add</mat-icon> Add route
+        </button>
+      }
+    </div>
+  </header>
+
+  @if (loadError()) {
+    <div class="error" role="alert">{{ loadError() }} <button type="button" (click)="load()">Retry</button></div>
+  } @else if (loading() && !catalog()) {
+    <div class="blank" role="status">Loading routes…</div>
+  } @else if (catalog(); as data) {
+    <div class="board" [attr.aria-busy]="loading()" [attr.inert]="loading() || saving() ? '' : null">
+      <section class="directory" aria-label="Route directory">
+        <div class="tools">
+          <label class="search">
+            <mat-icon>search</mat-icon>
+            <input type="search" placeholder="Find route, sweeper or employee ID" aria-label="Search routes and employees"
+                   [ngModel]="search()" (ngModelChange)="search.set($event); activeId.set('')" />
+          </label>
+          <div class="filters">
+            <button type="button" [attr.aria-pressed]="filter() === 'all'" (click)="changeFilter('all')">All <b>{{ rows().length }}</b></button>
+            <button type="button" [attr.aria-pressed]="filter() === 'assigned'" (click)="changeFilter('assigned')">Assigned <b>{{ assignedCount() }}</b></button>
+            <button type="button" [attr.aria-pressed]="filter() === 'open'" (click)="changeFilter('open')">Unassigned <b>{{ rows().length - assignedCount() }}</b></button>
+          </div>
+          @if (chosen().length) {
+            <div class="bulk">
+              <button type="button" class="plain" (click)="checked.set([])">Clear ({{ chosen().length }})</button>
+              <button type="button" class="primary" (click)="startAssignment(chosen())">Assign selected</button>
+            </div>
+          }
+        </div>
+        <div #routeList class="list" aria-label="Routes">
+          @for (row of visible(); track row.id) {
+            <article [attr.data-route]="row.id" [class.current]="row.id === activeId()">
+              <div class="summary">
+                @if (data.admin) {
+                  <input type="checkbox" [attr.aria-label]="'Select ' + row.route_name" [checked]="checked().includes(row.id)" (change)="toggle(row.id)" />
+                }
+                <button type="button" class="name" (click)="focus(row.id)" [attr.aria-pressed]="row.id === activeId()">
+                  <i class="dot" [style.background]="row.color"></i>
+                  <span class="text">
+                    <strong>{{ row.route_name }}</strong>
+                    @if (data.companies.length > 1 || row.branch_name) {
+                      <small>{{ data.companies.length > 1 ? row.company : '' }} {{ row.branch_name }}</small>
+                    }
+                    @if (row.assigned.length) {
+                      <span class="person">{{ row.assigned[0].employee_name || row.assigned[0].employee_code }}
+                        @if (row.assigned.length > 1) { <b>+{{ row.assigned.length - 1 }}</b> }
+                      </span>
+                    } @else { <span class="open">Unassigned</span> }
+                  </span>
+                </button>
+                @if (data.admin) {
+                  <button type="button" class="assign" [attr.aria-label]="'Assign ' + row.route_name" (click)="startAssignment([row])">
+                    <mat-icon>person_add_alt</mat-icon> Assign
+                  </button>
+                }
+              </div>
+              @if (activeId() === row.id) {
+                <div class="details">
+                  <div class="meta">{{ row.detail }} @if (row.route_type === 'path') { · GPS ±{{ row.radius_m }} m }
+                    @if (row.waypoints?.length) { · {{ row.waypoints.length }} stops }
+                  </div>
+                  @if (row.description) { <p>{{ row.description }}</p> }
+                  @for (a of row.assigned; track a.id) {
+                    <div class="member">
+                      <span>{{ a.employee_name }} <small>{{ a.employee_code }}</small></span>
+                      @if (data.admin) {
+                        @if (a.registered_device_name) {
+                          <button type="button" class="icon" [title]="'Reset phone · ' + a.registered_device_name"
+                                  [attr.aria-label]="'Reset phone for ' + a.employee_name" (click)="resetPhone(a)">
+                            <mat-icon>phonelink_erase</mat-icon>
+                          </button>
+                        }
+                        <button type="button" class="plain danger" [attr.aria-label]="'Unassign ' + a.employee_name" (click)="unassign(row,a)">Unassign</button>
+                      }
+                    </div>
+                  }
+                  <div class="actions">
+                    @if (row.editable) {
+                      <button type="button" (click)="openEditor(row)"><mat-icon>edit</mat-icon> Edit</button>
+                    }
+                    @if (data.admin) {
+                      <button type="button" (click)="openEditor(row, true)"><mat-icon>content_copy</mat-icon> Copy</button>
+                    }
+                    @if (row.editable && !row.assigned.length) {
+                      <button type="button" class="plain danger" (click)="remove(row)">Delete</button>
+                    }
+                  </div>
+                </div>
+              }
+            </article>
+          } @empty {
+            <div class="blank">
+              <mat-icon>alt_route</mat-icon>
+              @if (rows().length) {
+                <strong>No matching routes</strong>
+                <button type="button" (click)="showAll()">Clear filters</button>
+              } @else {
+                <strong>No routes yet</strong>
+                @if (data.admin) {
+                  <p>Start with a code like L2. You can assign a sweeper later.</p>
+                  <button type="button" class="primary" (click)="openEditor()">Add first route</button>
+                }
+              }
+            </div>
+          }
+        </div>
+      </section>
+
+      <section #mapPanel class="map-panel">
+        <div class="map-head">
+          @if (active(); as row) {
+            <i class="dot" [style.background]="row.color"></i>
+            <strong>{{ row.route_name }}</strong>
+            <small>{{ row.detail }}</small>
+          } @else { <strong>Route map</strong><small>{{ visible().length }} visible</small> }
+          <button type="button" class="plain" (click)="showAll()"><mat-icon>zoom_out_map</mat-icon> Show all</button>
+        </div>
+        <div class="map-holder">
+          <app-route-overview [routes]="visible()" [activeId]="activeId()" (picked)="focus($event, true)" />
+        </div>
+        <div class="map-foot">
+          @if (active(); as row) {
+            <span>{{ row.assigned.length ? (row.assigned.length + ' assigned') : 'Unassigned' }}</span>
+            @if (row.editable) { <button type="button" (click)="openEditor(row)">Edit route</button> }
+            @if (data.admin) { <button type="button" class="primary" (click)="startAssignment([row])">Assign</button> }
+          } @else {
+            <mat-icon>touch_app</mat-icon> Select a route on the map or in the list.
+          }
+        </div>
+      </section>
+    </div>
+  }
+</main>
+
+@if (draft(); as d) {
+  @if (picker(); as p) {
+    <app-route-map-picker-modal
+      [title]="p.index >= 0 ? 'Choose stop location' : (d.routeName.trim() || 'Draw route')"
+      [viewCenter]="viewCenter()"
+      [initialLat]="p.initial.latitude" [initialLng]="p.initial.longitude"
+      [initialRadius]="p.initial.radiusM" [initialRouteType]="p.initial.routeType"
+      [initialPathPoints]="p.initial.pathPoints" [circleOnly]="p.index >= 0" [allowBranches]="p.index < 0"
+      [lineColor]="colorFor(d.routeName,d.routeColor)" [existingRoutes]="references()"
+      (picked)="picked($event)" (close)="picker.set(null)" />
+  } @else {
+    <div class="backdrop">
+      <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+        <header>
+          <h2 id="editor-title">{{ editing ? 'Edit route' : 'Add route' }}</h2>
+          <button type="button" class="icon" aria-label="Close editor" [disabled]="saving()" (click)="close()"><mat-icon>close</mat-icon></button>
+        </header>
+        <div class="dialog-body" [attr.inert]="saving() ? '' : null">
+          @if (editing?.assigned?.length) {
+            <p class="notice">Changes apply to all {{ editing?.assigned?.length }} assignments for this route.</p>
+          }
+          @if ((catalog()?.companies?.length || 0) > 1) {
+            <label class="field">Company
+              <select [(ngModel)]="d.companyId" [disabled]="!!editing">
+                <option value="">Choose company</option>
+                @for (c of catalog()?.companies; track c.id) { <option [value]="c.id">{{ c.name }}</option> }
+              </select>
+            </label>
+          }
+          <label class="field">Route code
+            <input type="text" cdkFocusInitial maxlength="255" [(ngModel)]="d.routeName" placeholder="e.g. L2 or L84" autocomplete="off" />
+          </label>
+          <div class="field">Route color
+            <div class="swatches">
+              @for (c of palette; track c) {
+                <button type="button" [style.background]="c" [attr.aria-label]="'Route color ' + c"
+                        [attr.aria-pressed]="colorFor(d.routeName,d.routeColor) === c" (click)="d.routeColor = c"></button>
+              }
+              <input type="color" aria-label="Custom color" [ngModel]="colorFor(d.routeName,d.routeColor)" (ngModelChange)="d.routeColor = $event" />
+            </div>
+          </div>
+          <button type="button" class="draw" [disabled]="locating()" (click)="draw(d)">
+            <mat-icon>{{ d.latitude == null ? 'gesture' : 'edit_location_alt' }}</mat-icon>
+            <span>{{ d.latitude == null ? 'Draw on satellite map' : 'Edit on map' }}
+              <small>
+                @if (d.latitude == null) { Tap corners, then use Add street for each side road. }
+                @else { {{ d.routeType === 'path' ? 'Street route' : 'Circle' }} · GPS {{ d.radiusM }} m }
+              </small>
+            </span>
+            <mat-icon>chevron_right</mat-icon>
+          </button>
+          @if (d.latitude != null) {
+            <label class="field">{{ d.routeType === 'path' ? 'GPS distance from street (m)' : 'Circle radius (m)' }}
+              <input type="number" min="20" step="1" [(ngModel)]="d.radiusM" />
+            </label>
+          }
+          <details>
+            <summary>Notes, stops and GPS options</summary>
+            <label class="field">Notes <input type="text" [(ngModel)]="d.description" placeholder="Area or shift details" /></label>
+            @if (!d.pathPoints.length) {
+              <button type="button" [disabled]="locating()" (click)="gpsCircle(d)">
+                <mat-icon>my_location</mat-icon> {{ locating() ? 'Locating…' : 'Use GPS circle here' }}
+              </button>
+              @if (d.routeType === 'path') {
+                <button type="button" class="plain" (click)="d.routeType = 'circle'; d.radiusM = 250">Enter GPS coordinates</button>
+              } @else {
+                <div class="coords">
+                  <label class="field">Latitude<input type="number" step="any" [(ngModel)]="d.latitude" /></label>
+                  <label class="field">Longitude<input type="number" step="any" [(ngModel)]="d.longitude" /></label>
+                </div>
+                <label class="field">Coverage
+                  <select [(ngModel)]="d.coverageMode">
+                    <option value="on_route">This area and stops only</option>
+                    <option value="inside_route">Include routes inside this circle</option>
+                  </select>
+                </label>
+                @if (d.latitude == null && d.longitude == null) {
+                  <button type="button" class="plain" (click)="d.routeType = 'path'; d.radiusM = 20">Use street drawing</button>
+                }
+              }
+            }
+            @for (wp of d.waypoints; track $index; let i = $index) {
+              <div class="stop">
+                <input type="text" aria-label="Stop name" [(ngModel)]="wp.name" />
+                <input type="number" min="20" aria-label="Stop radius in meters" [(ngModel)]="wp.radius_m" />
+                <button type="button" class="icon" aria-label="Edit stop on map" (click)="draw(d,i)"><mat-icon>map</mat-icon></button>
+                <button type="button" class="icon danger" aria-label="Remove stop" (click)="d.waypoints.splice(i,1)"><mat-icon>close</mat-icon></button>
+              </div>
+            }
+            <button type="button" class="plain" (click)="draw(d,d.waypoints.length)"><mat-icon>add_location_alt</mat-icon> Add stop</button>
+          </details>
+        </div>
+        @if (error()) { <div role="alert" class="error">{{ error() }}</div> }
+        <footer>
+          <button type="button" class="plain" [disabled]="saving()" (click)="close()">Cancel</button>
+          @if (!editing) {
+            <button type="button" [disabled]="saving() || locating()" (click)="save(d,true)">Save &amp; add next</button>
+          }
+          <button type="button" class="primary" [disabled]="saving() || locating()" (click)="save(d)">{{ saving() ? 'Saving…' : 'Save route' }}</button>
+        </footer>
+      </section>
+    </div>
+  }
+}
+
+@if (assigning().length) {
+  <div class="backdrop">
+    <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="assign-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+      <header>
+        <h2 id="assign-title">Assign to sweepers</h2>
+        <button type="button" class="icon" aria-label="Close assignment" [disabled]="saving()" (click)="close()"><mat-icon>close</mat-icon></button>
+      </header>
+      <div class="targets">
+        <div class="chips">
+          @for (row of assigning(); track row.id) { <span><i class="dot" [style.background]="row.color"></i>{{ row.route_name }}</span> }
+        </div>
+        <p>Each selected employee gets all the routes above. Existing assignments stay in place.</p>
+        <label class="search">
+          <mat-icon>search</mat-icon>
+          <input type="search" cdkFocusInitial aria-label="Find employees" placeholder="Employee name, code, branch or department"
+                 [ngModel]="employeeSearch()" (ngModelChange)="employeeSearch.set($event)" />
+        </label>
+      </div>
+      <div class="people">
+        @for (e of candidates(); track e.id) {
+          <label [class.muted]="alreadyAssigned().has(e.id)">
+            <input type="checkbox" [disabled]="saving() || alreadyAssigned().has(e.id)"
+                   [checked]="employeeIds().includes(e.id) || alreadyAssigned().has(e.id)" (change)="toggle(e.id,true)" />
+            <span>{{ e.full_name }}
+              <small>{{ e.employee_code }} {{ e.department_name }} {{ e.branch_name }}</small>
+            </span>
+            @if (alreadyAssigned().has(e.id)) { <small>Already assigned</small> }
+          </label>
+        } @empty {
+          <div class="blank">{{ employeeSearch() ? 'No employees found.' : 'No active employees match these routes. Choose routes from the same company and branch.' }}</div>
+        }
+      </div>
+      @if (error()) { <div class="error" role="alert">{{ error() }}</div> }
+      <footer>
+        <button type="button" class="plain" [disabled]="saving()" (click)="close()">Cancel</button>
+        <button type="button" class="primary" [disabled]="saving() || !employeeIds().length" (click)="assign()">
+          {{ saving() ? 'Assigning…' : 'Assign to ' + employeeIds().length + (employeeIds().length === 1 ? ' employee' : ' employees') }}
+        </button>
+      </footer>
+    </section>
+  </div>
+}

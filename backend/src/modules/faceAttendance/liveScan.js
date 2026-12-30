@@ -5,6 +5,7 @@ const sface = require('./sface.service');
 
 const MAX_DISTANCE = 0.50;
 const purposes = new Set(['login', 'in', 'out', 'supervisor', 'enroll', 'ess-in', 'ess-out', 'kiosk', 'bulk']);
+const fieldAttendance = new Set(['login', 'in', 'out', 'supervisor']);
 
 // PostgreSQL-backed challenge & replay store (safe across PM2 restarts & multi-worker cluster mode for 3k+ users).
 let schemaReadyPromise = null;
@@ -55,15 +56,20 @@ function descriptor(raw) {
   } catch { return null; }
 }
 
-async function issue(purpose) {
+function challengeSteps(purpose, supportsBlinkOnly) {
+  if (supportsBlinkOnly && fieldAttendance.has(purpose)) return ['front', 'blink', 'front'];
+  const moves = ['blink', randomInt(2) ? 'left' : 'right'];
+  if (randomInt(2)) moves.reverse();
+  return ['front', moves[0], 'front', moves[1], 'front'];
+}
+
+async function issue(purpose, supportsBlinkOnly = false) {
   if (!purposes.has(purpose)) throw new AppError('Choose a valid scan.', 400);
   if (!sface.isConfigured()) throw new AppError('Face scanner unavailable. Contact your supervisor.', 503);
   await ensureSchema();
   void pruneExpired();
   const id = randomUUID();
-  const moves = ['blink', randomInt(2) ? 'left' : 'right'];
-  if (randomInt(2)) moves.reverse();
-  const steps = ['front', moves[0], 'front', moves[1], 'front'];
+  const steps = challengeSteps(purpose, supportsBlinkOnly);
   await db.query(
     `INSERT INTO face_live_challenges (id, purpose, steps, expires_at)
      VALUES ($1::uuid, $2, $3::jsonb, NOW() + INTERVAL '90 seconds')`,
@@ -91,7 +97,7 @@ async function consume(proof, purpose, photo) {
   }
   const steps = Array.isArray(item.steps) ? item.steps : JSON.parse(item.steps || '[]');
   const frames = proof.frames;
-  if (!Array.isArray(frames) || frames.length !== 5 || photo !== frames[0] ||
+  if (!Array.isArray(frames) || frames.length !== steps.length || photo !== frames[0] ||
       frames.some(f => typeof f !== 'string' || f.length > 600000 || !f.startsWith('data:image/jpeg;base64,'))) {
     throw new AppError('Follow the camera instructions and scan again.', 400);
   }
@@ -122,7 +128,9 @@ async function verify(purpose, proof, photo, reference) {
   try {
     result = await sface.checkLive({ ...challenge, reference, threshold });
   } catch (err) {
-    if (err.status === 422) throw new AppError('Show one face in good light and follow the arrows. Scan again.', 422);
+    if (err.status === 422) throw new AppError(challenge.steps.length === 3
+      ? 'Show one face in good light and blink slowly once.'
+      : 'Show one face in good light and follow the arrows. Scan again.', 422);
     throw new AppError('Face scanner unavailable. Try again or ask your supervisor.', 503);
   }
   if (result?.live !== true) throw new AppError('Live scan failed. Please try again.', 422);

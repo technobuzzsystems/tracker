@@ -1,81 +1,86 @@
-import { AfterViewInit, Component, ElementRef, Input, OnChanges, OnDestroy, ViewChild, signal } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, Input, OnChanges, OnDestroy, SimpleChanges, ViewChild, output } from '@angular/core';
 import * as L from 'leaflet';
-import type { AssignedWorkAreaRoute } from '../../services/work-area-tracking.service';
-import { addRouteTiles, drawRoute, routeColor } from './route-map';
+import type { RouteDefinition } from '../../services/work-area-tracking.service';
+import { addRouteTiles, drawRoute } from './route-map';
 
 @Component({
   selector: 'app-route-overview',
   standalone: true,
-  template: `
-    <div #canvas class="canvas" aria-label="Assigned route map"></div>
-    <div class="legend">
-      <button type="button" (click)="focus()" [attr.aria-pressed]="!selected()">Show all</button>
-      @for (r of visible(); track r.id) {
-        <button type="button" (click)="focus(r.id)" [attr.aria-pressed]="selected() === r.id" [title]="r.employee_name || r.route_name">
-          <i [style.background]="color(r.route_name, r.route_color)"></i>{{ r.route_name }}
-        </button>
-      }
-    </div>
-  `,
+  template: `<div #canvas aria-label="Route map" class="canvas"></div>`,
   styles: [`
-    .canvas { height: clamp(320px, 47vh, 600px); border-radius: 12px; isolation: isolate; }
-    .legend { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 0; max-height: 110px; overflow: auto; margin-bottom: 8px; }
-    button { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; font-size: 13px; font-weight: 600; color: #334155; background: white; border: 1px solid #cbd5e1; border-radius: 14px; overflow-wrap: anywhere; }
-    button[aria-pressed=true] { background: #172036; color: white; border-color: #172036; }
-    i { width: 12px; height: 12px; border: 1px solid #0003; border-radius: 50%; flex-shrink: 0; }
+    :host { display: block; height: 100%; min-width: 0; }
+    .canvas { height: 100%; isolation: isolate; background: #e3eae9; }
   `]
 })
 export class RouteOverviewComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('canvas') canvas!: ElementRef<HTMLDivElement>;
-  @Input() routes: AssignedWorkAreaRoute[] = [];
-  readonly color = routeColor;
-  readonly visible = signal<AssignedWorkAreaRoute[]>([]);
-  readonly selected = signal('');
+  @Input() routes: RouteDefinition[] = [];
+  @Input() activeId = '';
+  readonly picked = output<string>();
   private map?: L.Map;
   private layer = L.layerGroup();
   private observer?: ResizeObserver;
-  private bounds = new Map<string, L.LatLngBounds>();
+  private all = L.latLngBounds([]);
+  private drawings = new Map<string, NonNullable<ReturnType<typeof drawRoute>>>();
 
   ngAfterViewInit(): void {
-    this.map = L.map(this.canvas.nativeElement, { scrollWheelZoom: false });
-    addRouteTiles(this.map);
+    this.map = L.map(this.canvas.nativeElement, { center: [18.5204, 73.8567], zoom: 14, scrollWheelZoom: false, preferCanvas: true });
+    addRouteTiles(this.map, false);
     this.layer.addTo(this.map);
+    this.map.on('zoomend moveend', () => this.layoutLabels());
     this.redraw();
-    this.observer = new ResizeObserver(() => this.map?.invalidateSize());
+    this.observer = new ResizeObserver(() => {
+      this.map?.invalidateSize();
+      this.layoutLabels();
+    });
     this.observer.observe(this.canvas.nativeElement);
   }
 
-  ngOnChanges(): void {
-    const unique = new Map<string, AssignedWorkAreaRoute>();
-    for (const route of this.routes) {
-      if (route.is_active === false) continue;
-      const key = JSON.stringify([route.route_name, route.route_color, route.latitude, route.longitude, route.radius_m, route.path_points]);
-      if (!unique.has(key)) unique.set(key, route);
-    }
-    this.visible.set([...unique.values()]);
-    this.redraw();
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['routes']) this.redraw();
+    else if (changes['activeId']) this.focus();
   }
 
   private redraw(): void {
     if (!this.map) return;
     this.layer.clearLayers();
-    this.bounds.clear();
-    const all = L.latLngBounds([]);
-    for (const route of this.visible()) {
-      const drawn = drawRoute(this.layer, route, all);
-      if (!drawn) continue;
-      this.bounds.set(route.id, drawn.shape.getBounds());
-      drawn.shape.on('click', () => this.focus(route.id));
+    this.drawings.clear();
+    this.all = L.latLngBounds([]);
+    for (const route of this.routes) {
+      const item = drawRoute(this.layer, route, this.all, () => this.picked.emit(route.id));
+      if (item) this.drawings.set(route.id, item);
     }
-    this.bounds.set('', all);
     this.focus();
   }
 
-  focus(id = ''): void {
-    this.selected.set(id);
-    const bounds = this.bounds.get(id);
-    if (bounds?.isValid()) this.map?.fitBounds(bounds, { paddingTopLeft: [36, 65], paddingBottomRight: [36, 32], maxZoom: 19, animate: false });
-    else this.map?.setView([18.5204, 73.8567], 14);
+  focus(): void {
+    if (!this.map) return;
+    const active = this.drawings.get(this.activeId);
+    const bounds = active?.shape.getBounds() || this.all;
+    if (bounds.isValid()) {
+      this.map.fitBounds(bounds, { paddingTopLeft: [38, 70], paddingBottomRight: [38, 34], maxZoom: 19, animate: false });
+    }
+    active?.shape.bringToFront();
+    this.layoutLabels();
+  }
+
+  // Give the selected pin priority. Keep the street lines visible at every zoom level.
+  private layoutLabels(): void {
+    const map = this.map;
+    if (!map || !map.getZoom()) return;
+    const cells = new Set<string>();
+    const active = this.drawings.get(this.activeId);
+    const place = (item: NonNullable<ReturnType<typeof drawRoute>>) => {
+      const el = item.marker.getElement();
+      if (!el) return;
+      const point = map.latLngToContainerPoint(item.position);
+      const cell = Math.floor(point.x / 54) + ',' + Math.floor(point.y / 56);
+      el.style.display = item !== active && cells.has(cell) ? 'none' : '';
+      cells.add(cell);
+      item.marker.setZIndexOffset(item === active ? 500 : -500);
+    };
+    if (active) place(active);
+    for (const item of this.drawings.values()) if (item !== active) place(item);
   }
 
   ngOnDestroy(): void {

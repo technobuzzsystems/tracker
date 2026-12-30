@@ -375,6 +375,8 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
   @ViewChild('mapContainer', { static: true }) mapContainer!: ElementRef<HTMLDivElement>;
 
   @Input() title = 'Pick or Draw Route on Map';
+  // Keep the next route near the last street without setting an unconfirmed GPS location.
+  @Input() viewCenter: RoutePathPoint | null = null;
   @Input() initialLat: number | null = null;
   @Input() initialLng: number | null = null;
   @Input() initialRadius = 250;
@@ -489,10 +491,16 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
       zoomControl: true
     });
 
-    addRouteTiles(this.map);
+    addRouteTiles(this.map, !this.allowBranches);
     const reference = L.latLngBounds([]);
     for (const rt of this.existingRoutes) drawRoute(this.map, rt, reference);
-    if (this.initialLat == null && this.drawMode() === 'path' && reference.isValid()) {
+    if (this.initialLat == null && this.viewCenter) {
+      this.map.setView([this.viewCenter.lat, this.viewCenter.lng], 18, { animate: false });
+      if (this.drawMode() === 'circle') {
+        this.pickedLat = this.viewCenter.lat;
+        this.pickedLng = this.viewCenter.lng;
+      }
+    } else if (this.initialLat == null && this.drawMode() === 'path' && reference.isValid()) {
       this.map.fitBounds(reference, { padding: [50, 50], maxZoom: 18 });
     }
 

@@ -199,15 +199,19 @@ export class FaceRecognitionService {
   }
 
   async scanLive(video: HTMLVideoElement, purpose: ScanPurpose,
-    update: (message: string, step: ScanStep, progress: number) => void, cancelled = () => false): Promise<LiveCapture> {
+    update: (message: string, step: ScanStep, progress: number, total: number) => void, cancelled = () => false): Promise<LiveCapture> {
     const stream = video.srcObject;
     const needsDescriptor = purpose === 'enroll' || purpose === 'kiosk';
     const [mp, challenge, ready] = await Promise.all([
       this.ensureMediaPipeLoaded(),
-      firstValueFrom(this.http.post<{id: string, steps: ScanStep[]}>(this.baseUrl + '/challenge', { purpose }).pipe(timeout(8000))),
+      firstValueFrom(this.http.post<{id: string, steps: ScanStep[]}>(this.baseUrl + '/challenge',
+        { purpose, supportsBlinkOnly: true }).pipe(timeout(8000))),
       needsDescriptor ? this.ensureModelsLoaded() : true
     ]);
     if (!mp || !ready) throw new Error('Camera model unavailable. Open the app again.');
+    const total = challenge.steps.length;
+    const blinkOnly = total === 3 && challenge.steps.join(',') === 'front,blink,front';
+    if (total !== 5 && (!blinkOnly || needsDescriptor)) throw new Error('Please start a new scan.');
     const frames: string[] = [];
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d')!;
@@ -216,15 +220,17 @@ export class FaceRecognitionService {
     let nextFrame = 0;
     let lastPrompt = '';
     const prompt = (step: ScanStep) => {
-      const key = step + frames.length;
+      // The two open-eye frames are automatic. Give one continuous visual and voice cue.
+      if (blinkOnly && step === 'front') step = 'blink';
+      const key = blinkOnly ? step : step + frames.length;
       if (key === lastPrompt) return;
       lastPrompt = key;
       const mirrored = getComputedStyle(video).transform.startsWith('matrix(-1');
       const display = !mirrored ? step : step === 'left' ? 'right' : step === 'right' ? 'left' : step;
-      update(scanPrompts[display], display, frames.length);
+      update(scanPrompts[display], display, frames.length, total);
     };
     const stopped = () => cancelled() || video.srcObject !== stream || !video.isConnected;
-    while (frames.length < 5) {
+    while (frames.length < total) {
       if (stopped()) throw new Error('Scan cancelled.');
       if (performance.now() > deadline) throw new Error('Try again with light on your face.');
       // Keep the UI responsive on low-end phones without missing short blinks.
@@ -530,6 +536,7 @@ export class FaceRecognitionService {
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      osc.onended = () => { void ctx.close(); };
       osc.start();
       osc.stop(ctx.currentTime + 0.3);
     } catch {

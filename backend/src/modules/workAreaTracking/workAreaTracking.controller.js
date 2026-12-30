@@ -54,6 +54,31 @@ exports.stopTracking = catchAsync(async (req, res) => {
 
 // ─── Admin Route Assignment (Multiple Routes per Employee) ──────────────────
 
+exports.routeCatalog = catchAsync(async (req, res) => {
+  const data = await service.routeCatalog.list(req.user);
+  res.json({ success: true, data });
+});
+
+exports.saveDefinition = catchAsync(async (req, res) => {
+  const data = await service.routeCatalog.save(req.user, req.params.id, req.body);
+  res.status(req.params.id ? 200 : 201).json({ success: true, data });
+});
+
+exports.assignDefinitions = catchAsync(async (req, res) => {
+  const data = await service.routeCatalog.assign(req.user, req.body);
+  res.json({ success: true, data });
+});
+
+exports.removeAssignment = catchAsync(async (req, res) => {
+  const data = await service.routeCatalog.unassign(req.user, req.params.id, req.params.assignmentId);
+  res.json({ success: true, data });
+});
+
+exports.deleteDefinition = catchAsync(async (req, res) => {
+  await service.routeCatalog.remove(req.user, req.params.id);
+  res.json({ success: true });
+});
+
 exports.listRoutes = catchAsync(async (req, res) => {
   const routes = await service.listRoutes(req.user, req.query);
   res.status(200).json({ success: true, data: { routes } });

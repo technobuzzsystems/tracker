@@ -61,6 +61,13 @@ const managementOrTrackerAdmin = (req, res, next) => {
 router.get('/dashboard', managementOrTrackerAdmin, controller.getDashboard);
 router.get('/employees', managementOrTrackerAdmin, controller.listTrackingEmployees);
 
+router.get('/route-catalog', managementOrTrackerAdmin, controller.routeCatalog);
+router.post('/route-catalog', managementOrTrackerAdmin, controller.saveDefinition);
+router.patch('/route-catalog/:id', managementOrTrackerAdmin, controller.saveDefinition);
+router.delete('/route-catalog/:id', managementOrTrackerAdmin, controller.deleteDefinition);
+router.post('/route-catalog/assign', managementOrTrackerAdmin, controller.assignDefinitions);
+router.delete('/route-catalog/:id/assignments/:assignmentId', managementOrTrackerAdmin, controller.removeAssignment);
+
 router.get('/routes', managementOrTrackerAdmin, controller.listRoutes);
 router.post('/routes', managementOrTrackerAdmin, controller.createRoute);
 router.patch('/routes/:id', managementOrTrackerAdmin, controller.updateRoute);

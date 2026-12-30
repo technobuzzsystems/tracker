@@ -1,4 +1,6 @@
-import { Component, OnInit, OnDestroy, DestroyRef, inject, signal } from '@angular/core';
+import type { SupervisorTeam } from '../../attendance/services/work-area-tracking.service';
+import { Component, OnInit, OnDestroy, DestroyRef, inject, signal, computed } from '@angular/core';
+import { ALL_TEAMS, matchesTeam, SupervisorFilterComponent } from '../../attendance/pages/work-area-tracking/supervisor-filter.component';
 import { CommonModule, DatePipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatIconModule } from '@angular/material/icon';
@@ -10,13 +12,13 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
 @Component({
   selector: 'app-tracker-live-map-page',
   standalone: true,
-  imports: [CommonModule, DatePipe, MatIconModule, LiveRouteMapModalComponent],
+  imports: [CommonModule, DatePipe, MatIconModule, LiveRouteMapModalComponent, SupervisorFilterComponent],
   template: `
     <div class="tl-page">
       <div class="tl-head">
         <div>
           <h1>Live Monitor &amp; Interactive Map</h1>
-          <p>Real-time employee tracking • Green = Inside Assigned Route • Red = Outside Assigned Route</p>
+          <p>Choose a supervisor to see their team on the map.</p>
         </div>
         <div class="tl-actions">
           <button
@@ -37,10 +39,15 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
       </div>
 
       <div class="panel-card">
-        @if (sessions().length === 0) {
+        <div class="team-row">
+          <app-supervisor-filter [supervisors]="supervisors()" [sessions]="sessions()"
+              [selected]="supervisorId()" (changed)="supervisorId.set($event)" />
+          <span aria-live="polite">{{ teamSessions().length }} tracking</span>
+        </div>
+        @if (teamSessions().length === 0) {
           <div class="empty-box">
             <mat-icon>location_off</mat-icon>
-            <h3>No Employees Actively Tracking Right Now</h3>
+            <h3>{{ supervisorId() === 'ALL' ? 'No employees tracking right now' : 'No one on this team is tracking right now' }}</h3>
             <p>Once an employee starts tracking or starts a Ride from ESS, they appear here live.</p>
             <button type="button" class="btn-map mt-2" (click)="openMap('ALL')">
               <mat-icon>map</mat-icon> Open Map (View Assigned Routes)
@@ -63,10 +70,11 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
                 </tr>
               </thead>
               <tbody>
-                @for (s of sessions(); track s.id) {
+                @for (s of teamSessions(); track s.id) {
                   <tr [class.row-alert]="s.current_zone_status === 'outside' || s.current_zone_status === 'checking' || s.gps_state === 'checking_location' || s.device_changed">
                     <td>
                       <strong>{{ s.employee_name }}</strong>
+                      <small class="d-block text-muted">Supervisor · {{ s.supervisor_id ? s.supervisor_name : 'Unassigned' }}</small>
                       <small class="d-block text-muted">{{ s.employee_code }} • {{ s.branch_name || 'Main' }}</small>
                     </td>
                     <td>
@@ -127,8 +135,12 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
       @if (showMap()) {
         <app-live-route-map-modal
           [sessions]="sessions()"
+          [supervisors]="supervisors()"
           [allRoutes]="routes()"
           [initialEmployeeId]="mapEmpId()"
+          [parentRefreshes]="true"
+          [supervisorId]="supervisorId()"
+          (supervisorIdChange)="supervisorId.set($event)"
           (refreshRequested)="loadAll()"
           (close)="showMap.set(false)">
         </app-live-route-map-modal>
@@ -136,6 +148,8 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
     </div>
   `,
   styles: [`
+    .team-row { display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap; margin-bottom:16px; }
+    .team-row span { color:#047361; font-size:13px; font-weight:700; }
     .tl-page { display: flex; flex-direction: column; gap: 16px; }
     .tl-head {
       background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 18px 22px;
@@ -186,6 +200,9 @@ export class TrackerLiveMapPageComponent implements OnInit, OnDestroy {
   private destroyRef = inject(DestroyRef);
 
   sessions = signal<any[]>([]);
+  supervisors = signal<SupervisorTeam[]>([]);
+  readonly supervisorId = signal<string>(ALL_TEAMS);
+  readonly teamSessions = computed(() => this.sessions().filter(s => matchesTeam(s, this.supervisorId())));
   routes = signal<AssignedWorkAreaRoute[]>([]);
   showMap = signal(false);
   mapEmpId = signal('ALL');
@@ -233,6 +250,7 @@ export class TrackerLiveMapPageComponent implements OnInit, OnDestroy {
       next: (res) => {
         if (res?.success && res.data) {
           this.sessions.set(res.data.activeSessions || []);
+          this.supervisors.set(res.data.supervisors || []);
         }
       },
       error: () => {}

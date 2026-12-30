@@ -16,7 +16,7 @@ type Options = {
 const words = {
   start: ['कॅमेरा सुरू होत आहे', 'कैमरा खुल रहा है', 'Opening camera'],
   front: ['समोर बघा', 'सीधे देखें', 'Look straight'],
-  blink: ['हळूच डोळे मिचकावा', 'धीरे से पलकें झपकाएँ', 'Blink slowly'],
+  blink: ['एकदा हळूच डोळे मिचकावा', 'एक बार धीरे से पलकें झपकाएँ', 'Blink slowly once'],
   left: ['थोडे डावीकडे वळा', 'थोड़ा बाएँ मुड़ें', 'Turn slightly left'],
   right: ['थोडे उजवीकडे वळा', 'थोड़ा दाएँ मुड़ें', 'Turn slightly right'],
   one: ['एकच चेहरा दाखवा', 'एक ही चेहरा दिखाएँ', 'One person at a time'],
@@ -47,7 +47,7 @@ export class LiveCamera {
   private dialog = inject(MatDialog);
   open(options: Options) {
     const ref = this.dialog.open<LiveCameraComponent, Options, boolean>(LiveCameraComponent, {
-      data: options, width: '420px', maxWidth: '96vw', maxHeight: '98dvh',
+      data: options, width: '420px', maxWidth: '96vw', maxHeight: '96vh',
       autoFocus: 'dialog', ariaLabel: 'Face camera', disableClose: true
     });
     return firstValueFrom(ref.afterClosed());
@@ -86,9 +86,13 @@ export class LiveCamera {
       @if (failed()) {
         <div class="error" role="alert"><span>⚠</span><strong>{{say(reason)}}</strong><p>{{failed()}}</p></div>
       } @else {
-        <div class="scan-steps" aria-hidden="true">@for (i of [0,1,2,3,4]; track i) { <i [class.done]="i < count()"></i> }</div>
+        @if (showSteps()) {
+          <div class="scan-steps" aria-hidden="true">@for (i of [0,1,2,3,4]; track i) { <i [class.done]="i < count()"></i> }</div>
+        }
         <h2 aria-live="polite">{{say(step())}}</h2>
-        <div style="font-size:0.82rem;color:#97ffdc;font-weight:700;">{{ step() === 'checking' ? '5 / 5' : ((count() < 5 ? count() + 1 : 5) + ' / 5') }} • {{ say('light') }}</div>
+        @if (showSteps()) {
+          <div style="font-size:0.82rem;color:#97ffdc;font-weight:700;">{{ count() < 5 ? count() + 1 : 5 }} / 5 • {{ say('light') }}</div>
+        }
       }
       <footer>
         <button type="button" [disabled]="sending()" (click)="close()">✕ {{ say('cancel') }}</button>
@@ -110,6 +114,24 @@ export class LiveCamera {
     video{width:100%;height:100%;object-fit:cover}.mirror{transform:scaleX(-1)}
     .oval{position:absolute;left:50%;top:48%;height:73%;aspect-ratio:.77;transform:translate(-50%,-50%);border:4px solid #97ffdc;border-radius:50%;box-shadow:0 0 0 500px #01142475}
     .guide{position:absolute;bottom:0;left:50%;transform:translateX(-50%);background:#092337;border-radius:28px 28px 0 0;padding:0 20px;font:bold 44px/1.2 sans-serif;color:#fff}
+    :host{display:block;overflow:auto;max-height:calc(96dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+    main{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+    header{flex-wrap:wrap}header strong{flex:1;min-width:72px;text-align:left}
+    select{max-width:100%;min-width:0}
+    footer button{min-width:0;line-height:1.35}
+    .oval{max-width:88%}
+    @media(max-width:380px),(max-height:640px){
+      main{padding:10px;gap:8px}header,footer{gap:5px}
+      strong{font-size:1rem}button,select{padding:6px}
+      section{height:clamp(162px,42dvh,290px)}
+      .guide{font-size:34px}
+    }
+    @media(max-height:440px) and (orientation:landscape){
+      main{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}
+      section{grid-column:1;grid-row:1/span 7;height:82dvh}
+      footer{flex-wrap:wrap}footer button{flex:1 1 90px;min-height:44px}
+      main h2{font-size:18px!important}
+    }
     .blink{display:block;animation:blink 1.1s infinite}@keyframes blink{0%,30%,80%,100%{transform:scaleY(1)}55%{transform:scaleY(.08)}}
     @media(prefers-reduced-motion:reduce){.blink{animation:none}}
     i{height:6px;flex:1;border-radius:10px;background:#395468}.done{background:#8bf3ca}
@@ -132,6 +154,7 @@ export class LiveCameraComponent implements AfterViewInit, OnDestroy {
   reason: keyof typeof words = 'light';
   sending = signal(false);
   count = signal(0);
+  showSteps = signal(false);
   voice = signal(localStorage.getItem('scan-voice') !== 'off');
   canSpeak = signal(false);
   private speech?: SpeechSynthesisUtterance;
@@ -189,14 +212,16 @@ export class LiveCameraComponent implements AfterViewInit, OnDestroy {
     this.failed.set('');
     this.step.set('start');
     this.count.set(0);
+    this.showSteps.set(false);
     this.service.ensureMediaPipeLoaded();
     if (this.options.purpose === 'enroll') this.service.ensureModelsLoaded();
     try {
       const stream = await this.service.startCamera(video, this.rear() ? 'environment' : 'user');
       if (id !== this.runId) { stream.getTracks().forEach(t => t.stop()); return; }
       this.stream = stream;
-      const scan = await this.service.scanLive(video, this.options.purpose, (_, step, count) => {
+      const scan = await this.service.scanLive(video, this.options.purpose, (_, step, count, total) => {
         if (id !== this.runId) return;
+        this.showSteps.set(total > 3);
         if (this.step() !== step) this.speak(step);
         this.step.set(step);
         this.count.set(count);

@@ -44,22 +44,25 @@ export function streetPin(lines: L.LatLngTuple[][]): L.LatLngTuple {
   return pin;
 }
 
-export function addRouteTiles(map: L.Map): void {
-  const satellite = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+export function addRouteTiles(map: L.Map, showRoads = true): void {
+  const imagery = (layer: 's' | 'y') => L.tileLayer(`https://mt1.google.com/vt/lyrs=${layer}&x={x}&y={y}&z={z}`, {
     maxZoom: 20, attribution: '&copy; Google Maps'
   });
+  const satellite = imagery('s');
+  const hybrid = imagery('y');
+  const initial = showRoads ? hybrid : satellite;
   const streets = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
   });
   // Wait until Leaflet finishes its tile-ready callback before swapping layers.
-  satellite.once('load', () => queueMicrotask(() => {
-    if (map.hasLayer(satellite) && !satellite.getContainer()?.querySelector('.leaflet-tile-loaded')) {
-      satellite.remove();
+  initial.once('load', () => queueMicrotask(() => {
+    if (map.hasLayer(initial) && !initial.getContainer()?.querySelector('.leaflet-tile-loaded')) {
+      initial.remove();
       streets.addTo(map);
     }
   }));
-  satellite.addTo(map);
-  L.control.layers({ Satellite: satellite, Streets: streets }).addTo(map);
+  initial.addTo(map);
+  L.control.layers({ Satellite: satellite, 'Satellite + roads': hybrid, Streets: streets }).addTo(map);
 }
 
 export function drawStreets(target: L.Map | L.LayerGroup, lines: L.LatLngTuple[][], color: string) {
@@ -67,7 +70,7 @@ export function drawStreets(target: L.Map | L.LayerGroup, lines: L.LatLngTuple[]
   return L.polyline(lines, { color, weight: 3.5, opacity: 1 }).addTo(target);
 }
 
-export function drawRoute(target: L.Map | L.LayerGroup, route: MappedRoute, bounds: L.LatLngBounds) {
+export function drawRoute(target: L.Map | L.LayerGroup, route: MappedRoute, bounds: L.LatLngBounds, onSelect?: () => void) {
   const lines = route.route_type === 'path' ? streetLines(route.path_points) : [];
   const position: L.LatLngTuple = lines.length ? streetPin(lines) : [Number(route.latitude), Number(route.longitude)];
   if (!position.every(Number.isFinite)) return;
@@ -89,8 +92,13 @@ export function drawRoute(target: L.Map | L.LayerGroup, route: MappedRoute, boun
   const html = document.createElement('div');
   html.append(label, pin);
   const marker = L.marker(position, {
-    title: route.route_name, interactive: false, keyboard: false, zIndexOffset: -500,
+    title: route.route_name, interactive: !!onSelect, keyboard: !!onSelect, zIndexOffset: -500,
     icon: L.divIcon({ className: 'street-pin', html, iconSize: [22, 26], iconAnchor: [11, 26] })
   }).addTo(target);
+  if (onSelect) {
+    marker.on('click', onSelect);
+    marker.getElement()?.setAttribute('aria-label', route.route_name);
+    shape.on('click', onSelect);
+  }
   return { shape, marker, position };
 }

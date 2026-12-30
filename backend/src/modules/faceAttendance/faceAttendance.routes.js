@@ -6,7 +6,8 @@ const authMiddleware = require('../../middlewares/authMiddleware');
 const liveScan = require('./liveScan');
 const catchAsync = require('../../utils/catchAsync');
 router.post('/challenge', catchAsync(async (req, res) => {
-  const challenge = await liveScan.issue(req.body?.purpose);
+  // Installed clients predating blink-only capture always wait for five frames.
+  const challenge = await liveScan.issue(req.body?.purpose, req.body?.supportsBlinkOnly === true);
   res.set('Cache-Control', 'no-store').json(challenge);
 }));
 

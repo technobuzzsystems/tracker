@@ -7,7 +7,7 @@ import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FieldOperationsService } from '../../../core/services/field-operations.service';
 import { WorkAreaTrackingService } from '../../attendance/services/work-area-tracking.service';
 import { FaceRecognitionService } from '../../../core/services/face-recognition.service';
@@ -17,7 +17,7 @@ import * as L from 'leaflet';
 @Component({
   selector: 'app-tracker-operations-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, DatePipe, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent],
+  imports: [CommonModule, FormsModule, RouterLink, DatePipe, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent],
   template: `
     <div class="ops-page">
       <div class="ops-head">
@@ -555,16 +555,18 @@ import * as L from 'leaflet';
             </div>
           </div>
           <div class="form-grid">
-            <select class="fc" [(ngModel)]="rosterForm.employeeId">
+            <select class="fc" [(ngModel)]="rosterForm.employeeId" (ngModelChange)="rosterForm.workAreaId = ''">
               <option value="">Select Employee</option>
               @for (e of employees(); track e.id) {
                 <option [value]="e.id">{{ e.employee_code }} — {{ e.full_name }}</option>
               }
             </select>
-            <select class="fc" [(ngModel)]="rosterForm.workAreaId">
-              <option value="">Select Street Segment</option>
+            <select class="fc" [(ngModel)]="rosterForm.workAreaId" [disabled]="!rosterForm.employeeId">
+              <option value="">{{ rosterForm.employeeId ? 'Select assigned route' : 'Choose employee first' }}</option>
               @for (s of streets(); track s.id) {
-                <option [value]="s.id">{{ s.route_name }}</option>
+                @if (s.employee_id === rosterForm.employeeId) {
+                  <option [value]="s.id">{{ s.route_name }}</option>
+                }
               }
             </select>
             <select class="fc" [(ngModel)]="rosterForm.rosterType">
@@ -575,6 +577,7 @@ import * as L from 'leaflet';
             <input type="date" class="fc" [(ngModel)]="rosterForm.startDate" />
             <input type="date" class="fc" [(ngModel)]="rosterForm.endDate" placeholder="End Date (for temp)" />
             <button type="button" class="btn-pri" (click)="createRoster()">Assign Roster</button>
+            <a routerLink="../routes">Manage route assignments</a>
           </div>
 
           <div class="table-wrap mt-12">

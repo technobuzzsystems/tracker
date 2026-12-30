@@ -1,3 +1,4 @@
+import type { SupervisorTeam } from '../../services/work-area-tracking.service';
 import { Component, OnInit, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -470,6 +471,7 @@ import { LiveRouteMapModalComponent } from './live-route-map-modal.component';
       @if (showLiveMap()) {
         <app-live-route-map-modal
           [sessions]="liveSessions()"
+          [supervisors]="supervisors()"
           [allRoutes]="routes()"
           [initialEmployeeId]="liveMapEmployeeId()"
           (refreshRequested)="refreshLiveMapData()"
@@ -598,6 +600,7 @@ export class AdminWorkAreaTrackingComponent implements OnInit {
   // Tab 1: Live Monitor
   liveSummary = signal({ activeTrackingCount: 0, insideCount: 0, outsideCount: 0, deviceAlertCount: 0 });
   liveSessions = signal<any[]>([]);
+  supervisors = signal<SupervisorTeam[]>([]);
 
   // Interactive Map Modals (Live Monitor Map & Route Assignment Map Picker)
   showLiveMap = signal<boolean>(false);
@@ -671,6 +674,7 @@ export class AdminWorkAreaTrackingComponent implements OnInit {
         if (res?.success && res.data) {
           this.liveSummary.set(res.data.summary);
           this.liveSessions.set(res.data.activeSessions || []);
+          this.supervisors.set(res.data.supervisors || []);
         }
       },
       error: () => {}

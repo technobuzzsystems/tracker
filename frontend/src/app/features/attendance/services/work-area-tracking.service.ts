@@ -16,7 +16,13 @@ export interface RoutePathPoint {
   lng: number;
 }
 
+export interface SupervisorTeam {
+  supervisor_id: string | null;
+  supervisor_name: string;
+}
+
 export interface AssignedWorkAreaRoute {
+  supervisor_id?: string | null;
   id: string;
   employee_id: string;
   employee_code?: string;
@@ -39,6 +45,35 @@ export interface AssignedWorkAreaRoute {
   registered_device_id?: string;
   registered_device_name?: string;
   created_at?: string;
+}
+
+export interface RouteDefinition extends Omit<AssignedWorkAreaRoute, 'employee_id' | 'is_active'> {
+  company_id: string;
+  branch_id?: string;
+  editable: boolean;
+  assignmentIds: string[];
+}
+
+export interface RouteCatalog {
+  definitions: RouteDefinition[];
+  assignments: AssignedWorkAreaRoute[];
+  companies: { id: string; name: string }[];
+  admin: boolean;
+  branchId: string | null;
+}
+
+export interface RouteInput {
+  companyId: string;
+  routeName: string;
+  routeColor: string;
+  description: string;
+  latitude: number | null;
+  longitude: number | null;
+  radiusM: number;
+  routeType: 'path' | 'circle';
+  pathPoints: RoutePathPoint[];
+  coverageMode: 'on_route' | 'inside_route';
+  waypoints: RouteWaypoint[];
 }
 
 export interface DeviceIdentity {
@@ -176,6 +211,29 @@ export class WorkAreaTrackingService {
   }
 
   // ─── Admin Route Assignment APIs ───────────────────────────────────────────
+
+  routeCatalog() {
+    return this.http.get<{ data: RouteCatalog }>(`${this.baseUrl}/route-catalog`);
+  }
+
+  saveDefinition(id: string | undefined, route: RouteInput) {
+    const url = `${this.baseUrl}/route-catalog`;
+    return id ? this.http.patch<{ data: { id: string } }>(`${url}/${id}`, route)
+      : this.http.post<{ data: { id: string } }>(url, route);
+  }
+
+  assignDefinitions(routeIds: string[], employeeIds: string[]) {
+    return this.http.post<{ data: { added: number; routeIds: string[] } }>(
+      `${this.baseUrl}/route-catalog/assign`, { routeIds, employeeIds });
+  }
+
+  unassignRoute(routeId: string, assignmentId: string) {
+    return this.http.delete<{ data: { id: string } }>(`${this.baseUrl}/route-catalog/${routeId}/assignments/${assignmentId}`);
+  }
+
+  deleteDefinition(routeId: string) {
+    return this.http.delete(`${this.baseUrl}/route-catalog/${routeId}`);
+  }
 
   listRoutes(employeeId?: string): Observable<any> {
     let params = new HttpParams();

@@ -199,7 +199,12 @@ import { isTrackerAdminRole } from '../../../../core/enums/roles.enum';
     .back-link mat-icon { font-size: 16px; width: 16px; height: 16px; }
 
     @media (max-width: 900px) {
-      .tl-wrapper { grid-template-columns: 1fr; }
+      .tl-wrapper { min-height:100dvh; grid-template-columns:minmax(0,1fr); }
+      .tl-right,.tl-card,.inp-box,.inp-box input { min-width:0; }
+      .tl-card { overflow-wrap:anywhere; }
+      .inp-box,.btn-submit,.eye-btn,.back-link,.emp-link { min-height:46px; }
+      .eye-btn { align-items:center; }
+      mat-icon { flex-shrink:0; }
       .tl-left { display: none; }
       .tl-right { padding: 20px 14px; }
       .tl-card { padding: 26px 22px; }

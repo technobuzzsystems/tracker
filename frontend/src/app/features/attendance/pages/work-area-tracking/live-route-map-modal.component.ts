@@ -1,7 +1,9 @@
+import { ALL_TEAMS, matchesTeam, SupervisorFilterComponent } from './supervisor-filter.component';
+import type { SupervisorTeam } from '../../services/work-area-tracking.service';
 import { addRouteTiles, drawRoute } from './route-map';
 import {
   Component,
-  Input,
+  Input, input, model,
   Output,
   EventEmitter,
   AfterViewInit,
@@ -26,7 +28,7 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
 @Component({
   selector: 'app-live-route-map-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent, MonthlyAttendanceReportModalComponent],
+  imports: [SupervisorFilterComponent, CommonModule, FormsModule, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent, MonthlyAttendanceReportModalComponent],
   template: `
     <div class="live-map-backdrop" (click)="close.emit()">
       <div class="live-map-modal" (click)="$event.stopPropagation()">
@@ -63,6 +65,12 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
           </div>
         </div>
 
+        <div class="team-controls">
+          <app-supervisor-filter [supervisors]="supervisors()" [sessions]="sessions()"
+            [selected]="supervisorId()" (changed)="setSupervisor($event)" />
+          <input class="team-search" type="search" aria-label="Find an employee on the map"
+            [ngModel]="empSearch()" (ngModelChange)="setSearch($event)" placeholder="Find employee or code" />
+        </div>
         <!-- Filter Bar & Status Chips -->
         <div class="lm-filter-bar">
           <div class="emp-chips-row">
@@ -71,7 +79,7 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
               class="emp-filter-chip"
               [class.active]="zoneFilter() === 'ALL' && selectedEmployeeId() === 'ALL'"
               (click)="setZoneFilter('ALL')">
-              All Live ({{ sessions.length }})
+              All Live ({{ teamSessions().length }})
             </button>
             <button
               type="button"
@@ -105,7 +113,8 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
               <span>Show live movement path</span>
             </label>
             <label class="toggle-idle-routes">
-              <input type="checkbox" [ngModel]="showUnstartedRoutes()" (ngModelChange)="toggleUnstartedRoutes($event)" />
+              <input type="checkbox" [ngModel]="showUnstartedRoutes() && zoneFilter() === 'ALL' && selectedEmployeeId() === 'ALL'"
+                     (ngModelChange)="toggleUnstartedRoutes($event)" />
               <span>Show non-tracking routes too</span>
             </label>
           </div>
@@ -133,11 +142,16 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
             }
           </div>
 
-          @if (visibleSessions().length === 0 && !showUnstartedRoutes()) {
+          @if (!visibleSessions().length && !idleRoutes().length) {
             <div class="no-live-overlay">
               <mat-icon>location_off</mat-icon>
-              <strong>No Active Live Tracking Sessions</strong>
-              <p>Turn on "Show non-tracking routes too" above to inspect assigned routes, or wait for an employee to Start Tracking from ESS.</p>
+              @if (empSearch() || zoneFilter() !== 'ALL') {
+                <strong>No employees match these filters</strong>
+                <button type="button" (click)="resetTeamView()">Clear search and status</button>
+              } @else {
+                <strong>{{ supervisorId() === 'ALL' ? 'No active tracking sessions' : 'No one on this team is tracking right now' }}</strong>
+                <p>{{ showUnstartedRoutes() ? 'No assigned routes to display.' : 'Enable non-tracking routes to see assigned streets.' }}</p>
+              }
             </div>
           }
 
@@ -157,9 +171,9 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
                           style="border:none;background:transparent;padding:0;margin:0;text-align:left;cursor:pointer;font-weight:800;font-size:14px;color:#0f172a;text-decoration:underline;text-decoration-color:#94a3b8;">
                     {{ sel.employee_name }} ↗
                   </button>
-                  <div style="color:#64748b;font-size:11px;">{{ sel.employee_code }} • Sup: <b>{{ sel.supervisor_name || 'Admin' }}</b></div>
+                  <div style="color:#64748b;font-size:11px;">{{ sel.employee_code }} • Sup: <b>{{ sel.supervisor_id ? sel.supervisor_name : 'Unassigned' }}</b></div>
                 </div>
-                <button type="button" (click)="selectEmployee('ALL')" style="border:none;background:#f1f5f9;border-radius:6px;padding:2px 7px;cursor:pointer;font-weight:700;color:#475569;">← All</button>
+                <button type="button" (click)="selectEmployee('ALL')" style="border:none;background:#f1f5f9;border-radius:6px;padding:2px 7px;cursor:pointer;font-weight:700;color:#475569;">← {{ supervisorId() === 'ALL' ? 'All' : 'Team' }}</button>
               </div>
               <div style="display:flex;gap:6px;margin-bottom:10px;">
                 <button type="button" (click)="openMonthlyReport(sel.employee_id, sel.employee_name)"
@@ -295,8 +309,6 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
                 <button type="button" class="mob-close-sheet" (click)="mobileListOpen.set(false)">✕</button>
                 <span class="desk-hint" style="font-size:11px;color:#64748b;font-weight:600;">Click to inspect</span>
               </div>
-              <input type="text" [(ngModel)]="empSearch" placeholder="Search name / code / supervisor..."
-                     style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:6px 9px;font-size:12px;margin-bottom:8px;" />
               <div style="display:flex;flex-direction:column;gap:6px;">
                 @for (s of pagedFilteredSessions(); track s.id) {
                   <button type="button" (click)="selectEmployee(s.employee_id); mobileListOpen.set(false)"
@@ -391,6 +403,11 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
       display: flex; align-items: center; justify-content: center;
     }
 
+    .team-controls { display:flex; gap:12px; align-items:center; padding:10px 18px 0; background:#f8fafc; }
+    .team-search { flex:1; min-width:0; max-width:340px; border:1px solid #bdcdd7; border-radius:9px;
+      background:#fff; font: 13px/1.4 Inter,sans-serif; padding:9px 10px; color:#183649; }
+    .no-live-overlay button { cursor:pointer; padding:8px 12px; border:none; border-radius:8px; margin-top:12px;
+      background:#007a68; color:white; }
     .lm-filter-bar {
       padding: 10px 18px; background: #f8fafc; border-bottom: 1px solid #e2e8f0;
       display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
@@ -457,11 +474,18 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
 
     @media (max-width: 768px) {
       .live-map-modal { width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; }
-      .lm-head { padding: 10px 12px; gap: 6px; }
+      .lm-head { padding: 8px 10px; gap: 6px; }
+      .lm-head-actions { flex:1 1 auto; justify-content: flex-end; gap: 5px; flex-wrap:wrap; }
+      .lm-head-actions > span { display: none; }
+      .lm-head-actions .close-btn { flex-shrink: 0; }
+      .no-live-overlay { width: min(76%, 320px); box-sizing: border-box; padding: 14px; }
       .lm-ico { width: 32px; height: 32px; border-radius: 9px; }
       .lm-title h3 { font-size: 0.9rem; }
       .lm-title small { display: none; }
       .btn-lm-action { padding: 5px 9px; font-size: 0.74rem; }
+      .team-controls { padding:7px 10px 0; gap:6px; flex-wrap:wrap; }
+      .team-search { max-width:none; min-width:140px; }
+      .lm-body { min-height: 0; }
       .lm-filter-bar { padding: 7px 10px; gap: 6px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
       .emp-chips-row { flex-wrap: nowrap; }
       .emp-filter-chip { white-space: nowrap; padding: 5px 10px; font-size: 0.73rem; }
@@ -493,9 +517,13 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
 export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('liveMapContainer', { static: true }) mapContainer!: ElementRef<HTMLDivElement>;
 
-  @Input() sessions: any[] = [];
-  @Input() allRoutes: AssignedWorkAreaRoute[] = [];
+  readonly sessions = input<any[]>([]);
+  readonly allRoutes = input<AssignedWorkAreaRoute[]>([]);
+  readonly supervisors = input<SupervisorTeam[]>([]);
+  readonly supervisorId = model<string>(ALL_TEAMS);
+  readonly teamSessions = computed(() => this.sessions().filter(s => matchesTeam(s, this.supervisorId())));
   @Input() initialEmployeeId: string = 'ALL';
+  @Input() parentRefreshes = false;
 
   @Output() close = new EventEmitter<void>();
   @Output() refreshRequested = new EventEmitter<void>();
@@ -510,6 +538,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   private map!: L.Map;
   private layerGroup!: L.LayerGroup;
   private autoRefreshTimer: any;
+  private mapObserver?: ResizeObserver;
   private replayTimer: any;
   private replayMarker: L.Marker | null = null;
   private hasFittedOnce = false;
@@ -517,20 +546,25 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   visibleSessions = computed(() => {
     const sel = this.selectedEmployeeId();
     if (sel === 'ALL') return this.filteredSessions();
-    return (this.sessions || []).filter((s) => String(s.employee_id) === String(sel));
+    return this.teamSessions().filter(s => s.employee_id === sel);
+  });
+
+  readonly idleRoutes = computed(() => {
+    if (!this.showUnstartedRoutes() || this.zoneFilter() !== 'ALL' || this.selectedEmployeeId() !== 'ALL') return [];
+    const tracking = new Set(this.sessions().map(s => s.employee_id));
+    const search = this.empSearch().trim().toLowerCase();
+    return this.allRoutes().filter(route => route.is_active !== false && !tracking.has(route.employee_id)
+      && matchesTeam(route, this.supervisorId())
+      && (!search || [route.employee_name, route.employee_code].join(' ').toLowerCase().includes(search)));
   });
 
   ngAfterViewInit(): void {
-    this.selectedEmployeeId.set(this.initialEmployeeId || 'ALL');
-    setTimeout(() => {
-      this.initMap();
-      this.renderMapLayers(true);
-    }, 50);
-
-    // Auto-refresh live positions every 30 seconds while map is open
-    this.autoRefreshTimer = setInterval(() => {
-      this.refreshRequested.emit();
-    }, 30000);
+    this.initMap();
+    this.renderMapLayers(true);
+    // The dedicated Live Map page already has a refresh timer and pause control.
+    if (!this.parentRefreshes) {
+      this.autoRefreshTimer = setInterval(() => this.refreshRequested.emit(), 30000);
+    }
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -540,12 +574,20 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     if (changes['sessions']) {
       this.lastRefreshedAt.set(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     }
+    const lostSelection = this.selectedEmployeeId() !== 'ALL' && !this.selectedSession() &&
+      (!changes['initialEmployeeId']?.firstChange || this.sessions().length > 0);
+    if (lostSelection) {
+      this.stopReplay();
+      this.selectedEmployeeId.set('ALL');
+    }
+    this.listPage.set(Math.min(this.listPage(), this.listTotalPages()));
     if (this.map && this.layerGroup) {
-      this.renderMapLayers(!this.hasFittedOnce);
+      this.renderMapLayers(lostSelection || !this.hasFittedOnce || !!changes['supervisorId']);
     }
   }
 
   ngOnDestroy(): void {
+    this.mapObserver?.disconnect();
     this.stopReplay();
     if (this.autoRefreshTimer) {
       clearInterval(this.autoRefreshTimer);
@@ -598,7 +640,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       }
     });
   }
-  empSearch = '';
+  readonly empSearch = signal('');
   listPage = signal(1);
   readonly listPageSize = 25;
   refreshing = signal(false);
@@ -633,21 +675,21 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   }
 
   insideCount(): number {
-    return this.sessions.filter((s: any) => !this.isOfflineSession(s) && this.getZoneState(s) === 'inside').length;
+    return this.teamSessions().filter((s: any) => !this.isOfflineSession(s) && this.getZoneState(s) === 'inside').length;
   }
 
   outsideCount(): number {
-    return this.sessions.filter((s: any) => !this.isOfflineSession(s) && this.getZoneState(s) !== 'inside').length;
+    return this.teamSessions().filter((s: any) => !this.isOfflineSession(s) && this.getZoneState(s) !== 'inside').length;
   }
 
   offlineCount(): number {
-    return this.sessions.filter((s: any) => this.isOfflineSession(s)).length;
+    return this.teamSessions().filter((s: any) => this.isOfflineSession(s)).length;
   }
 
-  filteredSessions(): any[] {
+  readonly filteredSessions = computed(() => {
     const zf = this.zoneFilter();
-    const q = (this.empSearch || '').trim().toLowerCase();
-    return this.sessions.filter((s: any) => {
+    const q = this.empSearch().trim().toLowerCase();
+    return this.teamSessions().filter((s: any) => {
       if (zf === 'OFFLINE' && !this.isOfflineSession(s)) return false;
       if (zf === 'INSIDE' && (this.isOfflineSession(s) || this.getZoneState(s) !== 'inside')) return false;
       if (zf === 'OUTSIDE' && (this.isOfflineSession(s) || this.getZoneState(s) === 'inside')) return false;
@@ -657,7 +699,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       }
       return true;
     });
-  }
+  });
 
   listTotalPages(): number {
     return Math.max(1, Math.ceil(this.filteredSessions().length / this.listPageSize));
@@ -669,7 +711,25 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     return this.filteredSessions().slice(start, start + this.listPageSize);
   }
 
+  setSupervisor(value: string): void {
+    this.supervisorId.set(value);
+    this.resetTeamView();
+  }
+
+  resetTeamView(): void {
+    this.empSearch.set('');
+    this.setZoneFilter('ALL');
+  }
+
+  setSearch(value: string): void {
+    this.empSearch.set(value);
+    this.setZoneFilter(this.zoneFilter());
+  }
+
   setZoneFilter(filter: 'ALL' | 'INSIDE' | 'OUTSIDE' | 'OFFLINE'): void {
+    this.stopReplay();
+    this.map?.closePopup();
+    this.mobileListOpen.set(false);
     this.zoneFilter.set(filter);
     this.listPage.set(1);
     this.selectedEmployeeId.set('ALL');
@@ -679,7 +739,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   selectedSession = computed(() => {
     const id = this.selectedEmployeeId();
     if (!id || id === 'ALL') return null;
-    return this.sessions.find((s: any) => s.employee_id === id) || null;
+    return this.teamSessions().find(s => s.employee_id === id) || null;
   });
 
   formatOutsideDuration(s: any): string {
@@ -702,7 +762,8 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
 
   toggleUnstartedRoutes(val: boolean): void {
     this.showUnstartedRoutes.set(Boolean(val));
-    this.renderMapLayers(true);
+    if (val) this.setZoneFilter('ALL');
+    else this.renderMapLayers(true);
   }
 
   toggleMovementTrail(val: boolean): void {
@@ -824,7 +885,8 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
 
     addRouteTiles(this.map);
     this.layerGroup = L.layerGroup().addTo(this.map);
-    setTimeout(() => this.map.invalidateSize(), 150);
+    this.mapObserver = new ResizeObserver(() => this.map.invalidateSize());
+    this.mapObserver.observe(this.mapContainer.nativeElement);
   }
 
   private readonly SUPERVISOR_PALETTE = [
@@ -900,12 +962,10 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     this.layerGroup.clearLayers();
 
     const bounds = L.latLngBounds([]);
-    const activeEmpIds = new Set<string>();
     const pinQueue: any[] = [];
     const sessionsToDraw = this.visibleSessions();
 
     for (const s of sessionsToDraw) {
-      activeEmpIds.add(String(s.employee_id));
       const zoneState = this.getZoneState(s);
       const isOutside = zoneState === 'outside';
       const isChecking = zoneState === 'checking';
@@ -919,14 +979,14 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       const empRoutes: any[] =
         Array.isArray(s.assigned_routes) && s.assigned_routes.length > 0
           ? s.assigned_routes
-          : (this.allRoutes || []).filter((r) => String(r.employee_id) === String(s.employee_id));
+          : this.allRoutes().filter((r) => String(r.employee_id) === String(s.employee_id));
 
       let nearestCenter: [number, number] | null = null;
       let nearestDist = Infinity;
 
       const empLat = Number(s.last_lat);
       const empLng = Number(s.last_lng);
-      const hasEmpPos = Number.isFinite(empLat) && Number.isFinite(empLng);
+      const hasEmpPos = s.last_lat != null && s.last_lng != null && Number.isFinite(empLat) && Number.isFinite(empLng);
 
       // Route colors identify streets. Employee pins and GPS trails carry the live status.
       for (const rt of empRoutes) {
@@ -1161,7 +1221,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
                 ${popupEmoji} ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})
               </div>
               <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${popupStatusLabel}</span><br/>
-              <b>Supervisor:</b> ${this.escapeHtml(s.supervisor_name || 'Admin')}<br/>
+              <b>Supervisor:</b> ${this.escapeHtml(s.supervisor_id ? s.supervisor_name : 'Unassigned')}<br/>
               <b>Assigned Routes:</b> ${empRoutes.map((r: any) => this.escapeHtml(r.route_name)).join(', ') || 'Assigned Area'}<br/>
               <b>Distance:</b> ${Math.round(Number(s.last_distance_m || 0))} m<br/>
               <b>Location:</b> ${this.escapeHtml(s.last_address || `${empLat}, ${empLng}`)}<br/>
@@ -1174,19 +1234,18 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     }
 
     // Optional: Show assigned routes of employees who haven't started tracking yet
-    if (this.showUnstartedRoutes()) {
-      const sel = this.selectedEmployeeId();
-      for (const rt of this.allRoutes || []) {
-        if (rt.is_active === false || activeEmpIds.has(String(rt.employee_id))) continue;
-        if (sel !== 'ALL' && String(rt.employee_id) !== String(sel)) continue;
-        const drawn = drawRoute(this.layerGroup, rt, bounds);
-        drawn?.shape.setStyle({ dashArray: '6 5' });
-        drawn?.shape.bindTooltip(this.escapeHtml(rt.employee_name || 'Idle') + ' · Idle');
-      }
+    for (const rt of this.idleRoutes()) {
+      const drawn = drawRoute(this.layerGroup, rt, bounds);
+      drawn?.shape.setStyle({ dashArray: '6 5' });
+      drawn?.shape.bindTooltip(this.escapeHtml(rt.employee_name || 'Idle') + ' · Idle');
     }
 
+    if (!bounds.isValid()) this.hasFittedOnce = false;
     if (fitBounds && bounds.isValid()) {
-      this.map.fitBounds(bounds, { padding: [60, 60], maxZoom: 16 });
+      // Keep the selected team clear of the floating employee list on desktop.
+      const width = this.map.getSize().x;
+      const right = width > 768 && sessionsToDraw.length ? 374 : 48;
+      this.map.fitBounds(bounds, { paddingTopLeft: [48, 68], paddingBottomRight: [right, 62], maxZoom: 16, animate: false });
       this.hasFittedOnce = true;
     }
   }

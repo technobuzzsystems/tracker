@@ -335,6 +335,11 @@ export class AuthService {
    * Centralized method to remove the JWT token.
    */
   removeToken(): void {
+    // A revoked session must also stop native GPS and pending shift reminders.
+    try {
+      const bridge = (window as any).AndroidLocationTracker;
+      if (bridge?.isTracking?.()) bridge.stopTracking();
+    } catch { /* Browser or older WebView */ }
     localStorage.removeItem(AppConstants.TOKEN_KEY);
     sessionStorage.removeItem(AppConstants.TOKEN_KEY);
     localStorage.removeItem(this.CACHED_USER_KEY);

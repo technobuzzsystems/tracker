@@ -217,6 +217,33 @@ async function ensureWorkAreaTrackingSchema() {
     ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS route_color VARCHAR(7);
     ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS path_points JSONB NOT NULL DEFAULT '[]'::jsonb;
 
+    ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS coverage_mode VARCHAR(20) DEFAULT 'on_route';
+
+    -- Street definitions survive assignment changes. Existing attendance, rides and
+    -- rosters keep their employee_work_areas IDs.
+    CREATE TABLE IF NOT EXISTS work_route_definitions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      company_id UUID NOT NULL REFERENCES companies(id),
+      branch_id UUID REFERENCES branches(id),
+      route_name VARCHAR(255) NOT NULL,
+      route_color VARCHAR(7),
+      description TEXT,
+      latitude NUMERIC(10,7) NOT NULL,
+      longitude NUMERIC(10,7) NOT NULL,
+      radius_m INTEGER NOT NULL,
+      route_type VARCHAR(30) NOT NULL,
+      coverage_mode VARCHAR(20) NOT NULL,
+      path_points JSONB NOT NULL,
+      waypoints JSONB NOT NULL,
+      created_by UUID NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS work_route_code_idx ON work_route_definitions
+      (company_id, COALESCE(branch_id, '00000000-0000-0000-0000-000000000000'::uuid), upper(btrim(route_name)));
+    ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS route_definition_id UUID
+      REFERENCES work_route_definitions(id) ON DELETE SET NULL;
+    CREATE INDEX IF NOT EXISTS work_area_definition_idx ON employee_work_areas (route_definition_id);
+
     -- Employee Mentioned Route Shortcuts / Alternate Paths
     CREATE TABLE IF NOT EXISTS work_area_shortcuts (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -343,7 +370,6 @@ async function ensureWorkAreaTrackingSchema() {
     ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_lat DOUBLE PRECISION;
     ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_lng DOUBLE PRECISION;
     ALTER TABLE work_area_tracking_sessions ADD COLUMN IF NOT EXISTS after_work_address TEXT;
-    ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS coverage_mode VARCHAR(20) DEFAULT 'on_route';
     CREATE INDEX IF NOT EXISTS idx_wat_sessions_status_emp ON work_area_tracking_sessions (status, employee_id);
     CREATE INDEX IF NOT EXISTS idx_emp_loc_logs_session_time ON employee_location_logs (session_id, recorded_at DESC);
     CREATE INDEX IF NOT EXISTS idx_emp_work_areas_emp_active ON employee_work_areas (employee_id, is_active);
@@ -890,6 +916,7 @@ exports.listRoutes = async (user, query = {}) => {
   const values = [];
   const conds = buildTenantFilter(user, 'e', values);
 
+  conds.push('w.is_active = true');
   if (query.employeeId) {
     values.push(query.employeeId);
     conds.push(`w.employee_id = $${values.length}`);
@@ -897,6 +924,7 @@ exports.listRoutes = async (user, query = {}) => {
 
   const { rows } = await db.query(
     `SELECT w.*,
+            e.created_by AS supervisor_id,
             e.employee_code, e.first_name, e.last_name,
             TRIM(COALESCE(e.first_name, '') || ' ' || COALESCE(e.last_name, '')) AS employee_name,
             d.name AS department_name,
@@ -950,6 +978,49 @@ exports.listRoutes = async (user, query = {}) => {
   return enriched;
 };
 
+function validateRouteItem(item, defaultCoverage, label = '') {
+  const routeName = item.routeName ?? item.route_name;
+  if (!routeName || !String(routeName).trim()) {
+    throw new AppError(`${label}Route / Work Area Name is required.`, 400);
+  }
+  if (String(routeName).trim().length > 255) throw new AppError('Route code is too long.', 400);
+  const rawPath = item.pathPoints ?? item.path_points ?? [];
+  const requestedType = item.routeType ?? item.route_type;
+  const routeType = requestedType === 'path' || (!requestedType && rawPath.length) ? 'path' : 'circle';
+  const pathPoints = routeType === 'path' ? validateRoutePath(rawPath) : [];
+
+  let lat = item.latitude == null ? NaN : Number(item.latitude);
+  let lng = item.longitude == null ? NaN : Number(item.longitude);
+  if ((!Number.isFinite(lat) || !Number.isFinite(lng)) && pathPoints.length > 0) {
+    const mid = pathPoints[Math.floor(pathPoints.length / 2)];
+    lat = mid.lat;
+    lng = mid.lng;
+  }
+
+  const rad = Math.max(20, Number(item.radiusM ?? item.radius_m ?? (routeType === 'path' ? 150 : 250)));
+  if (!Number.isFinite(rad) || !Number.isInteger(rad)) throw new AppError('Enter a radius in whole meters.', 400);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new AppError(`${label}Valid Latitude and Longitude coordinates (or a drawn route path) are required.`, 400);
+  }
+  return {
+    routeName: String(routeName).trim(),
+    routeColor: routeColor(item.routeColor ?? item.route_color),
+    description: item.description ? String(item.description).trim() : null,
+    lat,
+    lng,
+    rad,
+    routeType,
+    coverageMode: normalizeCoverageMode(item.coverageMode ?? item.coverage_mode ?? defaultCoverage, routeType),
+    pathPoints,
+    waypoints: parseWaypoints(item.waypoints || [])
+  };
+}
+
+exports.routeCatalog = require('./routeCatalog')({
+  ensureWorkAreaTrackingSchema, buildTenantFilter, validateRouteItem,
+  listRoutes: exports.listRoutes
+});
+
 exports.createRoute = async (user, data) => {
   await ensureWorkAreaTrackingSchema();
   const role = normalizeRole(user.role);
@@ -993,43 +1064,8 @@ exports.createRoute = async (user, data) => {
     ? data.routes
     : [data];
 
-  const validatedItems = rawItems.map((item, idx) => {
-    const label = rawItems.length > 1 ? `Route #${idx + 1}: ` : '';
-    const routeName = item.routeName ?? item.route_name;
-    if (!routeName || !String(routeName).trim()) {
-      throw new AppError(`${label}Route / Work Area Name is required.`, 400);
-    }
-    const rawPath = item.pathPoints ?? item.path_points ?? [];
-    const requestedType = item.routeType ?? item.route_type;
-    const routeType = requestedType === 'path' || (!requestedType && rawPath.length) ? 'path' : 'circle';
-    const pathPoints = routeType === 'path' ? validateRoutePath(rawPath) : [];
-
-    let lat = item.latitude == null ? NaN : Number(item.latitude);
-    let lng = item.longitude == null ? NaN : Number(item.longitude);
-    if ((!Number.isFinite(lat) || !Number.isFinite(lng)) && pathPoints.length > 0) {
-      const mid = pathPoints[Math.floor(pathPoints.length / 2)];
-      lat = mid.lat;
-      lng = mid.lng;
-    }
-
-    const rad = Math.max(20, Number(item.radiusM ?? item.radius_m ?? (routeType === 'path' ? 150 : 250)));
-    if (!Number.isFinite(rad) || !Number.isInteger(rad)) throw new AppError('Enter a radius in whole meters.', 400);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-      throw new AppError(`${label}Valid Latitude and Longitude coordinates (or a drawn route path) are required.`, 400);
-    }
-    return {
-      routeName: String(routeName).trim(),
-      routeColor: routeColor(item.routeColor ?? item.route_color),
-      description: item.description ? String(item.description).trim() : null,
-      lat,
-      lng,
-      rad,
-      routeType,
-      coverageMode: normalizeCoverageMode(item.coverageMode ?? item.coverage_mode ?? data.coverageMode ?? data.coverage_mode, routeType),
-      pathPoints,
-      waypoints: parseWaypoints(item.waypoints || [])
-    };
-  });
+  const validatedItems = rawItems.map((item, idx) => validateRouteItem(item,
+    data.coverageMode ?? data.coverage_mode, rawItems.length > 1 ? `Route #${idx + 1}: ` : ''));
 
   const created = [];
   for (const item of validatedItems) {
@@ -1065,6 +1101,7 @@ exports.updateRoute = async (user, routeId, data) => {
     throw new AppError('Assigned route not found.', 404);
   }
   const cur = existing.rows[0];
+  if (cur.route_definition_id) throw new AppError('Edit this shared route in Assign Routes.', 409);
 
   const routeName = data.routeName !== undefined ? String(data.routeName).trim() : cur.route_name;
   const description = data.description !== undefined ? data.description : cur.description;
@@ -1106,7 +1143,7 @@ exports.deleteRoute = async (user, routeId) => {
   const scope = buildTenantFilter(user, 'e', values);
   const { rowCount } = await db.query(
     `DELETE FROM employee_work_areas w USING employees e
-     WHERE w.id = $1 AND w.employee_id = e.id AND ${scope.join(' AND ')}`, values);
+     WHERE w.id = $1 AND w.route_definition_id IS NULL AND w.employee_id = e.id AND ${scope.join(' AND ')}`, values);
   if (rowCount === 0) {
     throw new AppError('Route not found.', 404);
   }
@@ -2154,6 +2191,20 @@ exports.getLiveMonitor = async (user) => {
     alertValues
   );
 
+  // Use the same employee assignment and access scope as the live pins. A team
+  // remains selectable while all its employees have stopped tracking.
+  const teamValues = [];
+  const teamScope = buildTenantFilter(user, 'e', teamValues);
+  const { rows: supervisors } = await db.query(
+    `SELECT DISTINCT e.created_by AS supervisor_id,
+            COALESCE(NULLIF(TRIM(CONCAT_WS(' ', sup.first_name, sup.last_name)), ''), sup.email, 'Admin') AS supervisor_name
+     FROM employees e
+     LEFT JOIN users sup ON sup.id = e.created_by
+     WHERE ${teamScope.join(' AND ')} AND e.status = 'active'
+     ORDER BY supervisor_name`,
+    teamValues
+  );
+
   const offlineCount = activeSessions.filter((s) => Boolean(s.is_offline)).length;
   const outsideCount = activeSessions.filter((s) => s.current_zone_status === 'outside').length;
   const deviceAlertCount = pendingDeviceAlerts.length;
@@ -2168,6 +2219,7 @@ exports.getLiveMonitor = async (user) => {
       deviceAlertCount
     },
     activeSessions,
+    supervisors,
     pendingDeviceAlerts
   };
 };
@@ -2546,7 +2598,7 @@ exports.listTrackingEmployees = async (user) => {
   conds.push(`e.status = 'active'`);
 
   const { rows } = await db.query(
-    `SELECT e.id, e.employee_code, e.first_name, e.last_name,
+    `SELECT e.id, e.company_id, e.branch_id, e.employee_code, e.first_name, e.last_name,
             TRIM(COALESCE(e.first_name, '') || ' ' || COALESCE(e.last_name, '')) AS full_name,
             d.name AS department_name,
             b.branch_name,
@@ -3256,6 +3308,7 @@ exports.getDashboardSummary = async (user, query = {}) => {
     areaCounts,
     rideBoard,
     todayPunchList,
+    supervisors: liveData.supervisors,
     activeSessions: liveData.activeSessions
   };
 };
@@ -5006,7 +5059,7 @@ exports.assignCurrentPathAsRoute = async (user, sessionId, data = {}, io) => {
     `INSERT INTO employee_work_areas (
        employee_id, company_id, branch_id, route_name, description,
        latitude, longitude, radius_m, route_type, coverage_mode,
-       path_points, waypoints, is_active, assigned_by
+       path_points, waypoints, is_active, created_by
      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'on_route',$10::jsonb,'[]'::jsonb,true,$11)
      RETURNING *`,
     [

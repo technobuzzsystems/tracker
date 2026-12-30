@@ -25,11 +25,14 @@ public class MainActivity extends BridgeActivity {
 
     private static final int REQ_PERMS = 4091;
     private static final int REQ_BG_LOC = 4092;
+    private static final int REQ_NOTIFICATIONS = 4093;
+    private TrackingReminders reminders;
     private boolean pendingStartAfterPerm = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        reminders = new TrackingReminders(this);
 
         if (getWindow() != null && getWindow().getDecorView() != null) {
             getWindow().getDecorView().setBackgroundColor(Color.WHITE);
@@ -119,10 +122,46 @@ public class MainActivity extends BridgeActivity {
 
     public class TrackingBridge {
         @JavascriptInterface
-        public void startTracking(String token, String apiUrl, String deviceId, String deviceName) {
+        public boolean remindersEnabled() { return reminders.enabled(); }
+
+        @JavascriptInterface
+        public void openReminderSettings() {
             runOnUiThread(() -> {
-                if (token == null || token.isEmpty()) return;
-                getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).edit()
+                boolean enabled = getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+                Intent settings = new Intent(enabled ? Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+                    : Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                settings.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                if (enabled) settings.putExtra(Settings.EXTRA_CHANNEL_ID, TrackingReminders.CHANNEL);
+                if (settings.resolveActivity(getPackageManager()) != null) startActivity(settings);
+                else startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            });
+        }
+
+        @JavascriptInterface
+        public void confirmPing(String sessionId) {
+            if (sessionId != null) reminders.confirmed(sessionId);
+        }
+
+        @JavascriptInterface
+        public long lastConfirmedAt(String sessionId) {
+            SharedPreferences prefs = getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE);
+            return sessionId != null && sessionId.equals(prefs.getString(TrackingReminders.SESSION, ""))
+                ? prefs.getLong("lastPingOkAt", 0) : 0;
+        }
+
+        @JavascriptInterface
+        public void startTracking(String token, String apiUrl, String deviceId, String deviceName) {
+            startShift(token, apiUrl, deviceId, deviceName, "", 0);
+        }
+
+        @JavascriptInterface
+        public void startShift(String token, String apiUrl, String deviceId, String deviceName,
+                               String sessionId, long lastUpdate) {
+            runOnUiThread(() -> {
+                if (token == null || token.isEmpty() || sessionId == null) return;
+                SharedPreferences prefs = getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE);
+                reminders.begin(sessionId, lastUpdate);
+                prefs.edit()
                     .putBoolean("active", true)
                     .putString("token", token)
                     .putString("apiUrl", (apiUrl != null && !apiUrl.isEmpty()) ? apiUrl : "https://tracker.technobuzzsystems.com/api/v1")
@@ -132,10 +171,20 @@ public class MainActivity extends BridgeActivity {
 
                 if (hasLocationPermission()) {
                     launchLocationServiceFromPrefs();
-                    requestBatteryOptimizationExemption();
+                    if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotifications", false)
+                            && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                            != PackageManager.PERMISSION_GRANTED) {
+                        prefs.edit().putBoolean("askedNotifications", true).apply();
+                        ActivityCompat.requestPermissions(MainActivity.this,
+                            new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+                    } else if (!prefs.getBoolean("askedBattery", false)) {
+                        prefs.edit().putBoolean("askedBattery", true).apply();
+                        requestBatteryOptimizationExemption();
+                    }
                 } else {
                     pendingStartAfterPerm = true;
                     if (Build.VERSION.SDK_INT >= 33) {
+                        prefs.edit().putBoolean("askedNotifications", true).apply();
                         ActivityCompat.requestPermissions(MainActivity.this, new String[]{
                             Manifest.permission.ACCESS_FINE_LOCATION,
                             Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -155,7 +204,7 @@ public class MainActivity extends BridgeActivity {
         public void stopTracking() {
             runOnUiThread(() -> {
                 pendingStartAfterPerm = false;
-                getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).edit().putBoolean("active", false).apply();
+                reminders.stop();
                 Intent svc = new Intent(MainActivity.this, LiveLocationService.class);
                 svc.setAction(LiveLocationService.ACTION_STOP);
                 try {

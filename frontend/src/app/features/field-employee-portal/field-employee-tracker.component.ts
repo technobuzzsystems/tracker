@@ -1,11 +1,11 @@
 import { addRouteTiles, drawRoute, routeColor } from '../attendance/pages/work-area-tracking/route-map';
+import { prepareWorkPhoto } from './work-photo';
 import { LiveCamera } from '../../core/services/live-camera.component';
 import { firstValueFrom } from 'rxjs';
 import {
   Component,
   OnInit,
   OnDestroy,
-  AfterViewInit,
   ViewChild,
   ElementRef,
   inject,
@@ -20,10 +20,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { environment } from '../../../environments/environment';
 import * as L from 'leaflet';
-import { Capacitor, registerPlugin } from '@capacitor/core';
-
-const BackgroundGeolocation = registerPlugin<any>('BackgroundGeolocation');
-
+import { ShiftReminders } from './shift-reminders.service';
 import { AuthService } from '../../core/services/auth.service';
 import { FaceRecognitionService } from '../../core/services/face-recognition.service';
 import {
@@ -44,6 +41,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
 @Component({
   selector: 'app-field-employee-tracker',
   standalone: true,
+  providers: [ShiftReminders],
   imports: [
     CommonModule,
     FormsModule,
@@ -74,10 +72,10 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
             <mat-icon>{{ activeSession()?.device_changed ? 'warning' : 'smartphone' }}</mat-icon>
             <span class="hide-xs">{{ currentDevice.deviceName }}</span>
           </span>
-          <button type="button" class="btn-top" (click)="loadStatus()" title="Refresh">
+          <button type="button" class="btn-top" (click)="loadStatus()" title="Refresh" aria-label="Refresh status">
             <mat-icon>refresh</mat-icon>
           </button>
-          <button type="button" class="btn-top btn-logout" (click)="logout()">
+          <button type="button" class="btn-top btn-logout" aria-label="Sign out" (click)="logout()">
             <mat-icon>logout</mat-icon>
             <span class="hide-xs">Logout</span>
           </button>
@@ -86,15 +84,38 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
 
       <main class="ft-main">
 
+        @if (reminders.offline()) {
+          <section class="offline-alert" role="alert">
+            <mat-icon>location_off</mat-icon>
+            <div><strong>लोकेशन बंद • Tracking offline</strong>
+              <span>GPS आणि इंटरनेट सुरू करा</span>
+              <span>Turn on GPS and internet</span>
+            </div>
+            <button type="button" (click)="sendLivePing(true)" [disabled]="isPinging()">
+              {{ isPinging() ? '…' : 'पुन्हा प्रयत्न • Retry' }}
+            </button>
+          </section>
+        }
+        @if (reminders.muted()) {
+          <button type="button" class="reminder-settings" (click)="reminders.native?.openReminderSettings()">
+            <mat-icon>notifications_off</mat-icon> सूचना सुरू करा • Enable notification sound
+          </button>
+        }
         @if (isLoading()) {
           <div class="ft-loading">
             <mat-spinner diameter="36"></mat-spinner>
             <span>Loading your routes, attendance &amp; live tracking...</span>
           </div>
+        } @else if (!empProfile()) {
+          <section class="ft-card load-error" role="alert">
+            <mat-icon>cloud_off</mat-icon>
+            <strong>इंटरनेट तपासा • Check your connection</strong>
+            <button type="button" class="btn-ping" (click)="loadStatus()">पुन्हा प्रयत्न • Retry</button>
+          </section>
         } @else {
           <!-- 1. ONE-TAP PUNCH IN + AUTO-START LIVE TRACKING HERO CARD -->
           <section class="ft-card hero-card"
-            [class.hero-inside]="isTrackingActive() && activeSession()?.current_zone_status !== 'outside'"
+            [class.hero-inside]="!reminders.offline() && !isOnBreak() && isTrackingActive() && activeSession()?.current_zone_status !== 'outside'"
             [class.hero-outside]="isTrackingActive() && activeSession()?.current_zone_status === 'outside'">
             @if (securityWarning(); as secMsg) {
               <div role="alert" style="margin-bottom:14px;padding:16px;border-radius:16px;background:#fef2f2;border:2px solid #dc2626;text-align:center;">
@@ -128,7 +149,11 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
               <div>
                 <span class="eyebrow">माझे आजचे काम • TODAY'S DUTY</span>
                 <h1 style="font-size:1.38rem;margin:4px 0 0;">
-                  @if (isTrackingActive() && (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside')) {
+                  @if (isOnBreak()) {
+                    ☕ विश्रांती • On break
+                  } @else if (reminders.offline()) {
+                    लोकेशन बंद • Offline
+                  } @else if (isTrackingActive() && (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside')) {
                     🚨 एरियाच्या बाहेर (Outside Area)
                   } @else if (isTrackingActive() && (activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location')) {
                     ⚠️ लोकेशन तपासत आहे...
@@ -187,10 +212,10 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                   <span>काम संपवा • Finish</span>
                 </button>
               } @else if (isTrackingActive()) {
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-                  <button type="button" class="btn-ping" style="justify-content:center;min-height:52px;border-radius:14px;font-size:0.9rem;flex-direction:column;gap:2px;padding:10px 8px;" [disabled]="isPinging()" (click)="sendLivePing(true)">
+                <div class="shift-actions">
+                  <button type="button" class="btn-ping" style="justify-content:center;min-height:52px;border-radius:14px;font-size:0.9rem;flex-direction:column;gap:2px;padding:10px 8px;" [disabled]="isPinging() || isOnBreak()" (click)="sendLivePing(true)">
                     <mat-icon>my_location</mat-icon>
-                    <span>{{ isPinging() ? 'अपडेट...' : '📍 लोकेशन (' + autoGpsCountdown() + 's)' }}</span>
+                    <span>{{ isPinging() ? 'अपडेट...' : 'लोकेशन • GPS' }}</span>
                   </button>
                   <button type="button" class="btn-shortcut-quick" style="justify-content:center;min-height:52px;border-radius:14px;font-size:0.9rem;flex-direction:column;gap:2px;padding:10px 8px;" (click)="openShortcutModal()">
                     <mat-icon>alt_route</mat-icon>
@@ -199,14 +224,15 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                   <label style="cursor:pointer;background:#eff6ff;color:#1d4ed8;border:2px solid #93c5fd;padding:12px 8px;border-radius:14px;font-size:0.88rem;font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-align:center;min-height:58px;">
                     <span style="font-size:1.3rem;">📸</span>
                     <span>आधीचा फोटो (Before)</span>
-                    <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'before_work')" />
+                    <input type="file" accept="image/*" capture="environment" [disabled]="photoBusy()" style="display:none;" (change)="onWorkPhotoSelected($event, 'before_work')" />
                   </label>
                   <label style="cursor:pointer;background:#f0fdf4;color:#15803d;border:2px solid #86efac;padding:12px 8px;border-radius:14px;font-size:0.88rem;font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-align:center;min-height:58px;">
                     <span style="font-size:1.3rem;">📸</span>
                     <span>नंतरचा फोटो (After)</span>
-                    <input type="file" accept="image/*" capture="environment" style="display:none;" (change)="onWorkPhotoSelected($event, 'after_work')" />
+                    <input type="file" accept="image/*" capture="environment" [disabled]="photoBusy()" style="display:none;" (change)="onWorkPhotoSelected($event, 'after_work')" />
                   </label>
                 </div>
+                @if (photoBusy()) { <div role="status">फोटो पाठवत आहे • Uploading photo…</div> }
                 <button type="button" class="btn-punch-out" style="width:100%;justify-content:center;min-height:58px;font-size:1.05rem;border-radius:16px;" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
                   <mat-icon style="font-size:26px;width:26px;height:26px;">stop_circle</mat-icon>
                   <span>{{ isSubmitting() ? 'चेहरा स्कॅन होत आहे...' : 'काम संपवा • Finish' }}</span>
@@ -219,7 +245,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
               }
             </div>
 
-            @if (isTrackingActive()) {
+            @if (isTrackingActive() && !isOnBreak() && !reminders.offline()) {
               <div class="tele-strip">
                 <div class="tele-box">
                   <small>STATUS</small>
@@ -231,7 +257,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                 </div>
                 <div class="tele-box">
                   <small>AUTO GPS</small>
-                  <strong>{{ isPinging() ? 'Sending...' : ('Next in ' + autoGpsCountdown() + 's') }}</strong>
+                  <strong>{{ isPinging() ? 'Sending...' : 'Automatic' }}</strong>
                 </div>
                 <div class="tele-box">
                   <small>DISTANCE</small>
@@ -249,7 +275,8 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
             }
           </section>
 
-          <app-field-workflow-panel #workflowPanel (breakChanged)="onBreakChanged($event)"></app-field-workflow-panel>
+          <app-field-workflow-panel #workflowPanel (breakChanged)="onBreakChanged($event)"
+            (trackingStarted)="loadStatus()"></app-field-workflow-panel>
           <!-- 2. OUTSIDE-ROUTE REASON ALERT (SHOWN PROMINENTLY WHEN OUTSIDE OR PRE-DECLARING) -->
           @if (isTrackingActive()) {
             <section class="ft-card reason-card" [class.reason-urgent]="activeSession()?.current_zone_status === 'outside'">
@@ -606,6 +633,50 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
     .btn-cancel { border: 1px solid #cbd5e1; background: #fff; color: #334155; padding: 9px 14px; border-radius: 10px; font-weight: 600; cursor: pointer; }
     .btn-save-sc { border: none; background: #d97706; color: #fff; padding: 9px 16px; border-radius: 10px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 
+    .ft-shell { min-height: 100dvh; overflow-wrap: anywhere; }
+    .ft-brand > div, .ft-card, .ft-col-stack, .ft-grid > *, .ft-main > *, .ft-select,
+    .ft-input, .hero-actions > *, .shift-actions > *, .tele-box { min-width: 0; }
+    .ft-brand small { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+    .ft-top-actions, mat-icon { flex-shrink: 0; }
+    .btn-top, .btn-mini, .btn-send-reason, .ft-select, .ft-input, .modal-foot button { min-height: 46px; }
+    .btn-top { min-width: 46px; justify-content: center; }
+    .btn-top mat-icon { font-size: 22px; width: 22px; height: 22px; }
+    .shift-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    .hero-actions { flex-wrap: nowrap; }
+    .btn-punch-in { background:#047857; box-shadow:none; }
+    .btn-punch-out { background:#be3030; }
+    button:disabled { opacity:.65; }
+    .load-error { display:grid; gap:14px; justify-items:center; text-align:center; }
+    .offline-alert,.reminder-settings { display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+      background:#fff2e0; border:1px solid #d97706; border-radius:14px; color:#78350f; padding:12px; text-align:left; }
+    .offline-alert div { flex:1 1 180px; }
+    .offline-alert span { display:block; font-size:.9rem; }
+    .offline-alert button { min-height:48px; background:#873c08; color:white; padding:8px 16px; border:none; border-radius:12px; font-weight:700; }
+    .reminder-settings { font-weight:700; cursor:pointer; }
+    .modal-box { max-height:100%; overflow:auto; overscroll-behavior:contain; }
+    .modal-bg { padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom)); }
+    .modal-foot { flex-wrap:wrap; }
+    .close-x { flex:none; width:44px; height:44px; }
+    .btn-send-reason { white-space:normal; justify-content:center; }
+    @media (max-width: 600px) {
+      .ft-topbar { padding:8px 10px; gap:6px; }
+      .ft-top-actions { gap:6px; }
+      .dev-chip:not(.dev-warn) { display:none; }
+      .ft-main { padding:10px; gap:12px; }
+      .ft-card { padding:13px; border-radius:15px; }
+      .hero-top { gap:9px; }
+      .hero-top h1 { font-size:1.2rem !important; line-height:1.4; }
+      .punch-times-pill { width:100%; justify-content:space-around; gap:8px; padding:7px; text-align:center; }
+      .punch-times-pill small, .tele-box small { font-size:.74rem; }
+      .tele-strip { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+      .tele-box { padding:8px; }
+      .tele-strip .tele-box.tele-wide { grid-column:1/-1; }
+      .emp-map-box { height:clamp(220px,44vh,330px); }
+      .modal-body,.modal-foot,.modal-head { padding:12px; }
+      .offline-alert button { width:100%; }
+    }
+    @media (max-width:360px) { .ft-logo {display:none} .ft-card {padding:10px} }
+    @media (max-height:460px) { .ft-topbar {position:static} }
     @media (max-width: 900px) {
       .ft-grid { grid-template-columns: 1fr; }
       .reason-form-grid { grid-template-columns: 1fr; }
@@ -615,7 +686,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
     }
   `]
 })
-export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnDestroy {
+export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
   @ViewChild('empMapContainer') empMapContainer?: ElementRef<HTMLDivElement>;
 
   private authService = inject(AuthService);
@@ -662,7 +733,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   lastGpsLat = signal<number | null>(null);
   lastGpsLng = signal<number | null>(null);
-  autoGpsCountdown = signal<number>(30);
+  readonly reminders = inject(ShiftReminders);
   Number = Number;
 
   isTrackingActive = computed(() => Boolean(this.activeSession() && this.activeSession().status === 'active'));
@@ -673,22 +744,26 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   private empMap: L.Map | null = null;
   private empLayerGroup: L.LayerGroup | null = null;
-  private pingTimer: any;
+  private pingTimer?: number;
   private pingStartedAt = 0;
 
   private wakeLock: any = null;
-  private geoWatchId: number | null = null;
-  private nativeBgWatcherId: string | null = null;
-  private lastNativePingAt = 0;
   isOnBreak = signal(false);
 
-  private syncNativeLocationService(active: boolean): void {
+  private syncNativeLocationService(active: boolean, resumed = false): void {
     try {
       const bridge = (window as any)?.AndroidLocationTracker;
       if (!bridge) return;
       if (active) {
         const token = this.authService.getToken() || '';
         if (!token) return;
+        const session = this.activeSession();
+        if (this.reminders.native && session?.id) {
+          this.reminders.native.startShift(token, environment.apiBaseUrl, this.currentDevice.deviceId,
+            this.currentDevice.deviceName || 'Android Mobile', String(session.id),
+            resumed ? Date.now() : Date.parse(session.last_ping_at || session.started_at) || Date.now());
+          return;
+        }
         bridge.startTracking(
           token,
           environment.apiBaseUrl,
@@ -709,13 +784,10 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
     this.autoResuming = true;
     try {
-      let coords: any = { latitude: 18.5204, longitude: 73.8567, accuracy: 50 };
-      try {
-        coords = await this.getGpsWithFallback(false);
-      } catch {
-        const lastLat = this.lastGpsLat();
-        const lastLng = this.lastGpsLng();
-        if (lastLat && lastLng) coords = { latitude: lastLat, longitude: lastLng, accuracy: 50 };
+      const coords = await this.getGpsWithFallback(false);
+      if (this.isOnBreak() || this.isTrackingActive() || this.attendance()?.hasPunchedOut) {
+        this.autoResuming = false;
+        return;
       }
       this.trackingService.startTracking({
         workAreaId: this.selectedRouteId() || 'ALL',
@@ -730,7 +802,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       }).subscribe({
         next: (r) => {
           this.autoResuming = false;
-          if (r?.success && r.data?.session) {
+          if (r?.success && r.data?.session && !this.isOnBreak()) {
             this.activeSession.set(r.data.session);
             this.startPingLoop();
             this.syncNativeLocationService(true);
@@ -745,13 +817,15 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   }
 
   onBreakChanged(onBreak: boolean): void {
+    if (this.isOnBreak() === onBreak) return;
     this.isOnBreak.set(Boolean(onBreak));
     if (onBreak) {
       this.stopPingLoop();
       this.syncNativeLocationService(false);
     } else if (this.isTrackingActive()) {
-      this.startPingLoop();
-      this.syncNativeLocationService(true);
+      // Break time is not an outage. Give GPS a fresh five-minute window.
+      this.startPingLoop(true);
+      this.syncNativeLocationService(true, true);
       this.sendLivePing(false);
     } else if (this.attendance()?.hasPunchedIn && !this.attendance()?.hasPunchedOut) {
       this.tryAutoResumeTracking();
@@ -762,7 +836,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     if (document.visibilityState === 'visible') {
       this.checkDeviceSecurity();
       if (this.isTrackingActive() && !this.isOnBreak()) {
-        this.acquireWakeLock();
+        this.reminders.check();
         this.startPingLoop();
         this.syncNativeLocationService(true);
         this.sendLivePing(false);
@@ -775,18 +849,20 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   ngOnInit(): void {
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.checkDeviceSecurity();
-    // Warm the local model without opening the camera.
-    this.faceService.ensureMediaPipeLoaded().catch(() => {});
+    window.addEventListener('online', this.onReconnect);
 
     this.loadStatus();
   }
 
-  ngAfterViewInit(): void {
-    setTimeout(() => this.initEmpMapIfReady(), 250);
-  }
+  private onReconnect = () => {
+    if (this.isTrackingActive() && !this.isOnBreak()) void this.sendLivePing(false);
+    else if (!this.empProfile()) this.loadStatus();
+  };
 
   ngOnDestroy(): void {
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    window.removeEventListener('online', this.onReconnect);
+    this.mapObserver?.disconnect();
     this.stopPingLoop();
     if (this.empMap) {
       this.empMap.remove();
@@ -795,6 +871,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   }
 
   loadStatus(): void {
+    if (!this.empProfile()) this.isLoading.set(true);
     this.trackingService.getMyStatus().subscribe({
       next: (res) => {
         this.isLoading.set(false);
@@ -809,10 +886,15 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
             this.selectedRouteId.set('ALL');
           }
           this.activeSession.set(res.data.activeSession || null);
+          if (res.data.activeSession?.gps_state === 'authorized_break') this.isOnBreak.set(true);
           this.openExit.set(res.data.openExit || null);
           this.todayRideSchedules.set(res.data.todayRideSchedules || []);
           this.myShortcuts.set(res.data.myShortcuts || []);
 
+          if (!res.data.activeSession) {
+            this.lastGpsLat.set(null);
+            this.lastGpsLng.set(null);
+          }
           if (res.data.activeSession?.last_lat && res.data.activeSession?.last_lng) {
             this.lastGpsLat.set(Number(res.data.activeSession.last_lat));
             this.lastGpsLng.set(Number(res.data.activeSession.last_lng));
@@ -976,98 +1058,31 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     this.wakeLock = null;
   }
 
-  private startPingLoop(): void {
-    this.acquireWakeLock();
-    if (!this.pingTimer) {
-      this.autoGpsCountdown.set(30);
-      // Send an initial fresh GPS update shortly after tracking starts/resumes
-      const lastPingMs = this.activeSession()?.last_ping_at
-        ? new Date(this.activeSession().last_ping_at).getTime()
-        : 0;
-      if (!lastPingMs || Date.now() - lastPingMs > 20000) {
-        setTimeout(() => {
-          if (this.isTrackingActive()) {
-            this.sendLivePing(false);
-          }
-        }, 1500);
-      }
-
-      // 1-second tick driving an automatic fresh GPS ping every 30 seconds (pauses ONLY on break or punch-out!)
-      this.pingTimer = setInterval(() => {
-        if (!this.isTrackingActive() || this.isOnBreak()) return;
-        const next = this.autoGpsCountdown() - 1;
-        if (next <= 0) {
-          this.autoGpsCountdown.set(30);
-          this.sendLivePing(false);
-        } else {
-          this.autoGpsCountdown.set(next);
-        }
-      }, 1000);
-    }
-    if (this.pingTimer) {
-      // keep running
-    }
-    if (this.geoWatchId === null && 'geolocation' in navigator) {
-      try {
-        let lastWatchPing = 0;
-        this.geoWatchId = navigator.geolocation.watchPosition(
-          (pos) => {
-            const now = Date.now();
-            if (!this.isTrackingActive() || now - lastWatchPing < 12000) return;
-            lastWatchPing = now;
-            this.lastGpsLat.set(pos.coords.latitude);
-            this.lastGpsLng.set(pos.coords.longitude);
-            this.trackingService
-              .recordPing({
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                accuracy: pos.coords.accuracy,
-                deviceId: this.currentDevice.deviceId,
-                deviceName: this.currentDevice.deviceName
-              })
-              .subscribe({
-                next: (res) => {
-                  if (res?.success && res.data?.session) {
-                    this.activeSession.set(res.data.session);
-                    if (res.data.openExit !== undefined) this.openExit.set(res.data.openExit);
-                    this.renderEmpMap(false);
-                  }
-                }
-              });
-          },
-          () => {},
-          { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
-        );
-      } catch {
-        // ignore
-      }
-    }
+  private startPingLoop(resumed = false): void {
+    const session = this.activeSession();
+    if (!session || this.isOnBreak()) return;
+    this.reminders.start(String(session.id), resumed ? new Date().toISOString() : session.last_ping_at || session.started_at);
+    if (!this.reminders.native) void this.acquireWakeLock();
+    if (this.pingTimer) return;
+    if (!resumed && Date.now() - (Date.parse(session.last_ping_at) || 0) > 20000) void this.sendLivePing();
+    // One GPS request per tick. Android takes over when the screen sleeps.
+    this.pingTimer = window.setInterval(() => {
+      if (document.hidden && this.reminders.native) return;
+      void this.sendLivePing();
+    }, 20000);
   }
 
   private stopPingLoop(): void {
-    if (this.nativeBgWatcherId) {
-      const id = this.nativeBgWatcherId;
-      this.nativeBgWatcherId = null;
-      BackgroundGeolocation.removeWatcher({ id }).catch(() => {});
-    }
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
-    }
-    this.autoGpsCountdown.set(30);
-    if (this.geoWatchId !== null && 'geolocation' in navigator) {
-      try {
-        navigator.geolocation.clearWatch(this.geoWatchId);
-      } catch {
-        // ignore
-      }
-      this.geoWatchId = null;
-    }
+    this.reminders.stop();
+    window.clearInterval(this.pingTimer);
+    this.pingTimer = undefined;
+    this.pingStartedAt = 0;
+    this.isPinging.set(false);
     this.releaseWakeLock();
   }
 
   private getGpsWithFallback(forceRefresh: boolean): Promise<{ latitude: number; longitude: number; accuracy: number; address?: string }> {
-    return this.faceService.getCurrentPosition(forceRefresh).catch(() => {
+    return this.faceService.getCurrentPosition(forceRefresh, false).catch(() => {
       return new Promise((resolve, reject) => {
         if (!('geolocation' in navigator)) {
           reject(new Error('Geolocation unavailable'));
@@ -1089,55 +1104,42 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   }
 
   async sendLivePing(manual = false): Promise<void> {
-    if (!this.isTrackingActive()) return;
-    // Safety reset: never let a stalled GPS or HTTP call block future 30s auto-pings forever
-    if (this.isPinging() && Date.now() - this.pingStartedAt < 15000) return;
-
+    const sessionId = this.activeSession()?.id;
+    if (!sessionId || !this.isTrackingActive() || this.isOnBreak()) return;
+    if (this.isPinging() && Date.now() - this.pingStartedAt < 30000) return;
+    const started = this.pingStartedAt = Date.now();
+    const current = () => this.pingStartedAt === started && this.activeSession()?.id === sessionId && !this.isOnBreak();
     this.isPinging.set(true);
-    this.pingStartedAt = Date.now();
-    this.autoGpsCountdown.set(30);
     try {
       const pos = await this.getGpsWithFallback(true);
-      this.lastGpsLat.set(pos.latitude);
-      this.lastGpsLng.set(pos.longitude);
-
-      this.trackingService
-        .recordPing({
-          latitude: pos.latitude,
-          longitude: pos.longitude,
-          accuracy: pos.accuracy,
-          address: pos.address,
-          deviceId: this.currentDevice.deviceId,
-          deviceName: this.currentDevice.deviceName
-        })
-        .subscribe({
-          next: (res) => {
-            this.isPinging.set(false);
-            this.autoGpsCountdown.set(30);
-            this.flushOfflinePings();
-            if (res?.success && res.data?.session) {
-              this.activeSession.set(res.data.session);
-              if (res.data.openExit !== undefined) this.openExit.set(res.data.openExit);
-              this.renderEmpMap(false);
-              if (manual) {
-                this.snackBar.open('Live GPS updated!', 'OK', { duration: 2000 });
-              }
-            }
-          },
-          error: () => {
-            this.isPinging.set(false);
-            this.queueOfflinePing({
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-              accuracy: pos.accuracy,
-              address: pos.address,
-              deviceId: this.currentDevice.deviceId,
-              deviceName: this.currentDevice.deviceName
-            });
-          }
-        });
+      if (!current()) return;
+      const ping = { ...pos, deviceId: this.currentDevice.deviceId, deviceName: this.currentDevice.deviceName };
+      const res = await firstValueFrom(this.trackingService.recordPing(ping)).catch(err => {
+        if (current() && !err.status) this.queueOfflinePing(ping);
+        throw err;
+      });
+      if (!current()) return;
+      if (res?.data?.stopped || res?.data?.trackingActive === false) {
+        this.stopPingLoop();
+        this.syncNativeLocationService(false);
+        this.activeSession.set(null);
+        this.loadStatus();
+        return;
+      }
+      if (res?.success && res.data?.trackingActive && res.data.session?.id === sessionId) {
+        this.reminders.confirmed(String(sessionId));
+        this.lastGpsLat.set(pos.latitude);
+        this.lastGpsLng.set(pos.longitude);
+        this.activeSession.set(res.data.session);
+        if (res.data.openExit !== undefined) this.openExit.set(res.data.openExit);
+        this.flushOfflinePings();
+        this.renderEmpMap(false);
+        if (manual) this.snackBar.open('Live GPS updated!', 'OK', { duration: 2000 });
+      }
     } catch {
-      this.isPinging.set(false);
+      if (manual && current()) this.snackBar.open('Turn on GPS and internet and try again.', 'OK', { duration: 3500 });
+    } finally {
+      if (this.pingStartedAt === started) this.isPinging.set(false);
     }
   }
 
@@ -1284,7 +1286,26 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       });
   }
 
+  private mapObserver?: IntersectionObserver;
+  private positionMarker?: L.CircleMarker;
+  private lastRoutes?: AssignedWorkAreaRoute[];
+
   private initEmpMapIfReady(): void {
+    if (this.empMap || !this.empMapContainer?.nativeElement || this.mapObserver) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      this.createMap();
+      return;
+    }
+    this.mapObserver = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      this.mapObserver?.disconnect();
+      this.createMap();
+      this.renderEmpMap(true);
+    }, { rootMargin: '180px' });
+    this.mapObserver.observe(this.empMapContainer.nativeElement);
+  }
+
+  private createMap(): void {
     if (this.empMap || !this.empMapContainer?.nativeElement) return;
     this.empMap = L.map(this.empMapContainer.nativeElement, {
       center: [18.5204, 73.8567],
@@ -1298,26 +1319,29 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   renderEmpMap(fitBounds = false): void {
     if (!this.empMap || !this.empLayerGroup) return;
-    this.empLayerGroup.clearLayers();
+    const routes = this.assignedRoutes();
+    const redraw = this.lastRoutes !== routes;
     const bounds = L.latLngBounds([]);
-    const isOut = this.activeSession()?.current_zone_status === 'outside';
-    for (const rt of this.assignedRoutes()) {
-      drawRoute(this.empLayerGroup, rt, bounds);
+    if (redraw || fitBounds) {
+      this.empLayerGroup.clearLayers();
+      for (const rt of routes) drawRoute(this.empLayerGroup, rt, bounds);
+      this.lastRoutes = routes;
     }
 
-    const lat = this.lastGpsLat();
-    const lng = this.lastGpsLng();
+    const lat = this.lastGpsLat(), lng = this.lastGpsLng();
     if (lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng)) {
       bounds.extend([lat, lng]);
-      L.circleMarker([lat, lng], {
-        radius: 9,
-        color: '#ffffff',
-        weight: 3,
-        fillColor: isOut ? '#dc2626' : '#16a34a',
-        fillOpacity: 1
-      })
-        .addTo(this.empLayerGroup)
-        .bindTooltip('You (Live)', { permanent: true, direction: 'right' });
+      const fillColor = this.activeSession()?.current_zone_status === 'outside' ? '#dc2626' : '#16a34a';
+      if (!this.positionMarker) {
+        this.positionMarker = L.circleMarker([lat, lng], {
+          radius: 9, color: '#fff', weight: 3, fillColor, fillOpacity: 1
+        }).addTo(this.empMap).bindTooltip('You', { permanent: true, direction: 'right' });
+      } else {
+        this.positionMarker.setLatLng([lat, lng]).setStyle({ fillColor }).bringToFront();
+      }
+    } else {
+      this.positionMarker?.remove();
+      this.positionMarker = undefined;
     }
 
     if (fitBounds && bounds.isValid()) {
@@ -1325,42 +1349,28 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     }
   }
 
-  onWorkPhotoSelected(event: Event, photoType: 'before_work' | 'after_work' | 'face_punch_in'): void {
-    const input = event.target as HTMLInputElement;
-    const file = input?.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const base64 = String(reader.result || '');
-      if (!base64) return;
-      let location: { latitude?: number; longitude?: number; address?: string } = {};
-      try {
-        const pos = await this.faceService.getCurrentPosition(true);
-        location = { latitude: pos.latitude, longitude: pos.longitude, address: pos.address };
-        this.lastGpsLat.set(pos.latitude);
-        this.lastGpsLng.set(pos.longitude);
-      } catch {}
+  readonly photoBusy = signal(false);
 
-      this.trackingService.uploadWorkPhoto(photoType, base64, location).subscribe({
-        next: () => {
-          this.snackBar.open(
-            photoType === 'before_work' ? 'Before Work photo & live location uploaded!' : 'After Work photo & live location uploaded!',
-            'OK',
-            { duration: 3000 }
-          );
-          this.loadStatus();
-        },
-        error: (err) => {
-          this.snackBar.open(err?.error?.message || 'Failed to upload photo.', 'OK', { duration: 3500 });
-        }
-      });
-    };
-    reader.readAsDataURL(file);
+  async onWorkPhotoSelected(event: Event, photoType: 'before_work' | 'after_work'): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
     input.value = '';
+    if (!file || this.photoBusy()) return;
+    this.photoBusy.set(true);
+    try {
+      const [photo, coords] = await Promise.all([
+        prepareWorkPhoto(file), this.faceService.getCurrentPosition(true).catch(() => undefined)
+      ]);
+      await firstValueFrom(this.trackingService.uploadWorkPhoto(photoType, photo, coords || {}));
+      this.snackBar.open(coords ? 'Work photo and location uploaded' : 'Photo uploaded without GPS', 'OK', { duration: 3000 });
+    } catch (err: any) {
+      this.snackBar.open(err?.error?.message || 'Could not upload photo. Try again.', 'OK', { duration: 3500 });
+    } finally {
+      this.photoBusy.set(false);
+    }
   }
 
   logout(): void {
-    this.syncNativeLocationService(false);
     this.stopPingLoop();
     this.authService.logout();
     this.router.navigateByUrl('/auth/field-login');

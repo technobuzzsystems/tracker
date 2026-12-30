@@ -8,7 +8,6 @@ import { provideRouter, withComponentInputBinding, withRouterConfig } from '@ang
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { provideNativeDateAdapter } from '@angular/material/core';
-import { provideCharts, withDefaultRegisterables } from 'ng2-charts';
 
 import { routes } from './app.routes';
 import { jwtInterceptor } from './core/interceptors/jwt.interceptor';
@@ -27,7 +26,6 @@ export const appConfig: ApplicationConfig = {
     provideNativeDateAdapter(),
     // jwtInterceptor runs first (attaches token), errorInterceptor runs second (catches errors)
     provideHttpClient(withInterceptors([jwtInterceptor, errorInterceptor])),
-    provideCharts(withDefaultRegisterables()),
 
     // APP_INITIALIZER: Angular waits for initializeAuth() to resolve before activating
     // any routes. This means AuthGuard never runs before /auth/me has completed,

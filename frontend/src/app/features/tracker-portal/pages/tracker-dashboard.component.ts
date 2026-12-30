@@ -1,3 +1,4 @@
+import type { SupervisorTeam } from '../../attendance/services/work-area-tracking.service';
 import { Component, OnInit, DestroyRef, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -198,9 +199,10 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
       @if (showLiveMap()) {
         <app-live-route-map-modal
           [sessions]="activeSessions()"
+          [supervisors]="supervisors()"
           [allRoutes]="allRoutes()"
           [initialEmployeeId]="liveMapEmpId()"
-          (refreshRequested)="loadDashboard()"
+          (refreshRequested)="loadDashboard(); loadAllRoutes()"
           (close)="showLiveMap.set(false)">
         </app-live-route-map-modal>
       }
@@ -366,6 +368,7 @@ export class TrackerDashboardComponent implements OnInit {
   rideBoard = signal<any[]>([]);
   todayPunchList = signal<any[]>([]);
   activeSessions = signal<any[]>([]);
+  supervisors = signal<SupervisorTeam[]>([]);
   allRoutes = signal<AssignedWorkAreaRoute[]>([]);
 
   showLiveMap = signal(false);
@@ -410,6 +413,7 @@ export class TrackerDashboardComponent implements OnInit {
           this.rideBoard.set(res.data.rideBoard || []);
           this.todayPunchList.set(res.data.todayPunchList || []);
           this.activeSessions.set(res.data.activeSessions || []);
+          this.supervisors.set(res.data.supervisors || []);
         }
       },
       error: () => {}
