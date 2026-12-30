@@ -139,7 +139,7 @@ export class FieldOperationsService {
   // Face Enrollment (Eye-Blink single capture or multi-pose) + Admin direct register
   getMyFaceEnrollment(): Observable<any> { return this.http.get(`${this.base}/face-enrollments/my`); }
   submitFaceEnrollment(payload: any): Observable<any> { return this.http.post(`${this.base}/face-enrollments`, payload); }
-  directEnrollFace(payload: { employeeId: string; descriptor: number[]; photoDataUrl?: string | null; livenessVerified?: boolean }): Observable<any> {
+  directEnrollFace(payload: { proof: import('./face-pose').LiveProof; employeeId: string; descriptor: number[]; photoDataUrl?: string | null; livenessVerified?: boolean }): Observable<any> {
     return this.http.post(`${this.base}/face-enrollments/direct`, payload);
   }
   listFaceEnrollments(status?: string): Observable<any> {
@@ -174,6 +174,7 @@ export class FieldOperationsService {
     return this.http.post(`${this.base}/supervisor/scan-match`, { descriptor });
   }
   supervisorScanVerifyEmployee(payload: {
+    proof: import('./face-pose').LiveProof;
     employeeId: string;
     descriptor: number[];
     photoDataUrl?: string | null;
@@ -184,9 +185,6 @@ export class FieldOperationsService {
     workAreaId?: string | null;
   }): Observable<any> {
     return this.http.post(`${this.base}/supervisor/scan-verify-employee`, payload);
-  }
-  supervisorScanConfirm(payload: { employeeId: string; workAreaId?: string; matchConfidence?: number; livenessVerified?: boolean }): Observable<any> {
-    return this.http.post(`${this.base}/supervisor/scan-confirm`, payload);
   }
   getMyPendingHandoff(): Observable<any> { return this.http.get(`${this.base}/handoffs/my-pending`); }
   startTrackingFromHandoff(id: string, payload: any): Observable<any> {

@@ -1,3 +1,4 @@
+import { addRouteTiles, drawRoute } from './route-map';
 import {
   Component,
   Input,
@@ -35,7 +36,7 @@ import { EmployeeOverviewModalComponent } from '../../../tracker-portal/componen
             <div>
               <h3>Live Employee &amp; Assigned Routes Map</h3>
               <small>
-                Green = Inside Assigned Route &nbsp;•&nbsp; Amber = Checking Exit &nbsp;•&nbsp; Red = Outside Assigned Route
+                Route colors match the admin map. Employee pins show live status.
               </small>
             </div>
           </div>
@@ -114,16 +115,16 @@ import { EmployeeOverviewModalComponent } from '../../../tracker-portal/componen
           <div class="lm-legend">
             <div class="leg-item">
               <span class="leg-swatch leg-green"></span>
-              <span><b>Green Route &amp; Pin:</b> Inside Assigned Route</span>
+              <span><b>Green trail:</b> Inside Assigned Route</span>
             </div>
             <div class="leg-item">
               <span class="leg-swatch leg-red"></span>
-              <span><b>Red Route &amp; Pin:</b> Outside Assigned Route (Alert)</span>
+              <span><b>Red trail:</b> Outside Assigned Route (Alert)</span>
             </div>
             @if (showUnstartedRoutes()) {
               <div class="leg-item">
                 <span class="leg-swatch leg-blue"></span>
-                <span><b>Blue Dashed:</b> Assigned (Tracking Not Started)</span>
+                <span><b>Dashed route:</b> Assigned (Tracking Not Started)</span>
               </div>
             }
           </div>
@@ -795,11 +796,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       zoomControl: true
     });
 
-    L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
-      maxZoom: 20,
-      attribution: '&copy; Google Maps'
-    }).addTo(this.map);
-
+    addRouteTiles(this.map);
     this.layerGroup = L.layerGroup().addTo(this.map);
     setTimeout(() => this.map.invalidateSize(), 150);
   }
@@ -864,25 +861,6 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     });
   }
 
-  private createRouteLabelIcon(routeName: string, empName: string, color: string, bg: string): L.DivIcon {
-    return L.divIcon({
-      className: 'route-zone-tag',
-      html: `
-        <div style="
-          transform:translate(-50%,-50%);
-          background:${bg};color:${color};border:1.5px solid ${color};
-          border-radius:8px;padding:2px 8px;white-space:nowrap;
-          font-family:Inter,sans-serif;font-size:11px;font-weight:700;
-          box-shadow:0 2px 8px rgba(15,23,42,0.16);
-        ">
-          📍 ${this.escapeHtml(routeName)} <span style="opacity:0.8;font-weight:600;">(${this.escapeHtml(empName)})</span>
-        </div>
-      `,
-      iconSize: [0, 0],
-      iconAnchor: [0, 0]
-    });
-  }
-
   private escapeHtml(str: string): string {
     return String(str || '')
       .replace(/&/g, '&amp;')
@@ -911,15 +889,12 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       const supColor = this.getSupervisorColor(s.supervisor_id);
       const mainColor = isOffline ? '#64748b' : (isOutside ? '#dc2626' : (isChecking ? '#d97706' : supColor.main));
       const fillColor = isOffline ? '#94a3b8' : (isOutside ? '#ef4444' : (isChecking ? '#f59e0b' : supColor.fill));
-      const labelBg = isOffline ? '#f1f5f9' : (isOutside ? '#fef2f2' : (isChecking ? '#fffbeb' : supColor.bg));
-
       // Determine all routes assigned to this employee (from session enrichment OR fallback to allRoutes)
       const empRoutes: any[] =
         Array.isArray(s.assigned_routes) && s.assigned_routes.length > 0
           ? s.assigned_routes
           : (this.allRoutes || []).filter((r) => String(r.employee_id) === String(s.employee_id));
 
-      const routeCenters: L.LatLngExpression[] = [];
       let nearestCenter: [number, number] | null = null;
       let nearestDist = Infinity;
 
@@ -927,68 +902,12 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       const empLng = Number(s.last_lng);
       const hasEmpPos = Number.isFinite(empLat) && Number.isFinite(empLng);
 
-      // 1. Draw ALL Assigned Route Paths & Circles for this employee in GREEN (inside) or RED (outside)
+      // Route colors identify streets. Employee pins and GPS trails carry the live status.
       for (const rt of empRoutes) {
-        const lat = Number(rt.latitude);
-        const lng = Number(rt.longitude);
-        const rad = Math.max(20, Number(rt.radius_m) || 250);
-        const pathPts: [number, number][] = Array.isArray(rt.path_points)
-          ? rt.path_points
-              .map((p: any) => [Number(p.lat), Number(p.lng)] as [number, number])
-              .filter((p: [number, number]) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
-          : [];
-
-        if (rt.route_type === 'path' && pathPts.length >= 2) {
-          pathPts.forEach((pt) => bounds.extend(pt));
-          const midPt = pathPts[Math.floor(pathPts.length / 2)];
-          routeCenters.push(midPt);
-          if (hasEmpPos) {
-            const d = Math.hypot(empLat - midPt[0], empLng - midPt[1]);
-            if (d < nearestDist) {
-              nearestDist = d;
-              nearestCenter = midPt;
-            }
-          }
-
-          // Translucent corridor buffer along the finger-drawn route
-          L.polyline(pathPts, {
-            color: fillColor,
-            weight: Math.min(42, Math.max(14, Math.round(rad / 10))),
-            opacity: isOutside ? 0.2 : 0.26,
-            lineCap: 'round',
-            lineJoin: 'round'
-          }).addTo(this.layerGroup);
-
-          // Bold Green/Red centerline
-          const pathLine = L.polyline(pathPts, {
-            color: mainColor,
-            weight: 5,
-            opacity: 0.95,
-            lineCap: 'round',
-            lineJoin: 'round'
-          }).addTo(this.layerGroup);
-
-          pathLine.bindPopup(`
-            <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.45;">
-              <strong style="color:${mainColor};font-size:13px;">✍️ ${this.escapeHtml(rt.route_name)}</strong><br/>
-              <b>Employee:</b> ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})<br/>
-              <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${isOutside ? '🚨 OUTSIDE DRAWN ROUTE' : '✅ ON DRAWN ROUTE'}</span><br/>
-              <b>Corridor Tolerance:</b> ±${rad}m (${pathPts.length} points)
-            </div>
-          `);
-
-          L.marker(midPt, {
-            icon: this.createRouteLabelIcon(`✍️ ${rt.route_name}`, s.employee_name, mainColor, labelBg),
-            interactive: false
-          }).addTo(this.layerGroup);
-          continue;
-        }
-
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-
-        routeCenters.push([lat, lng]);
-        bounds.extend([lat, lng]);
-
+        if (rt.is_active === false) continue;
+        const drawn = drawRoute(this.layerGroup, rt, bounds);
+        if (!drawn) continue;
+        const [lat, lng] = drawn.position;
         if (hasEmpPos) {
           const d = Math.hypot(empLat - lat, empLng - lng);
           if (d < nearestDist) {
@@ -996,39 +915,20 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
             nearestCenter = [lat, lng];
           }
         }
-
-        const circle = L.circle([lat, lng], {
-          radius: rad,
-          color: mainColor,
-          fillColor: fillColor,
-          fillOpacity: isOutside ? 0.16 : 0.22,
-          weight: 3
-        }).addTo(this.layerGroup);
-
-        circle.bindPopup(`
-          <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.45;">
-            <strong style="color:${mainColor};font-size:13px;">${this.escapeHtml(rt.route_name)}</strong><br/>
-            <b>Employee:</b> ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})<br/>
-            <b>Status:</b> <span style="color:${mainColor};font-weight:700;">${isOutside ? '🚨 OUTSIDE ROUTE' : (isChecking ? '⚠️ OUTSIDE (VERIFYING)' : '✅ INSIDE ROUTE')}</span><br/>
-            <b>Allowed Radius:</b> ${rad}m<br/>
-            <b>Rule:</b> ${rt.coverage_mode === 'inside_route' ? '<span style="color:#059669;font-weight:700;">◉ Inside Route (Circle + sub-routes)</span>' : (rt.is_included_sub_route ? '<span style="color:#0284c7;font-weight:700;">↳ Sub-route inside circle</span>' : '<span style="color:#334155;font-weight:700;">● On Route (Exact only)</span>')}
-          </div>
+        const rad = Math.max(20, Number(rt.radius_m) || 250);
+        drawn.shape.bindPopup(`
+          <strong>${this.escapeHtml(rt.route_name)}</strong><br/>
+          ${this.escapeHtml(s.employee_name)} (${this.escapeHtml(s.employee_code || '')})<br/>
+          ${rt.route_type === 'path' ? 'Street tolerance' : 'Radius'} · ${rad} m<br/>
+          ${rt.coverage_mode === 'inside_route' ? 'Includes smaller routes inside this area' : ''}
         `);
-
-        // Permanent Route + Employee Name Label at route center
-        L.marker([lat, lng], {
-          icon: this.createRouteLabelIcon(rt.route_name, s.employee_name, mainColor, labelBg),
-          interactive: false
-        }).addTo(this.layerGroup);
 
         // Draw any Waypoints / Stops on this route
         const wps = Array.isArray(rt.waypoints) ? rt.waypoints : [];
-        const wpPoints: L.LatLngExpression[] = [[lat, lng]];
         for (const wp of wps) {
           const wLat = Number(wp.latitude);
           const wLng = Number(wp.longitude);
           if (!Number.isFinite(wLat) || !Number.isFinite(wLng)) continue;
-          wpPoints.push([wLat, wLng]);
           bounds.extend([wLat, wLng]);
 
           L.circle([wLat, wLng], {
@@ -1040,25 +940,8 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
             weight: 2
           })
             .addTo(this.layerGroup)
-            .bindTooltip(`Stop: ${wp.name} (${s.employee_name})`, { direction: 'top' });
+            .bindTooltip(`Stop: ${this.escapeHtml(wp.name)} (${this.escapeHtml(s.employee_name)})`, { direction: 'top' });
         }
-        if (wpPoints.length > 1) {
-          L.polyline(wpPoints, {
-            color: mainColor,
-            weight: 3,
-            opacity: 0.8,
-            dashArray: '6 6'
-          }).addTo(this.layerGroup);
-        }
-      }
-
-      // 2. Connect multiple assigned routes of this employee with a bold route corridor line (GREEN or RED)
-      if (routeCenters.length > 1) {
-        L.polyline(routeCenters, {
-          color: mainColor,
-          weight: 4.5,
-          opacity: 0.85
-        }).addTo(this.layerGroup);
       }
 
       // 3. Draw Delivery-Boy Style Glowing Live GPS Movement Trail (Green = Inside, Red = Outside!)
@@ -1267,46 +1150,12 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     // Optional: Show assigned routes of employees who haven't started tracking yet
     if (this.showUnstartedRoutes()) {
       const sel = this.selectedEmployeeId();
-      const unstartedByEmp = new Map<string, AssignedWorkAreaRoute[]>();
       for (const rt of this.allRoutes || []) {
-        if (activeEmpIds.has(String(rt.employee_id))) continue;
+        if (rt.is_active === false || activeEmpIds.has(String(rt.employee_id))) continue;
         if (sel !== 'ALL' && String(rt.employee_id) !== String(sel)) continue;
-        const key = String(rt.employee_id);
-        if (!unstartedByEmp.has(key)) unstartedByEmp.set(key, []);
-        unstartedByEmp.get(key)!.push(rt);
-      }
-
-      for (const [, empRts] of unstartedByEmp) {
-        const pts: L.LatLngExpression[] = [];
-        for (const rt of empRts) {
-          const lat = Number(rt.latitude);
-          const lng = Number(rt.longitude);
-          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-          pts.push([lat, lng]);
-          bounds.extend([lat, lng]);
-
-          L.circle([lat, lng], {
-            radius: Math.max(20, Number(rt.radius_m) || 250),
-            color: '#0284c7',
-            fillColor: '#38bdf8',
-            fillOpacity: 0.14,
-            dashArray: '6 5',
-            weight: 2
-          }).addTo(this.layerGroup);
-
-          L.marker([lat, lng], {
-            icon: this.createRouteLabelIcon(rt.route_name, `${rt.employee_name || 'Emp'} • Idle`, '#0369a1', '#f0f9ff'),
-            interactive: false
-          }).addTo(this.layerGroup);
-        }
-        if (pts.length > 1) {
-          L.polyline(pts, {
-            color: '#0284c7',
-            weight: 2.5,
-            dashArray: '6 6',
-            opacity: 0.75
-          }).addTo(this.layerGroup);
-        }
+        const drawn = drawRoute(this.layerGroup, rt, bounds);
+        drawn?.shape.setStyle({ dashArray: '6 5' });
+        drawn?.shape.bindTooltip(this.escapeHtml(rt.employee_name || 'Idle') + ' · Idle');
       }
     }
 

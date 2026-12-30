@@ -194,7 +194,7 @@ export class AuthService {
   }
 
   fieldEmployeeFaceLogin(payload: {
-    descriptor: number[];
+    proof: import('./face-pose').LiveProof;
     photoData?: string | null;
     livenessVerified?: boolean;
     latitude?: number;

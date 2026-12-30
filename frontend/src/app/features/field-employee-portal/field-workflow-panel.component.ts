@@ -1,4 +1,6 @@
-import { Component, OnInit, OnDestroy, Output, EventEmitter, inject, signal, computed } from '@angular/core';
+import { LiveCamera } from '../../core/services/live-camera.component';
+import { firstValueFrom } from 'rxjs';
+import { Component, OnInit, Output, EventEmitter, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
@@ -6,19 +8,8 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 
 import { FieldOperationsService } from '../../core/services/field-operations.service';
 import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.service';
-import { FaceRecognitionService } from '../../core/services/face-recognition.service';
+import { WorkAreaTrackingService } from '../attendance/services/work-area-tracking.service';
 import { FIELD_LABELS, FieldLang } from '../../core/utils/field-i18n';
-
-interface PoseCapture {
-  angle: string;
-  quality: 'good' | 'blur' | 'dark' | 'repeated';
-  brightness: number;
-  sharpness: number;
-  hash?: string;
-  livenessVerified?: boolean;
-  photoData?: string | null;
-  capturedAt: string;
-}
 
 @Component({
   selector: 'app-field-workflow-panel',
@@ -109,7 +100,7 @@ interface PoseCapture {
               <mat-icon>face</mat-icon> {{ t().faceEnroll }}
             </button>
             <button type="button" class="btn-sec" (click)="reportLostPhone()">
-              <mat-icon>phonelink_erase</mat-icon> {{ t().reportLost }}
+              <mat-icon>phone_android</mat-icon> {{ myDevice() ? t().reportLost : 'फोन जोडा • Link phone' }}
             </button>
           </div>
         </div>
@@ -198,11 +189,11 @@ interface PoseCapture {
         </div>
       </div>
 
-      <!-- 5-Capture Guided Face Enrollment Modal (Real Camera + Quality Checks) -->
+      <!-- Enrollment requires explicit consent -->
       @if (showFaceModal()) {
         <div class="enroll-card">
           <div class="card-head">
-            <h3>{{ t().faceEnrollTitle }} (Eye-Blink Live Registration)</h3>
+            <h3>{{ t().faceEnrollTitle }}</h3>
             <button type="button" class="btn-x" (click)="closeFaceModal()">✕</button>
           </div>
 
@@ -211,54 +202,11 @@ interface PoseCapture {
             <span>{{ t().consentText }}</span>
           </label>
 
-          <!-- Live Camera Preview with Face Oval Guide (Single Eye-Blink Registration!) -->
-          <div class="cam-box" style="position:relative;">
-            <video id="sgEnrollVideo" autoplay muted playsinline class="cam-video" [class.cam-hidden]="!cameraActive()"></video>
-            @if (cameraActive()) {
-              <div class="face-oval"></div>
-              <button type="button" (click)="toggleEnrollCamera()" style="position:absolute;top:8px;right:8px;z-index:5;border:none;background:rgba(15,23,42,0.85);color:#fff;padding:5px 10px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer;">
-                🔄 {{ enrollFacingMode() === 'user' ? 'Back Cam' : 'Front Cam' }}
-              </button>
-              <div class="cam-badge">
-                {{ enrollStatus() || 'Look straight & blink once...' }}
-              </div>
-            } @else if (capturedPreview()) {
-              <img [src]="capturedPreview()" alt="Captured Face" style="width:100%;height:100%;object-fit:cover;border-radius:12px;" />
-              <div class="cam-badge" style="background:#059669;">✅ Face Ready!</div>
-            } @else {
-              <div class="cam-placeholder">
-                <mat-icon>face</mat-icon>
-                <span>{{ cameraMessage() || 'एकदा डोळे मिचकावून (किंवा Capture Now दाबून) चेहरा नोंदवा — 5 pose ची गरज नाही!' }}</span>
-              </div>
-            }
-          </div>
-
-          <div class="cam-btns">
-            @if (!cameraActive()) {
-              <button type="button" class="btn-break-start" [disabled]="!consentAccepted || isEnrolling()" (click)="startEyeBlinkEnroll()">
-                <mat-icon>videocam</mat-icon>
-                {{ capturedPreview() ? 'Retake Face' : 'Start Camera & Blink to Register' }}
-              </button>
-            } @else {
-              <button type="button" class="btn-ho-start" (click)="manualEnrollCapture()">
-                <mat-icon>camera</mat-icon> Capture Now
-              </button>
-              <button type="button" class="btn-sec" (click)="stopCamera()">
-                {{ t().stopCamera }}
-              </button>
-            }
-          </div>
-
-          @if (qualityWarning()) {
-            <div class="warn-box">⚠️ {{ qualityWarning() }}</div>
-          }
-
-          <div class="enroll-foot">
-            <small>{{ capturedPreview() ? '✅ Live Eye-Blink Face Captured (Encrypted)' : 'Waiting for eye-blink capture' }}</small>
-            <button type="button" class="btn-ho-start" [disabled]="!consentAccepted || !capturedPreview() || !extractedDescriptor" (click)="submitFiveCaptures()">
-              Submit Face Registration
-            </button>
-          </div>
+          <button class="btn-ho-start" type="button" style="min-height:56px;width:100%;font-size:1.1rem"
+                  [disabled]="!consentAccepted" (click)="registerFace()">
+            <mat-icon>face</mat-icon>
+            {{ lang()==='mr' ? 'चेहरा नोंदवा' : lang()==='hi' ? 'चेहरा दर्ज करें' : 'Scan and submit' }}
+          </button>
         </div>
       }
     </div>
@@ -339,24 +287,17 @@ interface PoseCapture {
     .wp-after { background: #059669; }
   `]
 })
-export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
+export class FieldWorkflowPanelComponent implements OnInit {
   @Output() breakChanged = new EventEmitter<boolean>();
 
   private ops = inject(FieldOperationsService);
-  private faceService = inject(FaceRecognitionService);
+  private cameraDialog = inject(LiveCamera);
+  private tracking = inject(WorkAreaTrackingService);
   offlineQueue = inject(OfflineGpsQueueService);
   private snack = inject(MatSnackBar);
 
   lang = signal<FieldLang>('en');
   t = computed(() => FIELD_LABELS[this.lang()]);
-  poses = computed(() => [
-    { angle: 'straight', label: this.t().poseStraight },
-    { angle: 'left', label: this.t().poseLeft },
-    { angle: 'right', label: this.t().poseRight },
-    { angle: 'up', label: this.t().poseUp },
-    { angle: 'front', label: this.t().poseFront },
-  ]);
-
   myDevice = signal<any>(null);
   myFace = signal<any>(null);
   myRoster = signal<any>(null);
@@ -369,20 +310,8 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
 
   showFaceModal = signal(false);
   consentAccepted = false;
-  captures = signal<PoseCapture[]>([]);
-  extractedDescriptor: number[] | null = null;
-  cameraActive = signal(false);
-  cameraMessage = signal('');
-  qualityWarning = signal('');
-  private stream: MediaStream | null = null;
-
-  currentPoseLabel = computed(() => {
-    const next = this.poses().find((p) => !this.isPoseDone(p.angle));
-    return next ? next.label : this.t().poseFront;
-  });
-
   ngOnInit(): void { this.loadAll(); }
-  ngOnDestroy(): void { this.stopCamera(); }
+
 
   loadAll(): void {
     this.ops.getLanguage().subscribe({ next: (r) => { const l = r?.data?.language; if (l === 'en' || l === 'mr' || l === 'hi') this.lang.set(l); }, error: () => {} });
@@ -463,6 +392,7 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
 
   setLang(l: FieldLang): void {
     this.lang.set(l);
+    localStorage.setItem('scan-language', l);
     this.ops.setLanguage(l).subscribe({ error: () => {} });
   }
 
@@ -488,238 +418,27 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
     return Math.min(100, Math.round((Number(mins || 0) / Math.max(1, total)) * 100));
   }
 
-  isPoseDone(angle: string): boolean {
-    return this.captures().some((c) => c.angle === angle);
-  }
-
-  toggleFaceModal(): void {
+  toggleFaceModal() {
     if (this.showFaceModal()) this.closeFaceModal();
-    else this.showFaceModal.set(true);
+    else this.openEnrollModal();
   }
-  closeFaceModal(): void {
-    this.stopCamera();
-    this.showFaceModal.set(false);
-    this.qualityWarning.set('');
-  }
-
-  async startCamera(): Promise<void> {
-    this.qualityWarning.set('');
-    this.cameraMessage.set('Requesting camera permission...');
-    try {
-      let video: HTMLVideoElement | null = null;
-      for (let i = 0; i < 25; i++) {
-        video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
-        if (video) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      if (!video) throw new Error('Camera preview not ready.');
-      this.stream = await this.faceService.startCamera(video, this.enrollFacingMode());
-      this.cameraActive.set(true);
-    } catch {
-      this.cameraActive.set(false);
-      this.cameraMessage.set('Camera unavailable on this device/browser. Please allow Camera permission.');
-    }
-  }
-
-  stopCamera(): void {
-    if (this.stream) {
-      this.stream.getTracks().forEach((t) => t.stop());
-      this.stream = null;
-    }
-    this.cameraActive.set(false);
-  }
-
-  private analyzeVideoFrame(video: HTMLVideoElement): { brightness: number; sharpness: number; hash: string } {
-    const canvas = document.createElement('canvas');
-    canvas.width = 96;
-    canvas.height = 72;
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(video, 0, 0, 96, 72);
-    const { data } = ctx.getImageData(0, 0, 96, 72);
-    let lumSum = 0;
-    let diffSum = 0;
-    const hashParts: string[] = [];
-    for (let i = 0; i < data.length; i += 4) {
-      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      lumSum += lum;
-      if (i > 0) diffSum += Math.abs(lum - (0.299 * data[i - 4] + 0.587 * data[i - 3] + 0.114 * data[i - 2]));
-      if ((i / 4) % 108 === 0) hashParts.push(lum > 128 ? '1' : '0');
-    }
-    const px = data.length / 4;
-    return {
-      brightness: Math.round(lumSum / px),
-      sharpness: Math.round((diffSum / px) * 10),
-      hash: hashParts.join(''),
-    };
-  }
-
-  async captureLiveFrame(): Promise<void> {
-    const next = this.poses().find((p) => !this.isPoseDone(p.angle)) || this.poses()[4];
-    await this.captureSpecificPose(next.angle);
-  }
-
-  async captureSpecificPose(angle: string): Promise<void> {
-    this.qualityWarning.set('');
-    const video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
-    if (!video || !this.cameraActive()) return;
-    const stats = this.analyzeVideoFrame(video);
-    if (stats.brightness < 40) {
-      this.qualityWarning.set(`Too dark (brightness ${stats.brightness}). Please move to better light and retake.`);
-      return;
-    }
-    if (stats.sharpness < 18) {
-      this.qualityWarning.set(`Image appears blurred (sharpness ${stats.sharpness}). Hold steady and retake.`);
-      return;
-    }
-    if (this.captures().some((c) => c.hash === stats.hash)) {
-      this.qualityWarning.set('Repeated frame detected. Please turn your head slightly for the next pose.');
-      return;
-    }
-
-    // Attempt real 128D face descriptor extraction on the clear front/straight frame
-    if (angle === 'straight' || angle === 'front') {
-      try {
-        await this.faceService.ensureModelsLoaded();
-        const det = await this.faceService.extractFaceDescriptor(video);
-        if (det?.descriptor) this.extractedDescriptor = Array.from(det.descriptor as ArrayLike<number>);
-      } catch {}
-    }
-
-    const updated = this.captures().filter((c) => c.angle !== angle);
-    updated.push({ angle, quality: 'good', brightness: stats.brightness, sharpness: stats.sharpness, hash: stats.hash, capturedAt: new Date().toISOString() });
-    this.captures.set(updated);
-  }
-
-  captureLiveFallback(angle: string): void {
-    const updated = this.captures().filter((c) => c.angle !== angle);
-    updated.push({ angle, quality: 'good', brightness: 120, sharpness: 65, hash: `${angle}-${Date.now()}`, capturedAt: new Date().toISOString() });
-    this.captures.set(updated);
-  }
-
-  capturedPreview = signal<string | null>(null);
-  enrollStatus = signal<string>('');
-  isEnrolling = signal<boolean>(false);
-  enrollFacingMode = signal<'user' | 'environment'>('user');
-
-  openEnrollModal(): void {
+  closeFaceModal() { this.showFaceModal.set(false); this.consentAccepted = false; }
+  openEnrollModal() {
+    this.consentAccepted = false;
     this.showFaceModal.set(true);
-    this.consentAccepted = true;
-    this.qualityWarning.set('');
+    setTimeout(() => document.querySelector('.enroll-card')?.scrollIntoView({block: 'center'}));
   }
-
-  async toggleEnrollCamera(): Promise<void> {
-    const next = this.enrollFacingMode() === 'user' ? 'environment' : 'user';
-    this.enrollFacingMode.set(next);
-    const video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
-    if (video && this.cameraActive()) {
-      try {
-        this.stream = await this.faceService.startCamera(video, next);
-      } catch {
-        this.snack.open('Could not switch camera on this device.', 'OK', { duration: 2500 });
-      }
-    }
-  }
-
-  async manualEnrollCapture(): Promise<void> {
-    const video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
-    if (!video || !this.cameraActive()) return;
-    this.enrollStatus.set('Capturing clear face...');
-    try {
-      const det = await this.faceService.extractAverageFaceDescriptor(video, 2);
-      if (!det || !det.descriptor) {
-        this.qualityWarning.set('No face detected. कृपया चेहरा camera समोर स्पष्ट ठेवा.');
-        return;
-      }
-      this.extractedDescriptor = Array.from(det.descriptor as ArrayLike<number>);
-      const photoData = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 280, 210);
-      this.capturedPreview.set(photoData);
-      this.captures.set([{
-        angle: 'front', quality: 'good', brightness: 120, sharpness: 75, livenessVerified: true, photoData, capturedAt: new Date().toISOString()
-      }]);
-      this.stopCamera();
-      this.isEnrolling.set(false);
-      this.snack.open('✅ Face captured! Tap "Submit Face Registration".', 'OK', { duration: 3500 });
-    } catch (e: any) {
-      this.qualityWarning.set(e?.message || 'Capture failed');
-    }
-  }
-
-  async startEyeBlinkEnroll(): Promise<void> {
-    this.qualityWarning.set('');
-    this.capturedPreview.set(null);
-    this.extractedDescriptor = null;
-    this.isEnrolling.set(true);
-    this.enrollStatus.set('Loading camera & face models...');
-    try {
-      await this.faceService.ensureModelsLoaded();
-      let video: HTMLVideoElement | null = null;
-      for (let i = 0; i < 25; i++) {
-        video = document.getElementById('sgEnrollVideo') as HTMLVideoElement | null;
-        if (video) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      if (!video) throw new Error('Camera preview could not initialize.');
-      this.stream = await this.faceService.startCamera(video, this.enrollFacingMode());
-      this.cameraActive.set(true);
-      await new Promise((r) => setTimeout(r, 500));
-
-      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.enrollStatus.set(m), 9000);
-      if (!this.cameraActive()) return; // already captured manually or closed
-      if (!blinked) {
-        this.isEnrolling.set(false);
-        this.enrollStatus.set('Tap "Capture Now" button below or blink clearly!');
-        this.qualityWarning.set('Auto-blink did not lock — tap "Capture Now" button while looking at the camera.');
-        return;
-      }
-      this.enrollStatus.set('Capturing accurate 3-frame face profile...');
-      const det = await this.faceService.extractAverageFaceDescriptor(video, 3);
-      if (!det || !det.descriptor) {
-        this.isEnrolling.set(false);
-        this.qualityWarning.set('No clear face detected. Tap "Capture Now" while looking at camera.');
-        return;
-      }
-      this.extractedDescriptor = Array.from(det.descriptor as ArrayLike<number>);
-      const photoData = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 280, 210);
-      this.capturedPreview.set(photoData);
-      this.captures.set([{
-        angle: 'front',
-        quality: 'good',
-        brightness: 120,
-        sharpness: 75,
-        livenessVerified: true,
-        photoData,
-        capturedAt: new Date().toISOString()
-      }]);
-      this.stopCamera();
-      this.isEnrolling.set(false);
-      this.snack.open('✅ Live face verified & captured! Tap "Submit Face Registration".', 'OK', { duration: 3500 });
-    } catch (e: any) {
-      this.stopCamera();
-      this.isEnrolling.set(false);
-      this.qualityWarning.set(e?.message || 'Camera or face detection failed. Please retry.');
-    }
-  }
-
-  submitFiveCaptures(): void {
-    const photoDataUrl = this.capturedPreview();
-    this.ops.submitFaceEnrollment({
-      consentAccepted: this.consentAccepted,
-      captures: this.captures(),
-      descriptor: this.extractedDescriptor,
-      photoDataUrl,
-      livenessVerified: true,
-      qualitySummary: { mode: 'eye_blink', livenessVerified: true, avgLighting: 'good', posesCompleted: this.captures().length },
-    }).subscribe({
-      next: () => {
-        this.snack.open('✅ Face registered (Eye Blink, encrypted)! Waiting for Admin Approval.', 'OK', { duration: 4000 });
-        this.closeFaceModal();
-        this.captures.set([]);
-        this.capturedPreview.set(null);
-        this.extractedDescriptor = null;
-        this.loadAll();
-      },
-      error: (e) => this.snack.open(e?.error?.message || 'Submission failed', 'OK', { duration: 4000 }),
+  async registerFace() {
+    if (!this.consentAccepted) return;
+    const saved = await this.cameraDialog.open({
+      language: this.lang(), purpose: 'enroll',
+      submit: async scan => { await firstValueFrom(this.ops.submitFaceEnrollment({ ...scan, consentAccepted: true })); }
     });
+    if (saved) {
+      this.closeFaceModal();
+      this.snack.open('✓ विनंती पाठवली • Waiting for approval', 'OK', { duration: 4500 });
+      this.loadAll();
+    }
   }
 
   startHandoffTracking(): void {
@@ -762,9 +481,9 @@ export class FieldWorkflowPanelComponent implements OnInit, OnDestroy {
     });
   }
   reportLostPhone(): void {
-    const reason = prompt('Describe lost/replaced phone:', 'Phone replaced — please revoke old link');
-    if (!reason) return;
-    this.ops.registerDevice({ deviceId: `DEV-REP-${Date.now()}`, deviceName: 'Replacement Phone', devicePlatform: 'Web/Mobile', reason }).subscribe({
+    const reason = this.myDevice() ? 'Replacement phone' : 'First phone';
+    if (this.myDevice() && !confirm('नवीन फोन जोडायचा आहे? Replace the linked phone?')) return;
+    this.ops.registerDevice({ ...this.tracking.getDeviceIdentity(), reason }).subscribe({
       next: () => { this.snack.open('New phone submitted for Admin approval', 'OK', { duration: 3500 }); this.loadAll(); },
       error: (e) => this.snack.open(e?.error?.message || 'Failed', 'OK', { duration: 3000 }),
     });

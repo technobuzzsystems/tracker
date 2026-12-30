@@ -9,9 +9,10 @@
  */
 
 function getConfig() {
-  const url = String(process.env.FACE_SERVICE_URL || '').trim().replace(/\/+$/, '');
+  const url = String(process.env.FACE_SERVICE_URL ?? 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
   const threshold = Number(process.env.FACE_SERVICE_THRESHOLD || 0.363);
   const timeoutMs = Number(process.env.FACE_SERVICE_TIMEOUT_MS || 8000);
+  if (!(threshold > 0 && threshold < 1) || !(timeoutMs > 0 && timeoutMs <= 30000)) throw new Error('Invalid face service configuration');
   return { url, threshold, timeoutMs };
 }
 
@@ -78,59 +79,16 @@ async function compareFaces(referenceImageBase64, liveSelfieBase64, thresholdOve
 
 async function getEmployeeReferencePhoto(db, employeeId) {
   if (!db || !employeeId) return null;
-  try {
-    const r = await db.query(
-      `SELECT COALESCE(captures->0->>'photoData', captures->0->>'photoDataUrl', captures->0->>'photo') AS photo
-       FROM face_enrollment_requests
-       WHERE employee_id = $1 AND status = 'approved'
-         AND COALESCE(captures->0->>'photoData', captures->0->>'photoDataUrl', captures->0->>'photo') IS NOT NULL
-       ORDER BY reviewed_at DESC NULLS LAST, created_at DESC
-       LIMIT 1`,
-      [employeeId]
-    );
-    if (r.rows[0]?.photo && String(r.rows[0].photo).startsWith('data:image/')) {
-      return r.rows[0].photo;
-    }
-  } catch (_) {}
-  try {
-    const t = await db.query(
-      `SELECT photo_url FROM employee_face_templates WHERE employee_id = $1 AND status = 'approved' AND photo_url IS NOT NULL LIMIT 1`,
-      [employeeId]
-    );
-    if (t.rows[0]?.photo_url && String(t.rows[0].photo_url).startsWith('data:image/')) {
-      return t.rows[0].photo_url;
-    }
-  } catch (_) {}
-  return null;
+  const { rows } = await db.query(
+    `SELECT COALESCE(captures->0->>'photoData', captures->0->>'photoDataUrl', captures->0->>'photo') AS photo
+     FROM face_enrollment_requests WHERE employee_id=$1 AND status='approved'
+     ORDER BY reviewed_at DESC NULLS LAST, created_at DESC LIMIT 1`, [employeeId]);
+  // Never replace a missing field reference with an unrelated self-service enrollment.
+  return rows[0]?.photo || null;
 }
 
-async function verifyEmployeeSelfie(db, employeeId, selfieDataUrl, thresholdOverride) {
-  if (!isConfigured()) {
-    return { used: false, reason: 'not_configured' };
-  }
-  if (!selfieDataUrl || typeof selfieDataUrl !== 'string' || !selfieDataUrl.startsWith('data:image/')) {
-    return { used: false, reason: 'no_selfie_photo' };
-  }
-  const refPhoto = await getEmployeeReferencePhoto(db, employeeId);
-  if (!refPhoto) {
-    return { used: false, reason: 'no_reference_photo' };
-  }
-  const cmp = await compareFaces(refPhoto, selfieDataUrl, thresholdOverride);
-  const score = Number(cmp?.score ?? 0);
-  const threshold = Number(cmp?.threshold ?? getConfig().threshold);
-  const confidence = Math.max(0, Math.min(100, Number((score * 100).toFixed(1))));
-  const distance = Number(Math.max(0, 1 - score).toFixed(4));
-  return {
-    used: true,
-    matched: Boolean(cmp?.matched),
-    score,
-    threshold,
-    confidence,
-    distance,
-    metric: cmp?.metric || 'cosine',
-    referenceFaceCount: cmp?.referenceFaceCount ?? 1,
-    selfieFaceCount: cmp?.selfieFaceCount ?? 1
-  };
+function checkLive(data) {
+  return request('/live', { method: 'POST', body: JSON.stringify(data) });
 }
 
 module.exports = {
@@ -140,5 +98,5 @@ module.exports = {
   detectFace,
   compareFaces,
   getEmployeeReferencePhoto,
-  verifyEmployeeSelfie
+  checkLive
 };

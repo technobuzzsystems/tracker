@@ -342,17 +342,17 @@ export class EmployeeListComponent implements OnInit, OnDestroy {
     if (!emp || !videoEl) return;
 
     this.isSavingFace.set(true);
-    this.faceStatusText.set('Extracting 128D facial signature...');
+    this.faceStatusText.set('Look straight ahead');
 
     try {
-      const extraction = await this.faceService.extractFaceDescriptor(videoEl, canvasEl);
+      const extraction = await this.faceService.scanLive(videoEl, 'enroll', text => this.faceStatusText.set(text));
       if (!extraction) {
         this.faceStatusText.set('No face detected! Look directly into the camera.');
         this.isSavingFace.set(false);
         return;
       }
 
-      this.faceService.enrolEmployeeFace(emp.id, extraction.descriptor, extraction.photoDataUrl).subscribe({
+      this.faceService.enrolEmployeeFace(emp.id, extraction.descriptor, extraction.photoDataUrl, extraction.proof).subscribe({
         next: (res) => {
           this.isSavingFace.set(false);
           this.faceService.playSuccessBeep();

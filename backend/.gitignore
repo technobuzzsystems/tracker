@@ -38,3 +38,6 @@ FINAL_ACCEPTANCE_TEST_REPORT.md
 *.sql
 !src/database/migrations/*.sql
 !src/database/seeds/*.sql
+
+face-service/models/
+face-service/__pycache__/

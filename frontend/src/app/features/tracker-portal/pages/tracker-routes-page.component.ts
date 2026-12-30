@@ -1,4 +1,6 @@
-import { Component, OnInit, inject, signal, computed } from '@angular/core';
+import { MappedRoute, routeColor, ROUTE_COLORS, streetLines } from '../../attendance/pages/work-area-tracking/route-map';
+import { RouteOverviewComponent } from '../../attendance/pages/work-area-tracking/route-overview.component';
+import { Component, OnInit, inject, signal, computed, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
@@ -7,7 +9,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   WorkAreaTrackingService,
   AssignedWorkAreaRoute,
-  RouteWaypoint
+  RoutePathPoint, RouteWaypoint
 } from '../../attendance/services/work-area-tracking.service';
 import { FaceRecognitionService } from '../../../core/services/face-recognition.service';
 import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendance/pages/work-area-tracking/route-map-picker-modal.component';
@@ -15,13 +17,13 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
 @Component({
   selector: 'app-tracker-routes-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule, RouteMapPickerModalComponent],
+  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule, RouteMapPickerModalComponent, RouteOverviewComponent],
   template: `
     <div class="tr-page">
       <div class="tr-head">
         <div>
-          <h1>Assign Routes &amp; Work Areas</h1>
-          <p>Assign one or multiple routes per employee using interactive Map Picker or GPS coordinates</p>
+          <h1>Route map</h1>
+          <p>Name a route, choose a color and draw the streets. Assign it to an employee or copy a saved route.</p>
         </div>
         <button type="button" class="btn-ref" (click)="loadRoutes()">
           <mat-icon>refresh</mat-icon> Refresh
@@ -79,10 +81,38 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
                 </div>
 
                 <div class="form-group">
-                  <label>Route / Area Name *</label>
-                  <input type="text" class="form-ctrl" [(ngModel)]="draft.routeName" placeholder="e.g. Kothrud, Baner, Katraj" />
+                  <label>Route code or area name *</label>
+                  <input type="text" class="form-ctrl" [(ngModel)]="draft.routeName" maxlength="255" placeholder="L1, L2, L92, L96…" />
                 </div>
 
+                <div class="form-group">
+                  <label>Map color</label>
+                  <div class="swatches">
+                    @for (color of palette; track color) {
+                      <button type="button" [style.background]="color" [attr.aria-label]="'Route color ' + color"
+                              [attr.aria-pressed]="routeColor(draft.routeName, draft.routeColor) === color"
+                              (click)="draft.routeColor = color"></button>
+                    }
+                    <input type="color" aria-label="Custom route color" [ngModel]="routeColor(draft.routeName, draft.routeColor)"
+                           (ngModelChange)="draft.routeColor = $event" />
+                  </div>
+                </div>
+
+                <div class="loc-btn-row">
+                  <button type="button" class="btn-pick-map" (click)="openRouteMapPicker(rIdx)">
+                    <mat-icon>gesture</mat-icon> {{ draft.pathPoints.length ? 'Edit streets' : 'Draw on map' }}
+                  </button>
+                  <button type="button" class="btn-gps-fill" (click)="fillWithCurrentGps(rIdx)"
+                          [disabled]="fetchingGpsIndex() === rIdx || draft.pathPoints.length > 0">
+                    <mat-icon>my_location</mat-icon> {{ fetchingGpsIndex() === rIdx ? 'Fetching…' : 'GPS circle' }}
+                  </button>
+                </div>
+                @if (draft.pathPoints.length) {
+                  <div class="drawn-pill">
+                    <mat-icon>check_circle</mat-icon>
+                    {{ streetCount(draft.pathPoints) }} · GPS within {{ draft.radiusM }} m of each line
+                  </div>
+                }
                 <div class="form-group">
                   <label>Notes (Optional)</label>
                   <input type="text" class="form-ctrl" [(ngModel)]="draft.description" placeholder="e.g. Morning delivery track" />
@@ -91,59 +121,41 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
                 <div class="form-row-3">
                   <div class="form-group">
                     <label>Latitude *</label>
-                    <input type="number" step="0.000001" class="form-ctrl" [(ngModel)]="draft.latitude" placeholder="18.5204" />
+                    <input type="number" step="0.000001" [readonly]="draft.pathPoints.length > 0" class="form-ctrl" [(ngModel)]="draft.latitude" placeholder="18.5204" />
                   </div>
                   <div class="form-group">
                     <label>Longitude *</label>
-                    <input type="number" step="0.000001" class="form-ctrl" [(ngModel)]="draft.longitude" placeholder="73.8567" />
+                    <input type="number" step="0.000001" [readonly]="draft.pathPoints.length > 0" class="form-ctrl" [(ngModel)]="draft.longitude" placeholder="73.8567" />
                   </div>
                   <div class="form-group">
-                    <label>Radius (m) *</label>
+                    <label>{{ draft.pathPoints.length ? 'Tolerance' : 'Radius' }} (m) *</label>
                     <input type="number" min="20" class="form-ctrl" [(ngModel)]="draft.radiusM" placeholder="250" />
                   </div>
                 </div>
 
-                <div class="form-group">
-                  <label>Coverage Mode (Route Rule) *</label>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                    <button type="button"
-                            (click)="draft.coverageMode = 'on_route'"
-                            style="text-align:left;border-radius:10px;padding:9px 10px;cursor:pointer;font-size:12px;transition:all .15s;"
-                            [style.border]="draft.coverageMode === 'on_route' ? '2px solid #0f172a' : '1px solid #cbd5e1'"
-                            [style.background]="draft.coverageMode === 'on_route' ? '#f1f5f9' : '#fff'">
-                      <div style="font-weight:800;color:#0f172a;">● On Route (Exact)</div>
-                      <small style="color:#64748b;display:block;margin-top:2px;line-height:1.25;">Only this exact route / drawn path. Another route = OUTSIDE.</small>
-                    </button>
-                    <button type="button"
-                            (click)="draft.coverageMode = 'inside_route'"
-                            [disabled]="draft.routeType === 'path'"
-                            style="text-align:left;border-radius:10px;padding:9px 10px;cursor:pointer;font-size:12px;transition:all .15s;"
-                            [style.opacity]="draft.routeType === 'path' ? '0.5' : '1'"
-                            [style.border]="draft.coverageMode === 'inside_route' ? '2px solid #059669' : '1px solid #cbd5e1'"
-                            [style.background]="draft.coverageMode === 'inside_route' ? '#ecfdf5' : '#fff'">
-                      <div style="font-weight:800;color:#065f46;">◉ Inside Route (Circle)</div>
-                      <small style="color:#047857;display:block;margin-top:2px;line-height:1.25;">Circle + ALL smaller routes inside it are auto-assigned!</small>
-                    </button>
-                  </div>
-                </div>
-
-                <div class="loc-btn-row">
-                  <button type="button" class="btn-pick-map" (click)="openRouteMapPicker(rIdx)">
-                    <mat-icon>gesture</mat-icon>
-                    {{ draft.routeType === 'path' && draft.pathPoints.length >= 2 ? ('✍️ Redraw Route (' + draft.pathPoints.length + ' pts)') : '✍️ Draw / Pick Route on Map' }}
-                  </button>
-                  <button type="button" class="btn-gps-fill" (click)="fillWithCurrentGps(rIdx)" [disabled]="fetchingGpsIndex() === rIdx">
-                    <mat-icon>my_location</mat-icon> {{ fetchingGpsIndex() === rIdx ? 'Fetching...' : 'Current GPS' }}
-                  </button>
-                </div>
-
-                @if (draft.routeType === 'path' && draft.pathPoints.length >= 2) {
-                  <div class="drawn-pill">
-                    <mat-icon>gesture</mat-icon>
-                    <span>Finger-Drawn Route Ready ({{ draft.pathPoints.length }} points • ±{{ draft.radiusM }}m corridor)</span>
+                @if (!draft.pathPoints.length) {
+                  <div class="form-group">
+                    <label>Circle coverage</label>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <button type="button"
+                              (click)="draft.coverageMode = 'on_route'"
+                              style="text-align:left;border-radius:10px;padding:9px 10px;cursor:pointer;font-size:12px;transition:all .15s;"
+                              [style.border]="draft.coverageMode === 'on_route' ? '2px solid #0f172a' : '1px solid #cbd5e1'"
+                              [style.background]="draft.coverageMode === 'on_route' ? '#f1f5f9' : '#fff'">
+                        <div style="font-weight:800;color:#0f172a;">This area only</div>
+                        <small style="color:#64748b;display:block;margin-top:2px;line-height:1.25;">Accept GPS inside this circle or at its stops.</small>
+                      </button>
+                      <button type="button"
+                              (click)="draft.coverageMode = 'inside_route'"
+                              style="text-align:left;border-radius:10px;padding:9px 10px;cursor:pointer;font-size:12px;transition:all .15s;"
+                              [style.border]="draft.coverageMode === 'inside_route' ? '2px solid #059669' : '1px solid #cbd5e1'"
+                              [style.background]="draft.coverageMode === 'inside_route' ? '#ecfdf5' : '#fff'">
+                        <div style="font-weight:800;color:#065f46;">Include smaller routes</div>
+                        <small style="color:#047857;display:block;margin-top:2px;line-height:1.25;">Also include routes with a point inside the circle.</small>
+                      </button>
+                    </div>
                   </div>
                 }
-
                 <div class="wp-box">
                   <div class="wp-head">
                     <span>Additional Stops ({{ draft.waypoints.length }})</span>
@@ -193,7 +205,7 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
         <!-- Right: Grouped Assigned Routes -->
         <div class="panel-card">
           <div class="panel-head">
-            <h3>Assigned Employee Routes ({{ filteredRoutes().length }})</h3>
+            <h3>Assigned routes ({{ filteredRoutes().length }})</h3>
             <select class="flt-sel" [ngModel]="employeeFilter()" (ngModelChange)="employeeFilter.set($event)">
               <option value="">All Employees</option>
               @for (emp of employees(); track emp.id) {
@@ -205,9 +217,10 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
           @if (groupedRoutes().length === 0) {
             <div class="empty-box">
               <mat-icon>add_location</mat-icon>
-              <p>No routes assigned yet. Use the form on the left to assign routes.</p>
+              <p>No routes assigned yet. Enter a route code and choose Draw on map.</p>
             </div>
           } @else {
+            <app-route-overview [routes]="filteredRoutes()" />
             <div class="emp-groups">
               @for (grp of groupedRoutes(); track grp.employeeId) {
                 <div class="emp-grp-card">
@@ -233,12 +246,12 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
                   </div>
                   @for (rt of grp.routes; track rt.id; let idx = $index) {
                     <div class="rt-row">
-                      <div class="rt-num">{{ idx + 1 }}</div>
+                      <div class="rt-num" [style.background]="routeColor(rt.route_name, rt.route_color)"></div>
                       <div class="rt-main">
                         <div class="rt-name-row">
                           <strong>{{ rt.route_name }}</strong>
                           @if (rt.route_type === 'path' && (rt.path_points?.length || 0) >= 2) {
-                            <span class="drawn-chip">✍️ Drawn Route ({{ rt.path_points.length }} pts • ±{{ rt.radius_m }}m)</span>
+                            <span class="drawn-chip">{{ streetCount(rt.path_points) }} · ±{{ rt.radius_m }}m</span>
                           } @else {
                             <span class="rad-chip">{{ rt.radius_m }}m</span>
                           }
@@ -261,8 +274,8 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
                         </a>
                       </div>
                       <div class="rt-actions">
-                        <button type="button" class="btn-edit" (click)="editRoute(rt)"><mat-icon>edit</mat-icon></button>
-                        <button type="button" class="btn-del" (click)="deleteRoute(rt)"><mat-icon>delete</mat-icon></button>
+                        <button type="button" class="btn-edit" [attr.aria-label]="'Edit ' + rt.route_name" (click)="editRoute(rt)"><mat-icon>edit</mat-icon></button>
+                        <button type="button" class="btn-del" [attr.aria-label]="'Delete ' + rt.route_name" (click)="deleteRoute(rt)"><mat-icon>delete</mat-icon></button>
                       </div>
                     </div>
                   }
@@ -282,7 +295,9 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
           [initialRouteType]="mapPickerCtx()!.initialRouteType || 'circle'"
           [initialPathPoints]="mapPickerCtx()!.initialPathPoints || []"
           [circleOnly]="mapPickerCtx()!.mode === 'waypoint'"
-          [existingRoutes]="selectedEmployeeExistingRoutes()"
+          [allowBranches]="mapPickerCtx()!.mode === 'route'"
+          [lineColor]="mapPickerCtx()!.color || '#269647'"
+          [existingRoutes]="mapPickerCtx()!.references"
           (picked)="onLocationPicked($event)"
           (close)="mapPickerCtx.set(null)">
         </app-route-map-picker-modal>
@@ -290,14 +305,18 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
     </div>
   `,
   styles: [`
+    .swatches { display: flex; flex-wrap: wrap; gap: 9px; padding: 4px; align-items: center; }
+    .swatches button, .swatches input { width: 26px; height: 26px; padding: 0; cursor: pointer; border: 1px solid #0002; border-radius: 50%; }
+    .swatches button[aria-pressed=true] { outline: 2px solid #182842; outline-offset: 2px; }
+    .swatches input { border-radius: 4px; }
     .tr-page { display: flex; flex-direction: column; gap: 16px; }
     .tr-head { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
     .tr-head h1 { margin: 0; font-size: 1.25rem; font-weight: 800; color: #0f172a; }
     .tr-head p { margin: 3px 0 0; font-size: 0.82rem; color: #64748b; }
     .btn-ref { border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px 13px; border-radius: 10px; font-weight: 600; font-size: 0.83rem; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 
-    .routes-split-grid { display: grid; grid-template-columns: 465px 1fr; gap: 18px; align-items: start; }
-    .panel-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px; }
+    .routes-split-grid { display: grid; grid-template-columns: minmax(385px, 40%) minmax(0, 1fr); gap: 18px; align-items: start; }
+    .panel-card { min-width: 0; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px; }
     .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
     .panel-head h3 { margin: 0; font-size: 1rem; font-weight: 800; color: #0f172a; }
     .form-title { margin: 0 0 12px; font-size: 1.02rem; font-weight: 800; display: flex; align-items: center; gap: 6px; color: #0f172a; }
@@ -347,7 +366,7 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
     .btn-quick-add mat-icon { font-size: 16px; width: 16px; height: 16px; }
     .rt-row { display: flex; align-items: center; gap: 12px; padding: 11px 16px; border-bottom: 1px solid #f1f5f9; }
     .rt-row:last-child { border-bottom: none; }
-    .rt-num { width: 26px; height: 26px; border-radius: 50%; background: #ecfdf5; color: #059669; font-weight: 800; font-size: 0.75rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .rt-num { width: 16px; height: 16px; border: 1px solid #0002; border-radius: 50%; background: #ecfdf5; color: #059669; font-weight: 800; font-size: 0.75rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
     .rt-main { flex: 1; min-width: 0; }
     .rt-name-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 0.88rem; margin-bottom: 2px; }
     .rad-chip { background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; }
@@ -363,7 +382,11 @@ import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendanc
     .drawn-chip { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; }
 
     @media (max-width: 1024px) { .routes-split-grid { grid-template-columns: 1fr; } }
-    @media (max-width: 600px) { .form-row-3 { grid-template-columns: 1fr; } .wp-row { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 600px) {
+      .draft-head, .form-actions { flex-wrap: wrap; }
+      .panel-card, .draft-card { padding: 10px; }
+      .flt-sel, .form-ctrl { min-width: 0; max-width: 100%; }
+      .form-row-3 { grid-template-columns: repeat(3,minmax(0,1fr)); } .wp-row { grid-template-columns: 1fr 1fr; } }
   `]
 })
 export class TrackerRoutesPageComponent implements OnInit {
@@ -371,6 +394,13 @@ export class TrackerRoutesPageComponent implements OnInit {
   private faceService = inject(FaceRecognitionService);
   private snackBar = inject(MatSnackBar);
 
+  readonly routesLoaded = output<AssignedWorkAreaRoute[]>();
+  readonly routeColor = routeColor;
+  readonly palette = ROUTE_COLORS;
+  streetCount(points: RoutePathPoint[]): string {
+    const n = streetLines(points).length;
+    return n + (n === 1 ? ' street' : ' streets');
+  }
   employees = signal<any[]>([]);
   routes = signal<AssignedWorkAreaRoute[]>([]);
   employeeFilter = signal('');
@@ -392,7 +422,9 @@ export class TrackerRoutesPageComponent implements OnInit {
     initialLng: number | null;
     initialRadius: number;
     initialRouteType?: 'circle' | 'path';
-    initialPathPoints?: Array<{ lat: number; lng: number }>;
+    initialPathPoints?: RoutePathPoint[];
+    color?: string;
+    references: MappedRoute[];
   } | null>(null);
 
   filteredRoutes = computed(() => {
@@ -413,7 +445,7 @@ export class TrackerRoutesPageComponent implements OnInit {
     const seen = new Set<string>();
     const out: AssignedWorkAreaRoute[] = [];
     for (const r of this.routes()) {
-      const k = `${(r.route_name || '').trim().toLowerCase()}|${r.latitude}|${r.longitude}`;
+      const k = JSON.stringify([r.route_name, r.route_color, r.latitude, r.longitude, r.radius_m, r.path_points, r.waypoints, r.coverage_mode]);
       if (!seen.has(k)) { seen.add(k); out.push(r); }
     }
     return out;
@@ -440,13 +472,14 @@ export class TrackerRoutesPageComponent implements OnInit {
   private emptyDraft() {
     return {
       routeName: '',
+      routeColor: '',
       description: '',
       latitude: null as number | null,
       longitude: null as number | null,
       radiusM: 250,
       routeType: 'circle' as 'circle' | 'path',
       coverageMode: 'on_route' as 'on_route' | 'inside_route',
-      pathPoints: [] as Array<{ lat: number; lng: number }>,
+      pathPoints: [] as RoutePathPoint[],
       waypoints: [] as RouteWaypoint[]
     };
   }
@@ -454,15 +487,15 @@ export class TrackerRoutesPageComponent implements OnInit {
   ngOnInit(): void {
     this.trackingService.listTrackingEmployees().subscribe({
       next: (res) => { if (res?.success) this.employees.set(res.data?.employees || []); },
-      error: () => {}
+      error: () => this.snackBar.open('Could not load employees. Reopen this page to retry.', 'OK', { duration: 4000 })
     });
     this.loadRoutes();
   }
 
   loadRoutes(): void {
     this.trackingService.listRoutes().subscribe({
-      next: (res) => { if (res?.success) this.routes.set(res.data?.routes || []); },
-      error: () => {}
+      next: (res) => { if (res?.success) { this.routes.set(res.data?.routes || []); this.routesLoaded.emit(this.routes()); } },
+      error: () => this.snackBar.open('Could not load routes. Tap Refresh to retry.', 'OK', { duration: 4000 })
     });
   }
 
@@ -475,6 +508,7 @@ export class TrackerRoutesPageComponent implements OnInit {
     if (!tpl || !this.draftRoutes[idx]) return;
     this.draftRoutes[idx] = {
       routeName: tpl.route_name,
+      routeColor: tpl.route_color || '',
       description: tpl.description || '',
       latitude: Number(tpl.latitude),
       longitude: Number(tpl.longitude),
@@ -519,14 +553,24 @@ export class TrackerRoutesPageComponent implements OnInit {
 
   openRouteMapPicker(idx: number): void {
     const d = this.draftRoutes[idx];
+    const references: MappedRoute[] = this.routes().filter(r => r.id !== this.editingRouteId && r.is_active !== false);
+    this.draftRoutes.forEach((other, i) => {
+      if (i !== idx && other.latitude != null && other.longitude != null) {
+        references.push({ route_type: other.routeType, path_points: other.pathPoints, route_name: other.routeName,
+          route_color: other.routeColor, latitude: other.latitude, longitude: other.longitude, radius_m: other.radiusM });
+      }
+    });
+    const blank = d.latitude == null && d.longitude == null;
     this.mapPickerCtx.set({
       mode: 'route',
+      color: routeColor(d.routeName, d.routeColor),
+      references,
       routeIndex: idx,
-      title: `Draw or Pick Route #${idx + 1} on Map`,
+      title: d.routeName.trim() || 'Route ' + (idx + 1),
       initialLat: d.latitude,
       initialLng: d.longitude,
-      initialRadius: Number(d.radiusM) || 250,
-      initialRouteType: d.routeType,
+      initialRadius: blank && d.radiusM === 250 ? 20 : Number(d.radiusM) || 250,
+      initialRouteType: blank ? 'path' : d.routeType,
       initialPathPoints: d.pathPoints
     });
   }
@@ -534,6 +578,7 @@ export class TrackerRoutesPageComponent implements OnInit {
   openWaypointMapPicker(rIdx: number, wIdx: number): void {
     const wp = this.draftRoutes[rIdx]?.waypoints?.[wIdx];
     this.mapPickerCtx.set({
+      references: this.selectedEmployeeExistingRoutes(),
       mode: 'waypoint', routeIndex: rIdx, waypointIndex: wIdx, title: `Pick Stop #${wIdx + 1} on Map`,
       initialLat: wp?.latitude ?? this.draftRoutes[rIdx]?.latitude ?? null,
       initialLng: wp?.longitude ?? this.draftRoutes[rIdx]?.longitude ?? null,
@@ -552,6 +597,7 @@ export class TrackerRoutesPageComponent implements OnInit {
       d.longitude = p.longitude;
       d.radiusM = p.radiusM;
       d.routeType = p.routeType || 'circle';
+      if (d.routeType === 'path') d.coverageMode = 'on_route';
       d.pathPoints = Array.isArray(p.pathPoints) ? p.pathPoints : [];
       if (!d.routeName.trim() && p.suggestedName) d.routeName = p.suggestedName;
     } else if (ctx.waypointIndex !== undefined) {
@@ -570,6 +616,7 @@ export class TrackerRoutesPageComponent implements OnInit {
     this.editingRouteId = rt.id;
     this.selectedEmployeeId = rt.employee_id;
     this.draftRoutes = [{
+      routeColor: rt.route_color || '',
       routeName: rt.route_name, description: rt.description || '',
       latitude: Number(rt.latitude), longitude: Number(rt.longitude),
       radiusM: Number(rt.radius_m || 250),
@@ -595,6 +642,10 @@ export class TrackerRoutesPageComponent implements OnInit {
     }
     for (let i = 0; i < this.draftRoutes.length; i++) {
       const d = this.draftRoutes[i];
+      if (!Number.isFinite(d.radiusM) || d.radiusM < 20) {
+        this.snackBar.open('Enter a GPS tolerance or radius of at least 20 m.', 'OK', { duration: 3000 });
+        return;
+      }
       if (!d.routeName.trim() || d.latitude == null || d.longitude == null) {
         this.snackBar.open(`Route #${i + 1}: Please enter Route Name and draw/pick the route on Map.`, 'OK', { duration: 3500 });
         return;
@@ -606,7 +657,7 @@ export class TrackerRoutesPageComponent implements OnInit {
       const d = this.draftRoutes[0];
       this.trackingService.updateRoute(this.editingRouteId, {
         employeeId: this.selectedEmployeeId,
-        routeName: d.routeName.trim(), description: d.description.trim(),
+        routeName: d.routeName.trim(), routeColor: routeColor(d.routeName, d.routeColor), description: d.description.trim(),
         latitude: Number(d.latitude), longitude: Number(d.longitude),
         radiusM: Number(d.radiusM) || 250,
         routeType: d.routeType,
@@ -621,7 +672,7 @@ export class TrackerRoutesPageComponent implements OnInit {
     }
 
     const routesPayload = this.draftRoutes.map((d) => ({
-      routeName: d.routeName.trim(), description: d.description.trim(),
+      routeName: d.routeName.trim(), routeColor: routeColor(d.routeName, d.routeColor), description: d.description.trim(),
       latitude: Number(d.latitude), longitude: Number(d.longitude),
       radiusM: Number(d.radiusM) || 250,
       routeType: d.routeType,

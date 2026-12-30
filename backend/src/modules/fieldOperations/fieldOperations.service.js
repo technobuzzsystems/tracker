@@ -14,7 +14,8 @@ const {
 } = require('../../utils/roleUtils');
 const { encryptDescriptor, decryptDescriptor, euclideanDistance } = require('../../utils/faceCrypto');
 const { ensureFaceAndSessionSchema, logFaceAttempt, clearActiveSession } = require('../../utils/faceLogs');
-const sface = require('../faceAttendance/sface.service');
+const liveScan = require('../faceAttendance/liveScan');
+const { fieldAttendanceLocation } = require('../workAreaTracking/workAreaTracking.service');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
 
@@ -1260,42 +1261,12 @@ exports.getMyFaceEnrollment = async (user) => {
   return rows[0] || null;
 };
 
-exports.submitFaceEnrollment = async (user, { consentAccepted, captures, descriptor, photoDataUrl, livenessVerified, qualitySummary }) => {
-  if (!user.employee_id) throw new AppError('Employee profile required for face enrollment.', 400);
-  if (!consentAccepted) throw new AppError('You must read and accept the consent notice before submitting face registration.', 400);
-
-  // Simplified eye-blink enrollment: 1 clear live capture is enough (5 poses still accepted for compatibility!)
-  const safeCaptures = Array.isArray(captures) && captures.length > 0
-    ? captures.map((c, idx) => ({
-        angle: c.angle || (idx === 0 ? 'front' : `pose_${idx + 1}`),
-        quality: c.quality || 'good',
-        brightness: c.brightness || 120,
-        sharpness: c.sharpness || 65,
-        livenessVerified: Boolean(livenessVerified ?? c.livenessVerified ?? true),
-        photoData: (idx === 0 && typeof photoDataUrl === 'string' && photoDataUrl.startsWith('data:image/') && photoDataUrl.length < 600000)
-          ? photoDataUrl
-          : (typeof c.photoData === 'string' && c.photoData.startsWith('data:image/') && c.photoData.length < 600000 ? c.photoData : null),
-        capturedAt: c.capturedAt || new Date().toISOString(),
-      }))
-    : (photoDataUrl || (Array.isArray(descriptor) && descriptor.length === 128)
-        ? [{
-            angle: 'front',
-            quality: 'good',
-            brightness: 120,
-            sharpness: 65,
-            livenessVerified: Boolean(livenessVerified),
-            photoData: (typeof photoDataUrl === 'string' && photoDataUrl.startsWith('data:image/') && photoDataUrl.length < 600000) ? photoDataUrl : null,
-            capturedAt: new Date().toISOString(),
-          }]
-        : []);
-
-  if (safeCaptures.length === 0) {
-    throw new AppError('Please capture your live face using eye blink before submitting.', 400);
-  }
-  const badCapture = safeCaptures.find((c) => c.quality === 'blur' || c.quality === 'dark' || c.quality === 'repeated');
-  if (badCapture) {
-    throw new AppError(`Capture "${badCapture.angle}" failed quality check (${badCapture.quality}). Please retake.`, 400);
-  }
+exports.submitFaceEnrollment = async (user, { consentAccepted, descriptor, photoDataUrl, proof }) => {
+  if (!user.employee_id || consentAccepted !== true) throw new AppError('Please accept the face registration notice.', 400);
+  if (!liveScan.descriptor(descriptor)) throw new AppError('Please scan again.', 400);
+  await liveScan.verify('enroll', proof, photoDataUrl);
+  const safeCaptures = [{ angle: 'front', photoData: photoDataUrl, capturedAt: new Date().toISOString(), livenessVerified: true }];
+  const qualitySummary = { mode: 'live_challenge', livenessVerified: true, posesCompleted: 1 };
 
   // Encrypt 128D face reference at rest (AES-256-GCM)
   const encryptedDesc = Array.isArray(descriptor) && descriptor.length === 128 ? encryptDescriptor(descriptor) : null;
@@ -1311,36 +1282,33 @@ exports.submitFaceEnrollment = async (user, { consentAccepted, captures, descrip
       user.company_id, user.employee_id,
       JSON.stringify(safeCaptures),
       encryptedDesc ? JSON.stringify(encryptedDesc) : null,
-      JSON.stringify(qualitySummary || { avgLighting: 'good', livenessVerified: Boolean(livenessVerified), mode: 'eye_blink', posesCompleted: safeCaptures.length }),
+      JSON.stringify(qualitySummary),
     ]
   );
   return rows[0];
 };
 
 // Direct Eye-Blink Face Registration by Admin/Supervisor for a specific employee (immediately approved!)
-exports.directEnrollFace = async (user, { employeeId, descriptor, photoDataUrl, livenessVerified = true }) => {
+function checkScanScope(user, emp) {
+  const company = getCompFilter(user);
+  if ((company && emp.company_id !== company) ||
+      (isBranchAdmin(user.role) && user.branch_id && user.branch_id !== emp.branch_id)) {
+    throw new AppError('Employee outside your assigned scope.', 403);
+  }
+}
+
+exports.directEnrollFace = async (user, { employeeId, descriptor, photoDataUrl, proof }) => {
   await ensureFaceAndSessionSchema();
-  if (!employeeId) throw new AppError('employeeId is required.', 400);
-  const safePhoto = typeof photoDataUrl === 'string' && photoDataUrl.startsWith('data:image/') && photoDataUrl.length < 600000 ? photoDataUrl : null;
-  const hasDesc = Array.isArray(descriptor) && descriptor.length === 128;
-  if (!hasDesc && !(sface.isConfigured() && safePhoto)) {
-    throw new AppError('Valid live face photo is required.', 400);
-  }
-  if (sface.isConfigured() && safePhoto) {
-    try {
-      const det = await sface.detectFace(safePhoto);
-      if (!det || Number(det.faceCount || 0) === 0) {
-        throw new AppError('No clear face detected in enrollment photo. Please center the full face and retry.', 400);
-      }
-    } catch (sfErr) {
-      if (sfErr instanceof AppError) throw sfErr;
-      console.warn('[SFace] directEnrollFace detect warning:', sfErr.message);
-    }
-  }
+  const hasDesc = liveScan.descriptor(descriptor);
+  if (!employeeId || !hasDesc) throw new AppError('Please scan again.', 400);
+  const safePhoto = photoDataUrl;
+  const livenessVerified = true;
   const empRes = await db.query(`SELECT id, company_id, branch_id, first_name, last_name, created_by FROM employees WHERE id = $1 AND deleted_at IS NULL LIMIT 1`, [employeeId]);
   const emp = empRes.rows[0];
   if (!emp) throw new AppError('Employee not found.', 404);
 
+  checkScanScope(user, emp);
+  await liveScan.verify('enroll', proof, safePhoto);
   const encryptedDesc = hasDesc ? encryptDescriptor(descriptor) : null;
   const captures = [{
     angle: 'front',
@@ -1381,7 +1349,7 @@ exports.directEnrollFace = async (user, { employeeId, descriptor, photoDataUrl, 
 };
 
 // Supervisor / Admin scans a SPECIFIC employee's face directly from the employee list
-exports.supervisorScanVerifyEmployee = async (user, { employeeId, descriptor, photoDataUrl, livenessVerified = true, latitude, longitude, address, workAreaId }) => {
+exports.supervisorScanVerifyEmployee = async (user, { employeeId, photoDataUrl, proof, latitude, longitude, address, workAreaId }) => {
   await ensureFaceAndSessionSchema();
   if (!employeeId) throw new AppError('employeeId is required.', 400);
   const empRes = await db.query(`SELECT * FROM employees WHERE id = $1 AND deleted_at IS NULL LIMIT 1`, [employeeId]);
@@ -1393,92 +1361,19 @@ exports.supervisorScanVerifyEmployee = async (user, { employeeId, descriptor, ph
   const lngNum = longitude != null && Number.isFinite(Number(longitude)) ? Number(longitude) : null;
   const addrText = address || (latNum != null && lngNum != null ? `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}` : null);
 
-  let confidence = null;
-  let dist = null;
-  let sfaceOk = false;
-
-  if (sface.isConfigured() && safePhoto) {
-    try {
-      const sf = await sface.verifyEmployeeSelfie(db, emp.id, safePhoto);
-      if (sf.used) {
-        sfaceOk = true;
-        confidence = sf.confidence;
-        dist = sf.distance;
-        if (!sf.matched) {
-          const reason = `Face mismatch for ${emp.first_name} (${confidence}% similarity). Please retry in good light.`;
-          await logFaceAttempt({
-            companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-            attemptType: 'supervisor_scan', status: 'mismatch', matchConfidence: confidence, distance: dist,
-            livenessVerified: Boolean(livenessVerified), photoData: safePhoto, latitude: latNum, longitude: lngNum,
-            address: addrText, reason, markedBy: user.id
-          });
-          throw new AppError(reason, 400);
-        }
-      }
-    } catch (sfErr) {
-      if (sfErr instanceof AppError) throw sfErr;
-      if (sfErr.status === 422) {
-        const reason = sfErr.message || 'No clear face detected during supervisor scan.';
-        await logFaceAttempt({
-          companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-          attemptType: 'supervisor_scan', status: 'no_face', livenessVerified: Boolean(livenessVerified),
-          photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText, reason, markedBy: user.id
-        });
-        throw new AppError(reason, 400);
-      }
-      console.warn('[SFace] supervisorScan warning, falling back to descriptor:', sfErr.message);
-    }
+  checkScanScope(user, emp);
+  if (emp.approval_status !== 'approved' || emp.status !== 'active') throw new AppError('Employee approval required.', 403);
+  const livenessVerified = true;
+  let result;
+  try {
+    result = await liveScan.field(db, emp.id, 'supervisor', proof, safePhoto);
+  } catch (error) {
+    await logFaceAttempt({ companyId: emp.company_id, employeeId: emp.id, supervisorUserId: user.id,
+      attemptType: 'supervisor_scan', status: 'blocked', livenessVerified: false, reason: error.message });
+    throw error;
   }
-
-  if (!sfaceOk) {
-    if (!Array.isArray(descriptor) || descriptor.length !== 128) {
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-        attemptType: 'supervisor_scan', status: 'no_face', livenessVerified: Boolean(livenessVerified),
-        photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText,
-        reason: 'No valid face detected during supervisor scan', markedBy: user.id
-      });
-      throw new AppError('No face detected. Please hold the employee face straight in front of the camera and blink.', 400);
-    }
-
-    let stored = emp.face_descriptor;
-    if (typeof stored === 'string') {
-      try { stored = JSON.parse(stored); } catch { stored = null; }
-    }
-    if (!Array.isArray(stored) || stored.length !== 128) {
-      const reqRes = await db.query(
-        `SELECT descriptor FROM face_enrollment_requests WHERE employee_id = $1 AND status = 'approved' AND descriptor IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1`,
-        [emp.id]
-      );
-      if (reqRes.rows[0]?.descriptor) {
-        stored = decryptDescriptor(reqRes.rows[0].descriptor);
-      }
-    }
-
-    if (!Array.isArray(stored) || stored.length !== 128) {
-      const reason = `${emp.first_name} चा चेहरा अजून registered नाही. Click "Register Face" first!`;
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-        attemptType: 'supervisor_scan', status: 'not_enrolled', livenessVerified: Boolean(livenessVerified),
-        photoData: safePhoto, latitude: latNum, longitude: lngNum, address: addrText, reason, markedBy: user.id
-      });
-      throw new AppError(reason, 400);
-    }
-
-    dist = euclideanDistance(descriptor, stored);
-    confidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
-    if (dist > 0.52) {
-      const reason = `Face mismatch for ${emp.first_name} (${confidence}% match). Please retry in good light.`;
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
-        attemptType: 'supervisor_scan', status: 'mismatch', matchConfidence: confidence, distance: Number(dist.toFixed(4)),
-        livenessVerified: Boolean(livenessVerified), photoData: safePhoto, latitude: latNum, longitude: lngNum,
-        address: addrText, reason, markedBy: user.id
-      });
-      throw new AppError(reason, 400);
-    }
-  }
-
+  await fieldAttendanceLocation(emp, latNum, lngNum);
+  const { confidence, distance: dist } = result;
   const today = getTodayIST();
   const nowTime = moment().tz(TZ).format('HH:mm:ss');
 
@@ -1496,10 +1391,12 @@ exports.supervisorScanVerifyEmployee = async (user, { employeeId, descriptor, ph
            check_in_address = COALESCE(EXCLUDED.check_in_address, attendance.check_in_address),
            marked_by = EXCLUDED.marked_by,
            updated_at = NOW()
+     WHERE attendance.check_in IS NULL AND attendance.check_out IS NULL
      RETURNING *`,
     [employeeId, emp.branch_id, today, nowTime, safePhoto, latNum, lngNum, addrText, user.id]
   );
 
+  if (!attRes.rows.length) throw new AppError('Attendance already marked today.', 409);
   await logFaceAttempt({
     companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
     attemptType: 'supervisor_scan', status: 'success', matchConfidence: confidence, distance: Number(dist.toFixed(4)),
@@ -1588,8 +1485,9 @@ exports.reviewFaceEnrollment = async (user, id, { decision, reason }) => {
   if (decision !== 'approved' && !reason) {
     throw new AppError('Please provide a reason when requesting new captures or rejecting.', 400);
   }
-  const check = await db.query(`SELECT f.*, e.user_id AS emp_user_id FROM face_enrollment_requests f JOIN employees e ON f.employee_id = e.id WHERE f.id = $1`, [id]);
+  const check = await db.query(`SELECT f.*, e.user_id AS emp_user_id, e.branch_id FROM face_enrollment_requests f JOIN employees e ON f.employee_id = e.id WHERE f.id = $1`, [id]);
   if (!check.rows[0]) throw new AppError('Face enrollment request not found.', 404);
+  checkScanScope(user, check.rows[0]);
   if (check.rows[0].emp_user_id === user.id) {
     throw new AppError('You cannot approve your own face enrollment request.', 403);
   }
@@ -1686,7 +1584,7 @@ exports.getMyTeam = async (user, { date } = {}) => {
 
 // Team-scoped 1:Many face match (PDF Page 5: searches ONLY supervisor's assigned team!)
 exports.supervisorScanMatch = async (user, { descriptor }) => {
-  if (!Array.isArray(descriptor) || descriptor.length !== 128) {
+  if (!liveScan.descriptor(descriptor)) {
     throw new AppError('A valid 128D live face descriptor is required for matching.', 400);
   }
   const team = await exports.getMyTeam(user);
@@ -1726,7 +1624,7 @@ exports.supervisorScanMatch = async (user, { descriptor }) => {
     }
   }
 
-  const THRESHOLD = 0.60;
+  const THRESHOLD = liveScan.MAX_DISTANCE;
   const ambiguous = best && secondBestDist < THRESHOLD && (secondBestDist - best.distance) < 0.05;
   if (!best || best.distance > THRESHOLD) {
     return { match: null, ambiguous: false, candidatesChecked: rows.length, message: 'No confident match found within your assigned team.' };
@@ -1741,58 +1639,8 @@ exports.supervisorScanMatch = async (user, { descriptor }) => {
   };
 };
 
-exports.supervisorScanConfirm = async (user, { employeeId, matchConfidence = 96.5, livenessVerified = true, workAreaId }) => {
-  if (!employeeId) throw new AppError('employeeId is required.', 400);
-  if (!livenessVerified) throw new AppError('Live face head-movement check is required before confirming attendance.', 400);
-
-  const today = getTodayIST();
-  const nowTime = moment().tz(TZ).format('HH:mm:ss');
-
-  // Verify employee belongs to company / assigned team
-  const empRes = await db.query(`SELECT * FROM employees WHERE id = $1 AND deleted_at IS NULL`, [employeeId]);
-  const emp = empRes.rows[0];
-  if (!emp) throw new AppError('Employee not found.', 404);
-
-  // Prevent duplicate check-in!
-  const dup = await db.query(
-    `SELECT id, check_in FROM attendance WHERE employee_id = $1 AND date = $2::date AND deleted_at IS NULL LIMIT 1`,
-    [employeeId, today]
-  );
-  if (dup.rows[0] && dup.rows[0].check_in) {
-    throw new AppError(`Duplicate check-in blocked: ${emp.first_name} already checked in at ${dup.rows[0].check_in}.`, 409);
-  }
-
-  // Record attendance with supervisor_scan tag
-  const attRes = await db.query(
-    `INSERT INTO attendance (employee_id, branch_id, date, status, check_in, punch_method, verification_source, marked_by, created_by)
-     VALUES ($1, $2, $3::date, 'present', $4::time, 'supervisor_scan', 'supervisor_scan', $5, $5)
-     ON CONFLICT (employee_id, date) DO UPDATE
-       SET check_in = COALESCE(attendance.check_in, EXCLUDED.check_in),
-           status = 'present',
-           punch_method = 'supervisor_scan',
-           verification_source = 'supervisor_scan',
-           marked_by = EXCLUDED.marked_by,
-           updated_at = NOW()
-     RETURNING *`,
-    [employeeId, emp.branch_id, today, nowTime, user.id]
-  );
-  const att = attRes.rows[0];
-
-  // Create Present / Tracking pending handoff receipt for the employee's phone!
-  const handoffRes = await db.query(
-    `INSERT INTO attendance_handoffs
-      (company_id, employee_id, supervisor_user_id, work_date, work_area_id, attendance_id, match_confidence, liveness_verified, confirmed_at, status)
-     VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,NOW(),'tracking_pending')
-     RETURNING *`,
-    [emp.company_id, employeeId, user.id, today, workAreaId || null, att.id, matchConfidence, Boolean(livenessVerified)]
-  );
-
-  return {
-    message: `Attendance confirmed at ${nowTime.slice(0, 5)} as Present / Tracking pending. Worker can now tap Start Tracking on their own phone without a second face scan.`,
-    attendance: att,
-    handoff: handoffRes.rows[0],
-  };
-};
+// Legacy confirm requests must provide the same live evidence as a direct scan.
+exports.supervisorScanConfirm = exports.supervisorScanVerifyEmployee;
 
 exports.getMyPendingHandoff = async (user) => {
   if (!user.employee_id) return null;

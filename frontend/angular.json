@@ -25,12 +25,16 @@
             "tsConfig": "tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "assets": [
+              { "glob": "vision_*", "input": "node_modules/@mediapipe/tasks-vision/wasm", "output": "face-assets/wasm" },
+              { "glob": "face-api.js", "input": "node_modules/@vladmandic/face-api/dist", "output": "face-assets" },
+              { "glob": "{tiny_face_detector,face_landmark_68,face_recognition}_model*", "input": "node_modules/@vladmandic/face-api/model", "output": "face-assets/models" },
               {
                 "glob": "**/*",
                 "input": "public"
               }
             ],
             "styles": [
+              "node_modules/material-icons/iconfont/filled.css",
               "node_modules/leaflet/dist/leaflet.css",
               "src/styles.scss"
             ]

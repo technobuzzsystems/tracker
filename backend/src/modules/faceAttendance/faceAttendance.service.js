@@ -2,10 +2,10 @@ const db = require('../../config/database');
 const AppError = require('../../utils/AppError');
 const moment = require('moment-timezone');
 const { isSuperAdmin, isCompanyAdmin, isBranchAdmin, normalizeRole } = require('../../utils/roleUtils');
-const sface = require('./sface.service');
+const liveScan = require('./liveScan');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
-const FACE_MATCH_THRESHOLD = 0.68; // 128D face-api Euclidean distance threshold (tolerant to dusty workplace / <50% score)
+const { descriptor: parseDescriptor, MAX_DISTANCE: FACE_MATCH_THRESHOLD } = liveScan;
 
 function getCurrentDateAndTime(bodyOrQuery = {}) {
   const m = moment().tz(TZ);
@@ -18,13 +18,6 @@ function getCurrentDateAndTime(bodyOrQuery = {}) {
     ? clientTime
     : m.format('HH:mm:ss');
   return { today, now };
-}
-
-function parseDescriptor(raw) {
-  if (!raw) return null;
-  const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (!Array.isArray(arr) || arr.length < 64) return null;
-  return arr.map(Number);
 }
 
 function euclideanDistance(d1, d2) {
@@ -77,11 +70,10 @@ async function ensureEmployeeForUser(user) {
   return ins.rows[0].id;
 }
 
-async function verifyLocationAgainstGeofence(companyId, branchId, latitude, longitude, accuracy, allowOutside = false) {
+async function verifyLocationAgainstGeofence(companyId, branchId, latitude, longitude) {
   const lat = Number(latitude);
   const lng = Number(longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
-    if (allowOutside) return { distanceM: 0, geofence: null };
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) {
     throw new AppError('Valid GPS Geolocation (latitude & longitude) is required to mark attendance.', 400);
   }
 
@@ -111,16 +103,16 @@ async function verifyLocationAgainstGeofence(companyId, branchId, latitude, long
 
   for (const fence of fences) {
     const dist = haversineDistanceMeters(lat, lng, Number(fence.latitude), Number(fence.longitude));
+    if (dist <= Number(fence.radius_m)) return { distanceM: Number(dist.toFixed(2)), geofence: fence };
     if (dist < minDistance) {
       minDistance = dist;
       bestFence = fence;
     }
   }
 
-  const allowedRadius = Number(bestFence.radius_m) || 500;
-  // Laptops without hardware GPS rely on Wi-Fi/cell towers which often drift by 500m-1500m
-  const accuracyBuffer = Math.max(Number(accuracy) || 0, 1500);
-  if (!allowOutside && minDistance > allowedRadius + accuracyBuffer) {
+  const allowedRadius = Number(bestFence?.radius_m);
+  if (!(allowedRadius > 0) || !Number.isFinite(minDistance)) throw new AppError('Ask your supervisor to check the work location.', 403);
+  if (minDistance > allowedRadius) {
     throw new AppError(
       `Location outside allowed geofence "${bestFence.name}". Distance: ${Math.round(minDistance)}m (Allowed: ${allowedRadius}m).`,
       403
@@ -181,152 +173,36 @@ exports.enrolSelfFace = async (user, data) => {
   }
 
   const photo = data.photoData || data.photoDataUrl || null;
+  await liveScan.verify('enroll', data.proof, photo);
   const { rows } = await db.query(
     `INSERT INTO employee_face_templates (employee_id, company_id, branch_id, descriptor, photo_data, status, enrolled_by, consent_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, 'approved', $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-     ON CONFLICT (employee_id) DO UPDATE SET
-       descriptor = EXCLUDED.descriptor,
-       photo_data = COALESCE(EXCLUDED.photo_data, employee_face_templates.photo_data),
-       status = 'approved',
-       enrolled_by = EXCLUDED.enrolled_by,
-       updated_at = CURRENT_TIMESTAMP
+     ON CONFLICT (employee_id) DO NOTHING
      RETURNING id, employee_id, photo_data, status, updated_at`,
     [employeeId, user.company_id, user.branch_id, JSON.stringify(descriptor), photo, user.id]
   );
 
+  if (!rows[0]) throw new AppError('Already enrolled. Ask your supervisor to reset your face.', 409);
   return rows[0];
 };
 
 exports.essFaceGeoPunch = async (user, data) => {
-  let targetEmployeeId = await ensureEmployeeForUser(user);
-  const role = normalizeRole(user.role);
-  const rawType = (data.type || data.action || 'in').toString().toLowerCase();
-  const type = rawType === 'out' ? 'out' : 'in';
+  const targetEmployeeId = await ensureEmployeeForUser(user);
+  const type = String(data.type || data.action || 'in').toLowerCase();
+  if (!['in', 'out'].includes(type)) throw new AppError('Choose In or Out.', 400);
   const { latitude, longitude, accuracy } = data;
-  const photoData = data.photoData || data.photoDataUrl || null;
-  const descriptor = parseDescriptor(data.descriptor);
-
-  if (!descriptor) {
-    throw new AppError('Face scan is compulsory. Please look at the camera and scan your face.', 400);
-  }
-
-  // 1. Verify Geolocation & Geofence
-  const { distanceM } = await verifyLocationAgainstGeofence(
-    user.company_id,
-    user.branch_id,
-    latitude,
-    longitude,
-    accuracy
-  );
-
-  // 2. Verify Face against enrolled template (or match any enrolled branch employee if Admin/HR is testing!)
-  const faceRes = await db.query(
-    `SELECT ft.*, e.employee_code, e.first_name, e.last_name, e.company_id AS emp_company_id, e.branch_id AS emp_branch_id
-     FROM employee_face_templates ft
-     JOIN employees e ON ft.employee_id = e.id
-     WHERE ft.employee_id = $1`,
-    [targetEmployeeId]
-  );
-
-  let faceScore = 0;
-  let matchedEmpLabel = null;
-  let targetCompanyId = user.company_id;
-  let targetBranchId = user.branch_id;
-
-  const tryMatchBranchEmployee = async () => {
-    const params = [];
-    const conds = ['e.deleted_at IS NULL', "e.status = 'active'", "ft.status = 'approved'"];
-    if (isBranchAdmin(role) && user.branch_id) {
-      params.push(user.branch_id);
-      conds.push(`e.branch_id = $${params.length}`);
-    } else if (!isSuperAdmin(role) && user.company_id) {
-      params.push(user.company_id);
-      conds.push(`e.company_id = $${params.length}`);
-    }
-    const { rows: candidates } = await db.query(
-      `SELECT e.id, e.employee_code, e.first_name, e.last_name, e.company_id, e.branch_id, ft.descriptor, ft.id AS face_template_id
-       FROM employee_face_templates ft
-       JOIN employees e ON ft.employee_id = e.id
-       WHERE ${conds.join(' AND ')}`,
-      params
-    );
-    let best = null;
-    let minD = Infinity;
-    for (const c of candidates) {
-      const d = euclideanDistance(descriptor, parseDescriptor(c.descriptor));
-      if (d < minD) {
-        minD = d;
-        best = c;
-      }
-    }
-    if (best && minD <= FACE_MATCH_THRESHOLD) {
-      return { best, minD };
-    }
-    return null;
-  };
-
-  if (faceRes.rows.length === 0) {
-    // Before auto-enrolling, check if the scanned face belongs to an already-enrolled employee in the branch!
-    const branchMatch = await tryMatchBranchEmployee();
-    if (branchMatch) {
-      targetEmployeeId = branchMatch.best.id;
-      targetCompanyId = branchMatch.best.company_id || user.company_id;
-      targetBranchId = branchMatch.best.branch_id || user.branch_id;
-      faceScore = Number(Math.max(0, 1 - branchMatch.minD).toFixed(4));
-      matchedEmpLabel = `${branchMatch.best.first_name} ${branchMatch.best.last_name} (${branchMatch.best.employee_code})`;
-    } else if (data.autoEnrolFirstTime) {
-      await exports.enrolSelfFace(user, { descriptor, photoData });
-      faceScore = 1;
-    } else {
-      throw new AppError('Your face is not registered yet. Please click "Register Face" first.', 400);
-    }
-  } else {
-    let sfaceMatchedHere = false;
-    if (sface.isConfigured() && photoData) {
-      try {
-        const sf = await sface.verifyEmployeeSelfie(db, targetEmployeeId, photoData);
-        if (sf.used) {
-          if (sf.matched) {
-            sfaceMatchedHere = true;
-            faceScore = Number(Math.max(0, sf.score).toFixed(4));
-            matchedEmpLabel = `${faceRes.rows[0].first_name} ${faceRes.rows[0].last_name} (${faceRes.rows[0].employee_code})`;
-          } else {
-            throw new AppError(`Face did not match (${sf.confidence}% similarity). Please center your full face and retry.`, 400);
-          }
-        }
-      } catch (sfErr) {
-        if (sfErr instanceof AppError) throw sfErr;
-        if (sfErr.status === 422) throw new AppError(sfErr.message || 'No clear face detected in selfie.', 400);
-        console.warn('[SFace] essFaceGeoPunch warning, falling back to descriptor:', sfErr.message);
-      }
-    }
-    if (!sfaceMatchedHere) {
-      const storedDescriptor = parseDescriptor(faceRes.rows[0].descriptor);
-      const dist = euclideanDistance(descriptor, storedDescriptor);
-      if (dist <= FACE_MATCH_THRESHOLD) {
-        faceScore = Number(Math.max(0, 1 - dist).toFixed(4));
-        matchedEmpLabel = `${faceRes.rows[0].first_name} ${faceRes.rows[0].last_name} (${faceRes.rows[0].employee_code})`;
-      } else {
-        // Scanned face did not match the logged-in user's own face.
-        // Check if an Admin/User is scanning another enrolled employee's face (e.g., Sudarshan Bangar EMP014)!
-        const branchMatch = await tryMatchBranchEmployee();
-        if (branchMatch) {
-          targetEmployeeId = branchMatch.best.id;
-          targetCompanyId = branchMatch.best.company_id || user.company_id;
-          targetBranchId = branchMatch.best.branch_id || user.branch_id;
-        faceScore = Number(Math.max(0, 1 - branchMatch.minD).toFixed(4));
-        matchedEmpLabel = `${branchMatch.best.first_name} ${branchMatch.best.last_name} (${branchMatch.best.employee_code})`;
-        } else {
-          throw new AppError(
-            `Face verification failed! Scanned face does not match your registered profile (score: ${(Math.max(0, 1 - dist) * 100).toFixed(0)}%).`,
-            403
-          );
-        }
-      }
-    }
-  }
-
-  const { today, now } = getCurrentDateAndTime(data);
+  const photoData = data.photoData || data.photoDataUrl;
+  const { distanceM } = await verifyLocationAgainstGeofence(user.company_id, user.branch_id, latitude, longitude);
+  const { rows: [template] } = await db.query(
+    `SELECT ft.photo_data, e.first_name, e.last_name, e.employee_code, e.company_id, e.branch_id
+     FROM employee_face_templates ft JOIN employees e ON ft.employee_id=e.id
+     WHERE ft.employee_id=$1 AND ft.status='approved' AND e.deleted_at IS NULL AND e.status='active'`, [targetEmployeeId]);
+  if (!template) throw new AppError('Register your face first.', 403);
+  const { score: faceScore } = await liveScan.verify('ess-' + type, data.proof, photoData, template.photo_data);
+  const matchedEmpLabel = [template.first_name, template.last_name, template.employee_code].filter(Boolean).join(' ');
+  const targetCompanyId = template.company_id;
+  const targetBranchId = template.branch_id;
+  const { today, now } = getCurrentDateAndTime();
 
   const { rows: existing } = await db.query(
     'SELECT * FROM attendance WHERE employee_id = $1 AND date = $2 AND deleted_at IS NULL',
@@ -411,7 +287,7 @@ exports.essFaceGeoPunch = async (user, data) => {
            check_out_lat = $5, check_out_lng = $6, check_out_accuracy = $7,
            check_out_distance_m = $8, check_out_photo = $9, check_out_face_score = $10,
            remarks = $11, updated_by = $12, updated_at = NOW()
-       WHERE id = $13
+       WHERE id = $13 AND check_out IS NULL
        RETURNING *`,
       [
         now, workHours, overtimeHours, newStatus,
@@ -419,6 +295,7 @@ exports.essFaceGeoPunch = async (user, data) => {
         photoData || null, faceScore, locText, user.id, record.id
       ]
     );
+    if (!rows.length) throw new AppError('Already checked out.', 409);
     return {
       action: 'punch_out',
       record: rows[0],
@@ -567,11 +444,12 @@ exports.enrolEmployeeFaceByAdmin = async (user, targetEmployeeId, data) => {
   if (isBranchAdmin(role) && user.branch_id && emp.branch_id !== user.branch_id) {
     throw new AppError('You can only register faces for employees in your own branch.', 403);
   }
-  if (isCompanyAdmin(role) && user.company_id && emp.company_id !== user.company_id) {
+  if (!isSuperAdmin(role) && (!user.company_id || emp.company_id !== user.company_id)) {
     throw new AppError('You can only register faces for employees in your own company.', 403);
   }
 
   const photo = data.photoData || data.photoDataUrl || null;
+  await liveScan.verify('enroll', data.proof, photo);
   const { rows } = await db.query(
     `INSERT INTO employee_face_templates (employee_id, company_id, branch_id, descriptor, photo_data, status, enrolled_by, consent_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, 'approved', $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
@@ -608,6 +486,9 @@ exports.deleteEmployeeFaceByAdmin = async (user, targetEmployeeId) => {
     throw new AppError('Forbidden: employee belongs to another branch.', 403);
   }
 
+  if (!isSuperAdmin(role) && (!user.company_id || emp.company_id !== user.company_id)) {
+    throw new AppError('Employee outside your company.', 403);
+  }
   await db.query('DELETE FROM employee_face_templates WHERE employee_id = $1', [targetEmployeeId]);
   return { employeeId: targetEmployeeId };
 };
@@ -628,21 +509,11 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
   const photoData = data.photoData || data.photoDataUrl || null;
   const punchMode = (data.punchMode || data.action || 'auto').toString().toLowerCase();
 
-  let distanceM = 0;
-  if (Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude)) && (Number(latitude) !== 0 || Number(longitude) !== 0)) {
-    const geoCheck = await verifyLocationAgainstGeofence(
-      user.company_id,
-      user.branch_id,
-      latitude,
-      longitude,
-      accuracy,
-      true
-    );
-    distanceM = geoCheck.distanceM;
-  }
+  const { distanceM } = await verifyLocationAgainstGeofence(user.company_id, user.branch_id, latitude, longitude);
 
   // Load enrolled face templates strictly scoped to the Admin's branch/company
   const params = [];
+  if (!isSuperAdmin(role) && !user.company_id) throw new AppError('Company required.', 403);
   const conds = ['e.deleted_at IS NULL', "e.status = 'active'", "ft.status = 'approved'"];
 
   if (isBranchAdmin(role) && user.branch_id) {
@@ -655,7 +526,7 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
 
   const { rows: candidates } = await db.query(
     `SELECT e.id, e.employee_code, e.first_name, e.last_name, e.company_id, e.branch_id,
-            d.name AS department_name, ft.id AS face_template_id, ft.descriptor, ft.photo_data
+            d.name AS department_name, ft.id AS face_template_id, ft.descriptor
      FROM employee_face_templates ft
      JOIN employees e ON ft.employee_id = e.id
      LEFT JOIN departments d ON e.department_id = d.id
@@ -687,9 +558,14 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
     throw new AppError('Face not recognized among registered branch employees. Please ensure good lighting or register this employee first.', 404);
   }
 
-  const faceScore = Number(Math.max(0, 1 - minDistance).toFixed(4));
+  if (secondBestDistance - minDistance < 0.05) throw new AppError('Match unclear. Scan again.', 409);
+  // Fetch a single photo after ranking instead of reading every employee image on each scan.
+  const { rows: [template] } = await db.query(
+    "SELECT photo_data FROM employee_face_templates WHERE id=$1 AND employee_id=$2 AND status='approved'",
+    [bestMatch.face_template_id, bestMatch.id]);
+  const { score: faceScore } = await liveScan.verify('kiosk', data.proof, photoData, template?.photo_data);
   const confidence = Math.round(faceScore * 100);
-  const { today, now } = getCurrentDateAndTime(data);
+  const { today, now } = getCurrentDateAndTime();
 
   const { rows: existingAtt } = await db.query(
     'SELECT * FROM attendance WHERE employee_id = $1 AND date = $2 AND deleted_at IS NULL',
@@ -708,7 +584,7 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
     department_name: bestMatch.department_name || 'General',
     departmentName: bestMatch.department_name || 'General',
     face_id_code: `FID-${String(bestMatch.face_template_id).substring(0, 8).toUpperCase()}`,
-    facePhoto: bestMatch.photo_data,
+    facePhoto: template.photo_data,
     faceScore,
     confidence,
     distanceM
@@ -781,9 +657,9 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
     };
   }
 
-  // STRICT RULE 3: In "Smart Auto" ('auto') mode, prevent accidental immediate bounce (< 5s),
+  // STRICT RULE 3: In "Smart Auto" ('auto') mode, prevent accidental immediate bounce (< 60s),
   // otherwise mark their single daily Punch Out!
-  if (punchMode === 'auto' && secondsSinceCheckIn < 5) {
+  if (punchMode === 'auto' && secondsSinceCheckIn < 60) {
     return {
       action: 'ALREADY_IN',
       alreadyMarked: true,
@@ -811,7 +687,7 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
          check_out_lat = $5, check_out_lng = $6, check_out_accuracy = $7,
          check_out_distance_m = $8, check_out_photo = $9, check_out_face_score = $10,
          remarks = COALESCE($11, remarks), marked_by = $12, updated_by = $12, updated_at = NOW()
-     WHERE id = $13
+     WHERE id = $13 AND check_out IS NULL
      RETURNING *`,
     [
       now, workHours, overtimeHours, newStatus,
@@ -820,6 +696,7 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
     ]
   );
 
+  if (!updated.length) throw new AppError('Already checked out.', 409);
   return {
     action: 'OUT',
     alreadyMarked: false,
@@ -837,7 +714,6 @@ exports.kioskIdentifyAndPunch = async (user, data) => {
 exports.adminBulkFacePunch = async (user, data) => {
   const role = normalizeRole(user.role);
   const {
-    adminDescriptor: rawAdminDesc,
     employeeIds,
     status = 'present',
     latitude,
@@ -852,42 +728,18 @@ exports.adminBulkFacePunch = async (user, data) => {
     throw new AppError('Please select at least one employee to mark bulk attendance.', 400);
   }
 
-  const adminDescriptor = parseDescriptor(rawAdminDesc);
-  if (!adminDescriptor) {
-    throw new AppError('Admin face scan is required before marking bulk attendance.', 400);
-  }
-
   // 1. Verify Admin's Geolocation against Branch Geofence
   const { distanceM } = await verifyLocationAgainstGeofence(
     user.company_id,
     user.branch_id,
     latitude,
-    longitude,
-    accuracy
+    longitude
   );
 
-  // 2. Verify Admin's Face (or auto-enrol Admin's face on first scan)
   const adminEmpId = await ensureEmployeeForUser(user);
-  const adminFaceRes = await db.query(
-    'SELECT * FROM employee_face_templates WHERE employee_id = $1',
-    [adminEmpId]
-  );
-
-  let adminFaceScore = 1;
-  if (adminFaceRes.rows.length === 0) {
-    // Auto-register the Admin's face on first bulk verification
-    await exports.enrolSelfFace(user, { descriptor: adminDescriptor, photoData: adminPhotoData });
-  } else {
-    const storedAdminDesc = parseDescriptor(adminFaceRes.rows[0].descriptor);
-    const dist = euclideanDistance(adminDescriptor, storedAdminDesc);
-    if (dist > FACE_MATCH_THRESHOLD) {
-      throw new AppError(
-        `Admin face verification failed! Your scanned face did not match your registered Admin profile.`,
-        403
-      );
-    }
-    adminFaceScore = Number(Math.max(0, 1 - dist).toFixed(4));
-  }
+  const { rows: [admin] } = await db.query(
+    "SELECT photo_data FROM employee_face_templates WHERE employee_id=$1 AND status='approved'", [adminEmpId]);
+  const { score: adminFaceScore } = await liveScan.verify('bulk', data.proof, adminPhotoData, admin?.photo_data);
 
   // 3. Validate all selected employees belong to the Admin's branch/company
   const placeholders = employeeIds.map((_, i) => `$${i + 1}`).join(', ');
@@ -909,7 +761,7 @@ exports.adminBulkFacePunch = async (user, data) => {
         403
       );
     }
-    if (isCompanyAdmin(role) && user.company_id && emp.company_id !== user.company_id) {
+    if (!isSuperAdmin(role) && (!user.company_id || emp.company_id !== user.company_id)) {
       throw new AppError(
         `Unauthorized: Employee ${emp.employee_code} does not belong to your company.`,
         403
@@ -917,7 +769,7 @@ exports.adminBulkFacePunch = async (user, data) => {
     }
   }
 
-  const { today, now } = getCurrentDateAndTime(data);
+  const { today, now } = getCurrentDateAndTime();
   const locText = data.address
     ? `📍 ${data.address}`
     : (latitude && longitude ? `📍 ${Number(latitude).toFixed(5)}, ${Number(longitude).toFixed(5)}` : '📍 Admin Bulk Verified');
@@ -951,6 +803,7 @@ exports.adminBulkFacePunch = async (user, data) => {
              updated_by = EXCLUDED.updated_by,
              updated_at = CURRENT_TIMESTAMP,
              deleted_at = NULL
+           WHERE attendance.check_in IS NULL AND attendance.check_out IS NULL
            RETURNING id, employee_id, date, status, check_in, check_out`,
           [
             emp.id, emp.company_id, emp.branch_id, today, status, now,
@@ -958,14 +811,15 @@ exports.adminBulkFacePunch = async (user, data) => {
             adminPhotoData || null, adminFaceScore, locText, user.id
           ]
         );
-        markedEmployees.push({ ...emp, attendance: rows[0] });
+        if (rows.length) markedEmployees.push({ ...emp, attendance: rows[0] });
       } else {
         // Bulk Punch Out
         const existingRes = await client.query(
           'SELECT * FROM attendance WHERE employee_id = $1 AND date = $2 AND deleted_at IS NULL',
           [emp.id, today]
         );
-        const checkInTime = existingRes.rows[0]?.check_in || '09:00:00';
+        if (!existingRes.rows[0]?.check_in || existingRes.rows[0].check_out) continue;
+        const checkInTime = existingRes.rows[0].check_in;
         const checkInMoment = moment.tz(`${today} ${checkInTime}`, 'YYYY-MM-DD HH:mm:ss', TZ);
         const checkOutMoment = moment.tz(`${today} ${now}`, 'YYYY-MM-DD HH:mm:ss', TZ);
         const workHours = Math.max(0.01, moment.duration(checkOutMoment.diff(checkInMoment)).asHours()).toFixed(2);
@@ -1003,6 +857,7 @@ exports.adminBulkFacePunch = async (user, data) => {
              updated_by = EXCLUDED.updated_by,
              updated_at = CURRENT_TIMESTAMP,
              deleted_at = NULL
+           WHERE attendance.check_out IS NULL
            RETURNING id, employee_id, date, status, check_in, check_out, work_hours`,
           [
             emp.id, emp.company_id, emp.branch_id, today, outStatus, checkInTime, now,
@@ -1011,7 +866,7 @@ exports.adminBulkFacePunch = async (user, data) => {
             adminPhotoData || null, adminFaceScore, locText, user.id
           ]
         );
-        markedEmployees.push({ ...emp, attendance: rows[0] });
+        if (rows.length) markedEmployees.push({ ...emp, attendance: rows[0] });
       }
     }
 
@@ -1097,12 +952,7 @@ exports.deleteGeofence = async (user, id) => {
   return { id };
 };
 
-/**
- * Multi-Face Group Photo Identification & Attendance Punch:
- * Accepts an array of detected faces (each with its 128D descriptor and optional cropped face photo),
- * matches each detected face uniquely against enrolled employees in the Branch/Company,
- * and marks their individual attendance (Punch In or Punch Out) with GPS location & timestamp!
- */
+// Suggestions only. A still image cannot establish liveness.
 exports.groupPhotoIdentifyAndPunch = async (user, data) => {
   const role = normalizeRole(user.role);
   const rawFaces = Array.isArray(data.faces) ? data.faces : [];
@@ -1110,25 +960,12 @@ exports.groupPhotoIdentifyAndPunch = async (user, data) => {
     throw new AppError('No faces detected in the group photo. Please capture or upload a clear group photo.', 400);
   }
 
-  const { latitude, longitude, accuracy } = data;
-  const punchMode = (data.punchMode || data.action || 'auto').toString().toLowerCase();
-  const groupPhotoData = data.groupPhotoDataUrl || data.photoDataUrl || null;
-
-  let distanceM = 0;
-  if (Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude)) && (Number(latitude) !== 0 || Number(longitude) !== 0)) {
-    const geoCheck = await verifyLocationAgainstGeofence(
-      user.company_id,
-      user.branch_id,
-      latitude,
-      longitude,
-      accuracy,
-      true
-    );
-    distanceM = geoCheck.distanceM;
-  }
+  // Still photos can suggest a roster, never prove live attendance.
+  if (rawFaces.length > 50) throw new AppError('Use a smaller group photo.', 400);
 
   // Load enrolled face templates scoped to the Admin's branch/company
   const params = [];
+  if (!isSuperAdmin(role) && !user.company_id) throw new AppError('Company required.', 403);
   const conds = ['e.deleted_at IS NULL', "e.status = 'active'", "ft.status = 'approved'"];
 
   if (isBranchAdmin(role) && user.branch_id) {
@@ -1141,7 +978,7 @@ exports.groupPhotoIdentifyAndPunch = async (user, data) => {
 
   const { rows: candidates } = await db.query(
     `SELECT e.id, e.employee_code, e.first_name, e.last_name, e.company_id, e.branch_id,
-            d.name AS department_name, ft.id AS face_template_id, ft.descriptor, ft.photo_data
+            d.name AS department_name, ft.id AS face_template_id, ft.descriptor
      FROM employee_face_templates ft
      JOIN employees e ON ft.employee_id = e.id
      LEFT JOIN departments d ON e.department_id = d.id
@@ -1159,9 +996,7 @@ exports.groupPhotoIdentifyAndPunch = async (user, data) => {
   })).filter((c) => !!c.parsedDesc);
 
   // Compute all pairwise distances between detected faces and enrolled candidates
-  // Use a stricter threshold (0.50 = at least 50% similarity) for group photos so an unenrolled stranger
-  // is never falsely matched to an enrolled employee at 42%!
-  const GROUP_FACE_MATCH_THRESHOLD = 0.50;
+  const GROUP_FACE_MATCH_THRESHOLD = FACE_MATCH_THRESHOLD;
   const pairs = [];
   rawFaces.forEach((faceObj, faceIndex) => {
     const desc = parseDescriptor(faceObj.descriptor || faceObj);
@@ -1189,233 +1024,15 @@ exports.groupPhotoIdentifyAndPunch = async (user, data) => {
     faceMatches.set(p.faceIndex, { cand: p.cand, dist: p.dist });
   }
 
-  const { today, now } = getCurrentDateAndTime(data);
-  const locText = data.address
-    ? `📍 ${data.address} (Group Scan)`
-    : (latitude && longitude ? `📍 ${Number(latitude).toFixed(5)}, ${Number(longitude).toFixed(5)} (Group Scan)` : '📍 Group Photo Face Verified');
-
-  const results = [];
-  let markedInCount = 0;
-  let markedOutCount = 0;
-  let alreadyMarkedCount = 0;
-  let unrecognizedCount = 0;
-
-  for (let i = 0; i < rawFaces.length; i++) {
-    const faceObj = rawFaces[i];
-    const facePhoto = faceObj.photoDataUrl || groupPhotoData || null;
-    const box = faceObj.box || null;
-    const match = faceMatches.get(i);
-
-    if (!match) {
-      unrecognizedCount++;
-      results.push({
-        faceIndex: i,
-        matched: false,
-        action: 'UNRECOGNIZED',
-        confidence: 0,
-        box,
-        photoDataUrl: facePhoto,
-        message: 'Unrecognized Face (Not enrolled)'
-      });
-      continue;
-    }
-
-    const bestMatch = match.cand;
-    const faceScore = Number(Math.max(0, 1 - match.dist).toFixed(4));
-    const confidence = Math.round(faceScore * 100);
-    const fullName = `${bestMatch.first_name} ${bestMatch.last_name}`.trim();
-    const faceIdCode = `FID-${String(bestMatch.face_template_id).substring(0, 8).toUpperCase()}`;
-
-    const { rows: existingAtt } = await db.query(
-      'SELECT * FROM attendance WHERE employee_id = $1 AND date = $2 AND deleted_at IS NULL',
-      [bestMatch.id, today]
-    );
-
-    if (existingAtt.length === 0) {
-      if (punchMode === 'out') {
-        alreadyMarkedCount++;
-        results.push({
-          faceIndex: i,
-          matched: true,
-          employeeId: bestMatch.id,
-          employeeCode: bestMatch.employee_code,
-          employeeName: fullName,
-          department: bestMatch.department_name || 'General',
-          faceIdCode,
-          action: 'NOT_IN_YET',
-          alreadyMarked: true,
-          confidence,
-          box,
-          photoDataUrl: facePhoto,
-          message: `Not punched in today yet`
-        });
-        continue;
-      }
-
-      const { rows: inserted } = await db.query(
-        `INSERT INTO attendance (
-           employee_id, company_id, branch_id, date, status, check_in, is_reviewed,
-           check_in_lat, check_in_lng, check_in_accuracy, check_in_distance_m,
-           check_in_photo, check_in_face_score, punch_method, remarks, marked_by, created_by, updated_by
-         )
-         VALUES ($1, $2, $3, $4, 'present', $5, true, $6, $7, $8, $9, $10, $11, 'group_face_scan', $12, $13, $13, $13)
-         RETURNING *`,
-        [
-          bestMatch.id, bestMatch.company_id, bestMatch.branch_id, today, now,
-          latitude || null, longitude || null, accuracy || null, distanceM,
-          facePhoto, faceScore, locText, user.id
-        ]
-      );
-
-      markedInCount++;
-      results.push({
-        faceIndex: i,
-        matched: true,
-        employeeId: bestMatch.id,
-        employeeCode: bestMatch.employee_code,
-        employeeName: fullName,
-        department: bestMatch.department_name || 'General',
-        faceIdCode,
-        action: 'IN',
-        alreadyMarked: false,
-        confidence,
-        time: now,
-        box,
-        photoDataUrl: facePhoto,
-        record: inserted[0],
-        message: `Punched IN at ${now}`
-      });
-      continue;
-    }
-
-    const record = existingAtt[0];
-    if (record.check_out) {
-      alreadyMarkedCount++;
-      results.push({
-        faceIndex: i,
-        matched: true,
-        employeeId: bestMatch.id,
-        employeeCode: bestMatch.employee_code,
-        employeeName: fullName,
-        department: bestMatch.department_name || 'General',
-        faceIdCode,
-        action: 'DONE',
-        alreadyMarked: true,
-        confidence,
-        time: record.check_out,
-        box,
-        photoDataUrl: facePhoto,
-        record,
-        message: `Already IN (${record.check_in}) & OUT (${record.check_out})`
-      });
-      continue;
-    }
-
-    if (punchMode === 'in') {
-      alreadyMarkedCount++;
-      results.push({
-        faceIndex: i,
-        matched: true,
-        employeeId: bestMatch.id,
-        employeeCode: bestMatch.employee_code,
-        employeeName: fullName,
-        department: bestMatch.department_name || 'General',
-        faceIdCode,
-        action: 'ALREADY_IN',
-        alreadyMarked: true,
-        confidence,
-        time: record.check_in,
-        box,
-        photoDataUrl: facePhoto,
-        record,
-        message: `Already Punched IN at ${record.check_in}`
-      });
-      continue;
-    }
-
-    // Punch OUT
-    const checkInMoment = moment.tz(`${today} ${record.check_in}`, 'YYYY-MM-DD HH:mm:ss', TZ);
-    const nowMoment = moment.tz(`${today} ${now}`, 'YYYY-MM-DD HH:mm:ss', TZ);
-    const secondsSinceCheckIn = moment.duration(nowMoment.diff(checkInMoment)).asSeconds();
-
-    if (punchMode === 'auto' && secondsSinceCheckIn < 60) {
-      alreadyMarkedCount++;
-      results.push({
-        faceIndex: i,
-        matched: true,
-        employeeId: bestMatch.id,
-        employeeCode: bestMatch.employee_code,
-        employeeName: fullName,
-        department: bestMatch.department_name || 'General',
-        faceIdCode,
-        action: 'ALREADY_IN',
-        alreadyMarked: true,
-        confidence,
-        time: record.check_in,
-        box,
-        photoDataUrl: facePhoto,
-        record,
-        message: `Just Punched IN at ${record.check_in}`
-      });
-      continue;
-    }
-
-    const workHours = Math.max(0.01, secondsSinceCheckIn / 3600).toFixed(2);
-    const hoursNum = Number(workHours);
-    let newStatus = 'present';
-    if (hoursNum < 4) {
-      newStatus = 'absent';
-    } else if (hoursNum < 7.5) {
-      newStatus = 'half_day';
-    }
-    const overtimeHours = hoursNum > 8 ? (hoursNum - 8).toFixed(2) : 0;
-
-    const { rows: updated } = await db.query(
-      `UPDATE attendance
-       SET check_out = $1, work_hours = $2, overtime_hours = $3, status = $4,
-           check_out_lat = $5, check_out_lng = $6, check_out_accuracy = $7,
-           check_out_distance_m = $8, check_out_photo = $9, check_out_face_score = $10,
-           remarks = COALESCE($11, remarks), marked_by = $12, updated_by = $12, updated_at = NOW()
-       WHERE id = $13
-       RETURNING *`,
-      [
-        now, workHours, overtimeHours, newStatus,
-        latitude || null, longitude || null, accuracy || null, distanceM,
-        facePhoto, faceScore, locText, user.id, record.id
-      ]
-    );
-
-    markedOutCount++;
-    results.push({
-      faceIndex: i,
-      matched: true,
-      employeeId: bestMatch.id,
-      employeeCode: bestMatch.employee_code,
-      employeeName: fullName,
-      department: bestMatch.department_name || 'General',
-      faceIdCode,
-      action: 'OUT',
-      alreadyMarked: false,
-      confidence,
-      time: now,
-      box,
-      photoDataUrl: facePhoto,
-      record: updated[0],
-      message: `Punched OUT at ${now} (${workHours}h)`
-    });
-  }
-
-  const totalMatched = markedInCount + markedOutCount + alreadyMarkedCount;
-  return {
-    totalDetected: rawFaces.length,
-    totalMatched,
-    markedInCount,
-    markedOutCount,
-    alreadyMarkedCount,
-    unrecognizedCount,
-    date: today,
-    time: now,
-    results,
-    message: `Group Scan Complete: ${rawFaces.length} faces detected • ${markedInCount} Punched IN • ${markedOutCount} Punched OUT${alreadyMarkedCount ? ` • ${alreadyMarkedCount} Already Marked` : ''}${unrecognizedCount ? ` • ${unrecognizedCount} Unrecognized` : ''}`
-  };
+  const results = rawFaces.map((face, faceIndex) => {
+    const match = faceMatches.get(faceIndex);
+    const base = { faceIndex, box: face.box, photoDataUrl: face.photoDataUrl, action: 'REVIEW' };
+    if (!match) return { ...base, matched: false, message: 'No match' };
+    const emp = match.cand;
+    return { ...base, matched: true, employeeId: emp.id, employeeCode: emp.employee_code,
+      fullName: [emp.first_name, emp.last_name].join(' '), confidence: Math.round((1 - match.dist) * 100),
+      message: 'Review before admin attendance' };
+  });
+  return { results, totalDetected: results.length, totalMatched: faceMatches.size, markedInCount: 0, markedOutCount: 0,
+    message: 'Preview only. Use a live scan or verified admin attendance to mark the shift.' };
 };

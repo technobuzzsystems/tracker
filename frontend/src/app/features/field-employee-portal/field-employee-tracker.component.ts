@@ -1,3 +1,6 @@
+import { addRouteTiles, drawRoute, routeColor } from '../attendance/pages/work-area-tracking/route-map';
+import { LiveCamera } from '../../core/services/live-camera.component';
+import { firstValueFrom } from 'rxjs';
 import {
   Component,
   OnInit,
@@ -82,7 +85,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
       </header>
 
       <main class="ft-main">
-        <app-field-workflow-panel #workflowPanel (breakChanged)="onBreakChanged($event)"></app-field-workflow-panel>
+
         @if (isLoading()) {
           <div class="ft-loading">
             <mat-spinner diameter="36"></mat-spinner>
@@ -103,20 +106,11 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                 </button>
               </div>
             }
-            @if (empProfile() && empProfile()?.hasRegisteredFace === false) {
-              <div style="margin-bottom:12px;background:#fef3c7;border:1.5px solid #f59e0b;border-radius:12px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <div style="color:#92400e;font-size:0.84rem;line-height:1.4;">
-                  <strong>⚠️ तुमचा चेहरा अजून Register केलेला नाही (Face Not Registered)</strong><br />
-                  @if (empProfile()?.faceRequestStatus === 'pending') {
-                    <span>तुमची Face Registration request <b>Admin Approval</b> साठी प्रलंबित आहे.</span>
-                  } @else {
-                    <span>Punch-In करण्यासाठी आधी स्वतःचा चेहरा register करा किंवा Admin/Supervisor ला सांगा.</span>
-                  }
-                </div>
-                <button type="button" (click)="openFaceRegistrationRequest()" style="border:none;background:#d97706;color:#fff;padding:8px 14px;border-radius:10px;font-weight:800;font-size:0.8rem;cursor:pointer;white-space:nowrap;">
-                  {{ empProfile()?.faceRequestStatus === 'pending' ? 'View / Retake Face' : 'Request Face Registration' }}
-                </button>
-              </div>
+            @if (empProfile()?.hasRegisteredFace === false) {
+              <button type="button" (click)="openFaceRegistrationRequest()"
+                style="width:100%;min-height:60px;margin-bottom:16px;background:#fff1ce;color:#774108;border:0;border-radius:16px;font-weight:800">
+                {{ empProfile()?.faceRequestStatus === 'pending' ? '⏳ मंजुरी बाकी • Waiting for approval' : '🙂 चेहरा नोंदवा • Register face' }}
+              </button>
             }
             @if (locationWarning(); as warn) {
               <div role="alert" style="margin-bottom:12px;padding:12px 14px;border-radius:12px;background:#fffbeb;border:1.5px solid #f59e0b;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
@@ -128,17 +122,6 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                   </div>
                 </div>
                 <button type="button" (click)="locationWarning.set(null)" aria-label="Dismiss warning" style="border:none;background:transparent;color:#92400e;font-size:1.1rem;font-weight:800;cursor:pointer;line-height:1;padding:2px 4px;">×</button>
-              </div>
-            }
-            @if (showPunchFaceCam()) {
-              <div style="margin-bottom:12px;border-radius:12px;overflow:hidden;border:2px solid #10b981;background:#0f172a;max-width:380px;width:100%;position:relative;">
-                <video id="trackerFacePunchVideo" autoplay muted playsinline style="width:100%;max-height:240px;object-fit:cover;display:block;"></video>
-                <button type="button" (click)="togglePunchCameraFacing()" style="position:absolute;top:8px;right:8px;border:none;background:rgba(15,23,42,0.8);color:#fff;padding:5px 10px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer;">
-                  🔄 {{ punchFacingMode() === 'user' ? 'Back Cam' : 'Front Cam' }}
-                </button>
-                <div style="padding:8px 10px;background:rgba(15,23,42,0.9);color:#e2e8f0;font-size:12px;text-align:center;font-weight:600;">
-                  {{ punchFaceStatus() }}
-                </div>
               </div>
             }
             <div class="hero-top">
@@ -189,19 +172,19 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
 
             <!-- Big Easy One-Tap Action Buttons (Simple Marathi + English) -->
             <div class="hero-actions" style="display:flex;flex-direction:column;gap:12px;">
-              @if (!attendance()?.hasPunchedIn) {
+              @if (!attendance()?.hasPunchedIn && empProfile()?.hasRegisteredFace !== false) {
                 <button type="button" class="btn-punch-in" style="width:100%;justify-content:center;min-height:60px;font-size:1.1rem;border-radius:16px;" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
-                  <mat-icon style="font-size:28px;width:28px;height:28px;">fingerprint</mat-icon>
-                  <span>{{ isSubmitting() ? 'चेहरा स्कॅन होत आहे...' : '🟢 काम सुरू करा (FACE PUNCH IN)' }}</span>
+                  <mat-icon style="font-size:28px;width:28px;height:28px;">face</mat-icon>
+                  <span>{{ isSubmitting() ? 'चेहरा स्कॅन होत आहे...' : 'काम सुरू करा • Start' }}</span>
                 </button>
-              } @else if (!isTrackingActive() && !attendance()?.hasPunchedOut) {
+              } @else if (attendance()?.hasPunchedIn && !isTrackingActive() && !attendance()?.hasPunchedOut) {
                 <button type="button" class="btn-punch-in" style="width:100%;justify-content:center;min-height:58px;font-size:1.05rem;border-radius:16px;" [disabled]="isSubmitting()" (click)="punchInAndTrack()">
                   <mat-icon style="font-size:26px;width:26px;height:26px;">play_arrow</mat-icon>
                   <span>{{ isSubmitting() ? 'सुरू होत आहे...' : '▶ काम पुन्हा सुरू करा (Resume)' }}</span>
                 </button>
                 <button type="button" class="btn-punch-out" style="width:100%;justify-content:center;min-height:54px;font-size:1rem;border-radius:14px;" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
                   <mat-icon>logout</mat-icon>
-                  <span>🔴 काम बंद करा (PUNCH OUT)</span>
+                  <span>काम संपवा • Finish</span>
                 </button>
               } @else if (isTrackingActive()) {
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -226,9 +209,9 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                 </div>
                 <button type="button" class="btn-punch-out" style="width:100%;justify-content:center;min-height:58px;font-size:1.05rem;border-radius:16px;" [disabled]="isSubmitting()" (click)="stopAndPunchOut()">
                   <mat-icon style="font-size:26px;width:26px;height:26px;">stop_circle</mat-icon>
-                  <span>{{ isSubmitting() ? 'चेहरा स्कॅन होत आहे...' : '🔴 काम बंद करा (FACE PUNCH OUT)' }}</span>
+                  <span>{{ isSubmitting() ? 'चेहरा स्कॅन होत आहे...' : 'काम संपवा • Finish' }}</span>
                 </button>
-              } @else {
+              } @else if (attendance()?.hasPunchedOut) {
                 <div class="done-shift-msg">
                   <mat-icon>verified</mat-icon>
                   <span>You have completed today's shift ({{ attendance()?.workHours || '0' }} hrs).</span>
@@ -266,6 +249,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
             }
           </section>
 
+          <app-field-workflow-panel #workflowPanel (breakChanged)="onBreakChanged($event)"></app-field-workflow-panel>
           <!-- 2. OUTSIDE-ROUTE REASON ALERT (SHOWN PROMINENTLY WHEN OUTSIDE OR PRE-DECLARING) -->
           @if (isTrackingActive()) {
             <section class="ft-card reason-card" [class.reason-urgent]="activeSession()?.current_zone_status === 'outside'">
@@ -328,7 +312,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                 <div class="route-chips">
                   @for (rt of assignedRoutes(); track rt.id) {
                     <span class="rt-chip">
-                      {{ rt.route_type === 'path' ? '✍️' : '📍' }} {{ rt.route_name }}
+                      <span style="width:12px;height:12px;border:1px solid #0003;border-radius:50%" [style.background]="routeColor(rt.route_name, rt.route_color)"></span>{{ rt.route_name }}
                       <small>({{ rt.route_type === 'path' ? '±' + rt.radius_m + 'm corridor' : rt.radius_m + 'm' }})</small>
                     </span>
                   }
@@ -636,6 +620,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   private authService = inject(AuthService);
   private trackingService = inject(WorkAreaTrackingService);
+  private cameraDialog = inject(LiveCamera);
   private faceService = inject(FaceRecognitionService);
   private snackBar = inject(MatSnackBar);
   private router = inject(Router);
@@ -653,6 +638,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
 
   empProfile = signal<any>(null);
   attendance = signal<any>(null);
+  readonly routeColor = routeColor;
   assignedRoutes = signal<AssignedWorkAreaRoute[]>([]);
   activeSession = signal<any>(null);
   openExit = signal<any>(null);
@@ -789,9 +775,9 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   ngOnInit(): void {
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.checkDeviceSecurity();
-    // Pre-warm MediaPipe FaceLandmarker immediately so Punch-In / Punch-Out is instant (1–2 blinks)
+    // Warm the local model without opening the camera.
     this.faceService.ensureMediaPipeLoaded().catch(() => {});
-    this.faceService.ensureModelsLoaded().catch(() => {});
+
     this.loadStatus();
   }
 
@@ -857,7 +843,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
   }
 
   @ViewChild('workflowPanel') workflowPanelRef?: FieldWorkflowPanelComponent;
-  showPunchFaceCam = signal(false);
+
   locationWarning = signal<{ title: string; message: string; distanceM?: number; allowedRadiusM?: number } | null>(null);
   securityWarning = signal<string | null>(null);
 
@@ -892,26 +878,8 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       bridge?.openDeveloperSettings?.();
     } catch {}
   }
-  punchFaceStatus = signal('Starting camera...');
-  punchFacingMode = signal<'user' | 'environment'>('user');
-  private activePunchStream: MediaStream | null = null;
-
   openFaceRegistrationRequest(): void {
     this.workflowPanelRef?.openEnrollModal();
-  }
-
-  async togglePunchCameraFacing(): Promise<void> {
-    const next = this.punchFacingMode() === 'user' ? 'environment' : 'user';
-    this.punchFacingMode.set(next);
-    const video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
-    if (video && this.showPunchFaceCam()) {
-      try {
-        this.activePunchStream?.getTracks().forEach((t) => t.stop());
-        this.activePunchStream = await this.faceService.startCamera(video, next);
-      } catch {
-        this.snackBar.open('Could not switch camera on this device.', 'OK', { duration: 2500 });
-      }
-    }
   }
 
   async punchInAndTrack(): Promise<void> {
@@ -934,189 +902,56 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       return;
     }
 
-    this.isSubmitting.set(true);
-    this.showPunchFaceCam.set(true);
-    this.punchFaceStatus.set('Loading face models & camera...');
-    let stream: MediaStream | null = null;
-    try {
-      await this.faceService.ensureModelsLoaded();
-      let video: HTMLVideoElement | null = null;
-      for (let i = 0; i < 25; i++) {
-        video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
-        if (video) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      if (!video) throw new Error('Camera preview could not initialize. Please tap again.');
-      stream = await this.faceService.startCamera(video, this.punchFacingMode());
-      this.activePunchStream = stream;
-      await new Promise((r) => setTimeout(r, 500));
-
-      this.punchFaceStatus.set('Look straight & blink once...');
-      const det = await this.faceService.scanFaceWithFastBlink(video, (m) => this.punchFaceStatus.set(m), 8000);
-      if (!det || (!det.photoDataUrl && (!det.descriptor || det.descriptor.length === 0))) {
-        const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
-        const token = this.authService.getToken();
-        const reasonMsg = this.faceService.getLastRejectionReason() || 'Full face not detected clearly. Look straight at the camera and blink once.';
-        fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({
-            attemptType: 'self_punch_in',
-            status: 'liveness_failed',
-            livenessVerified: false,
-            photoData: failPhoto,
-            deviceId: this.currentDevice.deviceId,
-            deviceName: this.currentDevice.deviceName,
-            reason: reasonMsg
-          })
-        }).catch(() => {});
-        throw new Error(reasonMsg);
-      }
-      const faceDescriptor: number[] = Array.isArray(det.descriptor) && det.descriptor.length === 128 ? Array.from(det.descriptor as ArrayLike<number>) : [];
-      const facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
-      stream.getTracks().forEach((t) => t.stop());
-      this.activePunchStream = null;
-      this.showPunchFaceCam.set(false);
-
-      const pos = await this.getGpsWithFallback(true);
-      this.lastGpsLat.set(pos.latitude);
-      this.lastGpsLng.set(pos.longitude);
-
-      this.trackingService
-        .punchInAndStartTracking({
-          workAreaId: this.selectedRouteId() || 'ALL',
-          latitude: pos.latitude,
-          longitude: pos.longitude,
-          accuracy: pos.accuracy,
-          address: pos.address,
-          faceDescriptor,
-          facePhoto,
-          livenessVerified: true,
-          deviceId: this.currentDevice.deviceId,
-          deviceName: this.currentDevice.deviceName,
-          devicePlatform: this.currentDevice.devicePlatform,
-          userAgent: this.currentDevice.userAgent
-        } as any)
-        .subscribe({
-          next: (res) => {
-            this.isSubmitting.set(false);
-            if (res?.blocked || res?.success === false) {
-              const warningMsg = res?.message || 'Please go to your assigned work location to punch in.';
-              const isNoGps = res?.warningCode === 'NO_GPS' || res?.data?.warningCode === 'NO_GPS';
-              this.locationWarning.set({
-                title: isNoGps ? 'Location (GPS) Required' : 'Outside Assigned Work Location',
-                message: warningMsg,
-                distanceM: res?.data?.distanceM,
-                allowedRadiusM: res?.data?.allowedRadiusM
-              });
-              this.snackBar.open(warningMsg, 'OK', { duration: 8000 });
-              return;
-            }
-            this.locationWarning.set(null);
-            this.syncNativeLocationService(true);
-            this.snackBar.open(res?.message || 'Face Verified, Punched In & Live Tracking Started!', 'OK', { duration: 4000 });
-            this.loadStatus();
-          },
-          error: (err) => {
-            this.isSubmitting.set(false);
-            this.showPunchFaceCam.set(false);
-            stream?.getTracks().forEach((t) => t.stop());
-            const msg = err?.error?.message || 'Unable to punch in right now. Please try again.';
-            this.snackBar.open(msg, 'OK', { duration: 6000 });
-          }
-        });
-    } catch (e: any) {
-      stream?.getTracks().forEach((t) => t.stop());
-      this.showPunchFaceCam.set(false);
-      this.isSubmitting.set(false);
-      this.snackBar.open(e?.message || 'Please allow camera & GPS permission to Punch In.', 'OK', { duration: 4000 });
-    }
+    await this.scanShift('in');
   }
 
   async stopAndPunchOut(): Promise<void> {
-    if (!confirm('Stop Live Route Tracking and Face Punch Out for today?')) return;
+    await this.scanShift('out');
+  }
+
+  private async scanShift(purpose: 'in' | 'out') {
+    if (this.isSubmitting()) return;
     this.isSubmitting.set(true);
-    let faceDescriptor: number[] | undefined;
-    let facePhoto: string | undefined;
-    let livenessVerified = false;
-    let stream: MediaStream | null = null;
-
+    const gps = () => this.faceService.getCurrentPosition(true, false).catch(() => null);
+    let position = gps();
     try {
-      // Capture live Face Punch-Out scan (with fast eye-blink + front/back camera switch!)
-      this.showPunchFaceCam.set(true);
-      this.punchFaceStatus.set('Loading camera for Face Punch Out...');
-      await this.faceService.ensureModelsLoaded();
-      let video: HTMLVideoElement | null = null;
-      for (let i = 0; i < 25; i++) {
-        video = document.getElementById('trackerFacePunchVideo') as HTMLVideoElement | null;
-        if (video) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      if (!video) throw new Error('Camera preview could not initialize.');
-      stream = await this.faceService.startCamera(video, this.punchFacingMode());
-      this.activePunchStream = stream;
-      await new Promise((r) => setTimeout(r, 500));
-
-      this.punchFaceStatus.set('Look straight & blink once to Punch Out...');
-      const det = await this.faceService.scanFaceWithFastBlink(video, (m) => this.punchFaceStatus.set(m), 8000);
-      if (!det || (!det.photoDataUrl && (!det.descriptor || det.descriptor.length === 0))) {
-        const failPhoto = this.faceService.captureVideoSnapshot(video, 240, 180);
-        const token = this.authService.getToken();
-        const reasonMsg = this.faceService.getLastRejectionReason() || 'Full face not detected clearly for Punch Out. Look straight & blink once.';
-        fetch(`${environment.apiBaseUrl}/work-area-tracking/face-log`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({
-            attemptType: 'self_punch_out', status: 'liveness_failed', livenessVerified: false,
-            photoData: failPhoto, deviceId: this.currentDevice.deviceId, deviceName: this.currentDevice.deviceName,
-            reason: reasonMsg
-          })
-        }).catch(() => {});
-        throw new Error(reasonMsg);
-      }
-      faceDescriptor = Array.isArray(det.descriptor) && det.descriptor.length === 128 ? Array.from(det.descriptor as ArrayLike<number>) : undefined;
-      facePhoto = det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 240, 180);
-      livenessVerified = true;
-      stream.getTracks().forEach((t) => t.stop());
-      this.activePunchStream = null;
-      this.showPunchFaceCam.set(false);
-    } catch (e: any) {
-      stream?.getTracks().forEach((t) => t.stop());
-      this.activePunchStream = null;
-      this.showPunchFaceCam.set(false);
-      this.isSubmitting.set(false);
-      this.snackBar.open(e?.message || 'Face scan required for Punch Out.', 'OK', { duration: 4000 });
-      return;
-    }
-
-    let coords: any = {};
-    try {
-      const pos = await this.getGpsWithFallback(true);
-      coords = { latitude: pos.latitude, longitude: pos.longitude, accuracy: pos.accuracy, address: pos.address };
-    } catch {
-      // proceed even if GPS fails on punch-out
-    }
-
-    this.trackingService.stopTrackingAndPunchOut({
-      ...coords,
-      faceDescriptor,
-      facePhoto,
-      livenessVerified,
-      deviceId: this.currentDevice.deviceId,
-      deviceName: this.currentDevice.deviceName
-    } as any).subscribe({
-      next: (res) => {
-        this.isSubmitting.set(false);
-        this.stopPingLoop();
-        this.syncNativeLocationService(false);
-        this.snackBar.open(res?.message || 'Face Verified, Tracking Stopped & Punched Out!', 'OK', { duration: 4000 });
+      const saved = await this.cameraDialog.open({
+        purpose, language: localStorage.getItem('scan-language') ? undefined : this.workflowPanelRef?.lang(),
+        submit: async ({ proof, photoDataUrl }) => {
+          const coords = await position;
+          if (!coords) {
+            position = gps();
+            throw new Error('Please turn on GPS.');
+          }
+          const payload = { ...this.currentDevice, ...coords, proof, facePhoto: photoDataUrl };
+          if (purpose === 'in') {
+            const res = await firstValueFrom(this.trackingService.punchInAndStartTracking({
+              ...payload, ...coords, workAreaId: this.selectedRouteId() || 'ALL'
+            }));
+            if (res?.success !== true || res.blocked) {
+              position = gps();
+              throw new Error(res?.message || 'Go to your work location.');
+            }
+          } else {
+            const res = await firstValueFrom(this.trackingService.stopTrackingAndPunchOut(payload)).catch(error => {
+              position = gps();
+              throw error;
+            });
+            if (!res?.data?.justPunchedOut) throw new Error('Check your attendance.');
+            this.stopPingLoop();
+            this.syncNativeLocationService(false);
+          }
+        }
+      });
+      if (saved) {
+        this.faceService.playSuccessBeep();
+        navigator.vibrate?.(100);
+        this.snackBar.open(purpose === 'in' ? '✓ हजेरी लागली • Checked in' : '✓ काम संपले • Checked out', 'OK', { duration: 4500 });
         this.loadStatus();
-      },
-      error: (err) => {
-        this.isSubmitting.set(false);
-        this.snackBar.open(err?.error?.message || 'Failed to Punch Out.', 'OK', { duration: 4500 });
       }
-    });
+    } finally {
+      this.isSubmitting.set(false);
+    }
   }
 
   private async acquireWakeLock(): Promise<void> {
@@ -1456,10 +1291,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
       zoom: 13,
       zoomControl: true
     });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap'
-    }).addTo(this.empMap);
+    addRouteTiles(this.empMap);
     this.empLayerGroup = L.layerGroup().addTo(this.empMap);
     setTimeout(() => this.empMap?.invalidateSize(), 150);
   }
@@ -1469,34 +1301,8 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     this.empLayerGroup.clearLayers();
     const bounds = L.latLngBounds([]);
     const isOut = this.activeSession()?.current_zone_status === 'outside';
-    const color = this.isTrackingActive() ? (isOut ? '#dc2626' : '#16a34a') : '#2563eb';
-
     for (const rt of this.assignedRoutes()) {
-      const pts: [number, number][] = Array.isArray(rt.path_points)
-        ? rt.path_points.map((p: any) => [Number(p.lat), Number(p.lng)] as [number, number]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
-        : [];
-      if (rt.route_type === 'path' && pts.length >= 2) {
-        pts.forEach((p) => bounds.extend(p));
-        L.polyline(pts, { color, weight: 16, opacity: 0.22, lineCap: 'round' }).addTo(this.empLayerGroup);
-        L.polyline(pts, { color, weight: 4.5, opacity: 0.95, lineCap: 'round' })
-          .addTo(this.empLayerGroup)
-          .bindTooltip(`✍️ ${rt.route_name} (±${rt.radius_m}m)`, { sticky: true });
-      } else {
-        const lat = Number(rt.latitude);
-        const lng = Number(rt.longitude);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          bounds.extend([lat, lng]);
-          L.circle([lat, lng], {
-            radius: Math.max(20, Number(rt.radius_m) || 250),
-            color,
-            fillColor: color,
-            fillOpacity: 0.18,
-            weight: 2.5
-          })
-            .addTo(this.empLayerGroup)
-            .bindTooltip(`📍 ${rt.route_name} (${rt.radius_m}m)`, { permanent: true, direction: 'top' });
-        }
-      }
+      drawRoute(this.empLayerGroup, rt, bounds);
     }
 
     const lat = this.lastGpsLat();
@@ -1515,7 +1321,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, AfterViewInit, OnD
     }
 
     if (fitBounds && bounds.isValid()) {
-      this.empMap.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
+      this.empMap.fitBounds(bounds, { padding: [58, 58], maxZoom: 18 });
     }
   }
 

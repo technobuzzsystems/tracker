@@ -1,3 +1,4 @@
+import { drawRoute, routeColor } from '../../attendance/pages/work-area-tracking/route-map';
 import { Component, OnInit, OnDestroy, ElementRef, ViewChild, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -118,7 +119,7 @@ import { WorkAreaTrackingService } from '../../attendance/services/work-area-tra
             </div>
             <div #previewMapEl class="preview-map"></div>
             <div class="map-legend">
-              <span><i class="dot-blue"></i> Assigned Route</span>
+              <span><i class="dot-blue" [style.background]="routeColor(previewShortcut().route_name, previewShortcut().route_color)"></i> Assigned Route</span>
               <span><i class="dot-amber"></i> Employee Reported Shortcut</span>
             </div>
           </div>
@@ -223,6 +224,7 @@ export class TrackerShortcutsPageComponent implements OnInit, OnDestroy {
     setTimeout(() => this.initPreviewMap(sc), 60);
   }
 
+  readonly routeColor = routeColor;
   closePreviewMap(): void {
     this.destroyMap();
     this.previewShortcut.set(null);
@@ -252,26 +254,9 @@ export class TrackerShortcutsPageComponent implements OnInit, OnDestroy {
 
     const bounds = L.latLngBounds([]);
 
-    // 1. Assigned Route in Blue
-    const routePts: [number, number][] = Array.isArray(sc.route_path_points)
-      ? sc.route_path_points.map((p: any) => [Number(p.lat), Number(p.lng)] as [number, number]).filter((p: any) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
-      : [];
-    if (sc.route_type === 'path' && routePts.length >= 2) {
-      routePts.forEach((p) => bounds.extend(p));
-      L.polyline(routePts, { color: '#2563eb', weight: 5, opacity: 0.85 })
-        .addTo(this.map)
-        .bindTooltip(`Assigned Route: ${sc.route_name}`, { sticky: true });
-    } else if (Number.isFinite(Number(sc.route_lat)) && Number.isFinite(Number(sc.route_lng))) {
-      bounds.extend([Number(sc.route_lat), Number(sc.route_lng)]);
-      L.circle([Number(sc.route_lat), Number(sc.route_lng)], {
-        radius: Math.max(20, Number(sc.route_radius_m) || 250),
-        color: '#2563eb',
-        fillColor: '#60a5fa',
-        fillOpacity: 0.18,
-        weight: 2.5
-      })
-        .addTo(this.map)
-        .bindTooltip(`Assigned Route: ${sc.route_name}`, { permanent: true, direction: 'top' });
+    if (sc.route_name && sc.route_lat != null && sc.route_lng != null) {
+      drawRoute(this.map, { ...sc, path_points: sc.route_path_points, latitude: sc.route_lat,
+        longitude: sc.route_lng, radius_m: sc.route_radius_m }, bounds);
     }
 
     // 2. Employee Shortcut Path or Point in Amber

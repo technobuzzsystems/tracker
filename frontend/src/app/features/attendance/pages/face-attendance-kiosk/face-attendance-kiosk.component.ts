@@ -1,3 +1,5 @@
+import { LiveCamera } from '../../../../core/services/live-camera.component';
+import { firstValueFrom } from 'rxjs';
 import { Component, OnInit, OnDestroy, inject, signal, computed, ViewChild, ElementRef } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -52,7 +54,6 @@ export interface KioskScanLog {
     CommonModule,
     FormsModule,
     RouterModule,
-    DatePipe,
     MatCardModule,
     MatButtonModule,
     MatIconModule,
@@ -100,7 +101,7 @@ export interface KioskScanLog {
           (click)="switchTab('kiosk')">
           <mat-icon>center_focus_strong</mat-icon>
           <div class="tab-txt">
-            <strong>1. Live Camera Auto-Scan Kiosk (1-to-N)</strong>
+            <strong>1. Scan a face</strong>
             <span>Scan employees one-by-one via Mobile Back/Front Cam</span>
           </div>
         </button>
@@ -112,8 +113,8 @@ export interface KioskScanLog {
           (click)="switchTab('bulk')">
           <mat-icon>groups</mat-icon>
           <div class="tab-txt">
-            <strong>3. Admin Face + Bulk Select Attendance</strong>
-            <span>Verify Admin Face & GPS → Select Multiple Employees</span>
+            <strong>2. Admin bulk attendance</strong>
+            <span>Select employees and verify admin face</span>
           </div>
         </button>
 
@@ -124,8 +125,8 @@ export interface KioskScanLog {
           (click)="switchTab('enrol')">
           <mat-icon>person_add_alt_1</mat-icon>
           <div class="tab-txt">
-            <strong>4. Enrol Employee Faces ({{ enrolledCount() }}/{{ employees().length }})</strong>
-            <span>Register or Reset 128D Face ID for Branch Staff</span>
+            <strong>3. Register faces ({{ enrolledCount() }}/{{ employees().length }})</strong>
+            <span>Add or update an employee photo</span>
           </div>
         </button>
 
@@ -152,7 +153,7 @@ export interface KioskScanLog {
             <div class="card-top-bar">
               <div class="d-flex align-items-center gap-2">
                 <span class="live-dot" [class.active]="isKioskRunning()"></span>
-                <h3>Live 1-to-N Employee Face Scanner</h3>
+                <h3>Face attendance</h3>
               </div>
 
               <div class="kiosk-controls">
@@ -179,7 +180,7 @@ export interface KioskScanLog {
                   <h4>Live Face Kiosk is Paused</h4>
                   <p>Point your mobile rear camera or laptop webcam at employees to automatically recognize their face & mark attendance with GPS.</p>
                   <button type="button" class="btn-start-kiosk" (click)="startKioskScanner()">
-                    <mat-icon>play_circle</mat-icon> Start Live Auto-Scan Camera
+                    <mat-icon>play_circle</mat-icon> Start camera
                   </button>
                 </div>
               } @else {
@@ -351,7 +352,7 @@ export interface KioskScanLog {
                 <div class="camera-placeholder">
                   <mat-icon>diversity_3</mat-icon>
                   <h4>Group Photo Multi-Face Attendance</h4>
-                  <p>Take one group photo of multiple employees standing together or upload a group photo. AI will detect every face in the photo and mark each person's attendance automatically!</p>
+                  <p>Take one group photo of multiple employees standing together or upload a group photo. Preview possible matches. Attendance requires a live scan.</p>
                   <div class="d-flex gap-2 justify-content-center flex-wrap">
                     <button type="button" class="btn-start-kiosk" (click)="startGroupCamera()">
                       <mat-icon>photo_camera</mat-icon> Open Camera for Group Photo
@@ -496,38 +497,10 @@ export interface KioskScanLog {
       <!-- ========================================================================= -->
       @if (activeTab() === 'bulk') {
         <div class="bulk-container">
-          <!-- Step 1: Branch Admin Face + Geolocation Verification Banner -->
-          <div class="admin-verify-card" [class.verified]="adminFaceVerified()">
-            <div class="admin-verify-left">
-              <div class="step-badge">{{ adminFaceVerified() ? '✓' : '1' }}</div>
-              <div>
-                <h3>Step 1: Branch Admin Face & GPS Authorization</h3>
-                <p>
-                  @if (adminFaceVerified()) {
-                    Admin Face & GPS Location verified! You can now select employees below and mark bulk Punch In / Punch Out.
-                  } @else {
-                    Scan your own face and lock GPS coordinates to unlock Bulk Branch Attendance for employees under your branch.
-                  }
-                </p>
-              </div>
-            </div>
-
-            <div class="admin-verify-right">
-              @if (adminFaceVerified()) {
-                <span class="verified-pill">
-                  <mat-icon>verified</mat-icon> Admin Authorized • GPS Locked
-                </span>
-                <button type="button" class="btn-reverify" (click)="openAdminVerifyModal()">Re-Scan</button>
-              } @else {
-                <button type="button" class="btn-verify-admin" (click)="openAdminVerifyModal()">
-                  <mat-icon>face</mat-icon> Scan Admin Face & GPS to Unlock
-                </button>
-              }
-            </div>
-          </div>
+          <p>Select employees, choose In or Out, then scan your face to confirm.</p>
 
           <!-- Step 2: Filter & Bulk Select Branch Employees -->
-          <div class="bulk-table-card" [class.locked-overlay]="!adminFaceVerified()">
+          <div class="bulk-table-card">
             <div class="bulk-toolbar">
               <div class="search-box">
                 <mat-icon>search</mat-icon>
@@ -557,7 +530,7 @@ export interface KioskScanLog {
                 <button
                   type="button"
                   class="btn-bulk-in"
-                  [disabled]="!adminFaceVerified() || selectedEmployeeIds().size === 0 || isSubmittingBulk()"
+                  [disabled]="selectedEmployeeIds().size === 0 || isSubmittingBulk()"
                   (click)="executeAdminBulkPunch('IN')">
                   <mat-icon>login</mat-icon>
                   Bulk Punch IN ({{ selectedEmployeeIds().size }})
@@ -565,7 +538,7 @@ export interface KioskScanLog {
                 <button
                   type="button"
                   class="btn-bulk-out"
-                  [disabled]="!adminFaceVerified() || selectedEmployeeIds().size === 0 || isSubmittingBulk()"
+                  [disabled]="selectedEmployeeIds().size === 0 || isSubmittingBulk()"
                   (click)="executeAdminBulkPunch('OUT')">
                   <mat-icon>logout</mat-icon>
                   Bulk Punch OUT ({{ selectedEmployeeIds().size }})
@@ -783,45 +756,6 @@ export interface KioskScanLog {
       <!-- ========================================================================= -->
       <!-- MODAL FOR ADMIN FACE VERIFICATION OR EMPLOYEE FACE ENROLMENT              -->
       <!-- ========================================================================= -->
-      @if (showSingleModal()) {
-        <div class="modal-backdrop" (click)="closeSingleModal()">
-          <div class="modal-box" (click)="$event.stopPropagation()">
-            <div class="modal-head">
-              <div>
-                <h3>
-                  @if (singleModalMode() === 'ADMIN_VERIFY') {
-                    Branch Admin Face & GPS Verification
-                  } @else {
-                    Enrol Face ID: {{ targetEnrolEmployee()?.first_name }} {{ targetEnrolEmployee()?.last_name }} ({{ targetEnrolEmployee()?.employee_code }})
-                  }
-                </h3>
-                <small class="text-muted">Use Front or Back camera to capture a clear frontal face</small>
-              </div>
-              <button type="button" class="close-x" (click)="closeSingleModal()"><mat-icon>close</mat-icon></button>
-            </div>
-
-            <div class="modal-cam-box">
-              <video #modalVideo autoplay playsinline muted class="video-el" [class.mirrored]="modalFacingMode() === 'user'"></video>
-              <canvas #modalCanvas class="canvas-el" [class.mirrored]="modalFacingMode() === 'user'"></canvas>
-
-              <button type="button" class="cam-flip-btn" (click)="toggleModalCameraFacing()">
-                <mat-icon>flip_camera_ios</mat-icon>
-                {{ modalFacingMode() === 'user' ? 'Front Cam' : 'Back Cam' }}
-              </button>
-
-              <div class="modal-status-pill">{{ modalStatusText() }}</div>
-            </div>
-
-            <div class="modal-foot">
-              <button type="button" class="btn-cancel" (click)="closeSingleModal()">Cancel</button>
-              <button type="button" class="btn-capture-confirm" (click)="confirmSingleModalCapture()" [disabled]="isProcessingModal()">
-                <mat-icon>camera_enhance</mat-icon>
-                {{ isProcessingModal() ? 'Processing Face (128D)...' : (singleModalMode() === 'ADMIN_VERIFY' ? 'Verify Admin Face & Unlock' : 'Save Employee Face ID') }}
-              </button>
-            </div>
-          </div>
-        </div>
-      }
     </div>
   `,
   styles: [`
@@ -1016,6 +950,7 @@ export interface KioskScanLog {
   `]
 })
 export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
+  private cameraDialog = inject(LiveCamera);
   private faceService = inject(FaceRecognitionService);
   private snackBar = inject(MatSnackBar);
 
@@ -1063,13 +998,10 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
   lastMatchedBanner = signal<KioskScanLog | null>(null);
   kioskLogs = signal<KioskScanLog[]>([]);
   private kioskStream: MediaStream | null = null;
-  private kioskInterval: any = null;
+
   private recentEmployeeCooldown = new Map<number, number>();
 
   // Bulk Tab State
-  adminFaceVerified = signal<boolean>(false);
-  adminFaceDescriptor = signal<number[]>([]);
-  adminPhotoDataUrl = signal<string>('');
   searchQuery = signal<string>('');
   selectedDepartment = signal<string>('');
   statusFilter = signal<'ALL' | 'NOT_PUNCHED' | 'PUNCHED_IN' | 'COMPLETED'>('ALL');
@@ -1078,15 +1010,6 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
 
   // Enrol Tab State
   enrolFilter = signal<'ALL' | 'ENROLLED' | 'NOT_ENROLLED'>('ALL');
-
-  // Single Modal State (Admin Verify or Employee Enrol)
-  showSingleModal = signal<boolean>(false);
-  singleModalMode = signal<'ADMIN_VERIFY' | 'EMP_ENROL'>('ADMIN_VERIFY');
-  targetEnrolEmployee = signal<BranchEmployeeFaceItem | null>(null);
-  modalFacingMode = signal<'user' | 'environment'>('user');
-  modalStatusText = signal<string>('Camera Ready');
-  isProcessingModal = signal<boolean>(false);
-  private modalStream: MediaStream | null = null;
 
   // Geofence Form
   geofenceForm = {
@@ -1148,7 +1071,7 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
   ngOnDestroy() {
     this.stopKioskScanner();
     this.stopGroupCamera();
-    this.closeSingleModal();
+
   }
 
   private getLocalDateTimePayload() {
@@ -1213,20 +1136,18 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
   async startKioskScanner() {
     this.stopKioskScanner();
     this.isKioskRunning.set(true);
-    this.kioskStatusMessage.set('Starting camera & AI face detector...');
+    this.kioskStatusMessage.set('Opening camera…');
 
     setTimeout(async () => {
       const videoEl = this.kioskVideoRef?.nativeElement;
-      if (!videoEl) return;
+      if (!videoEl || !this.isKioskRunning()) return;
 
       try {
-        await this.faceService.ensureModelsLoaded();
+        this.faceService.ensureMediaPipeLoaded();
+        this.faceService.ensureModelsLoaded();
         this.kioskStream = await this.faceService.startCamera(videoEl, this.kioskFacingMode());
-        this.kioskStatusMessage.set('Scanning for employee faces... Point camera at employee');
-
-        this.kioskInterval = setInterval(() => {
-          this.scanSingleKioskFrameNow(false);
-        }, 1800);
+        if (!this.isKioskRunning() || !videoEl.isConnected) { this.stopKioskScanner(); return; }
+        this.scanSingleKioskFrameNow(false);
       } catch (err) {
         // Fallback to 'user' camera if 'environment' fails on laptop
         if (this.kioskFacingMode() === 'environment') {
@@ -1241,10 +1162,6 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
   }
 
   stopKioskScanner() {
-    if (this.kioskInterval) {
-      clearInterval(this.kioskInterval);
-      this.kioskInterval = null;
-    }
     this.faceService.stopCamera(this.kioskStream, this.kioskVideoRef?.nativeElement);
     const canvasEl = this.kioskCanvasRef?.nativeElement;
     if (canvasEl) {
@@ -1270,19 +1187,16 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
 
     this.isMatchingFrame.set(true);
     try {
-      const extraction = await this.faceService.extractFaceDescriptor(videoEl, canvasEl);
-      if (!extraction) {
-        this.kioskStatusMessage.set('Looking for face in frame...');
-        this.isMatchingFrame.set(false);
-        return;
-      }
-
-      this.kioskStatusMessage.set('Face detected! Matching against branch employees...');
+      const gps = this.faceService.getCurrentPosition(true, false).catch(() => null);
+      const extraction = await this.faceService.scanLive(videoEl, 'kiosk',
+        text => this.kioskStatusMessage.set(text), () => !this.isKioskRunning());
       const { date, time } = this.getLocalDateTimePayload();
-      const coords = this.geoCoords();
-
+      const coords = await gps;
+      if (!this.isKioskRunning()) { this.isMatchingFrame.set(false); return; }
+      if (!coords) throw new Error('Allow GPS and try again.');
       this.faceService.kioskAutoScanPunch({
         descriptor: extraction.descriptor,
+        proof: extraction.proof,
         action: this.kioskPunchMode(),
         latitude: coords?.latitude,
         longitude: coords?.longitude,
@@ -1315,7 +1229,7 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
                 alreadyMarked: !!res.data.alreadyMarked,
                 message: res.message,
                 time,
-                confidence: res.data.confidence || 96,
+                confidence: res.data.confidence,
                 photoDataUrl: extraction.photoDataUrl
               };
 
@@ -1341,7 +1255,8 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
           this.kioskStatusMessage.set(err.error?.message || 'Face not enrolled yet — Register in Tab 3');
         }
       });
-    } catch {
+    } catch (err: any) {
+      this.kioskStatusMessage.set(err?.error?.message || err.message || 'Try again.');
       this.isMatchingFrame.set(false);
     }
   }
@@ -1467,7 +1382,7 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
               );
             }
 
-            this.snackBar.open(res.message || 'Group photo attendance processed!', 'Close', { duration: 5000 });
+            this.snackBar.open(res.message || 'Preview ready.', 'Close', { duration: 5000 });
             this.loadBranchEmployees();
           }
         },
@@ -1484,99 +1399,21 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
 
   // ─── TAB 3: ADMIN FACE SCAN + BULK EMPLOYEE SELECT ─────────────────────────
 
-  openAdminVerifyModal() {
-    this.singleModalMode.set('ADMIN_VERIFY');
-    this.modalFacingMode.set('user');
-    this.showSingleModal.set(true);
-    this.modalStatusText.set('Look at the camera to verify Admin Identity');
-    this.refreshGps();
-    setTimeout(() => this.startModalCamera(), 120);
-  }
-
-  openEnrolEmployeeModal(emp: BranchEmployeeFaceItem) {
-    this.singleModalMode.set('EMP_ENROL');
-    this.targetEnrolEmployee.set(emp);
-    this.modalFacingMode.set('environment'); // Default rear camera on mobile when scanning employees
-    this.showSingleModal.set(true);
-    this.modalStatusText.set(`Position ${emp.first_name}'s face in the frame`);
-    setTimeout(() => this.startModalCamera(), 120);
-  }
-
-  async startModalCamera() {
-    this.faceService.stopCamera(this.modalStream, this.modalVideoRef?.nativeElement);
-    const videoEl = this.modalVideoRef?.nativeElement;
-    if (!videoEl) return;
-
-    try {
-      await this.faceService.ensureModelsLoaded();
-      this.modalStream = await this.faceService.startCamera(videoEl, this.modalFacingMode());
-    } catch {
-      if (this.modalFacingMode() === 'environment') {
-        this.modalFacingMode.set('user');
-        await this.startModalCamera();
+  async openEnrolEmployeeModal(emp: BranchEmployeeFaceItem) {
+    this.stopKioskScanner();
+    const saved = await this.cameraDialog.open({
+      purpose: 'enroll', name: emp.first_name + ' ' + emp.last_name, rear: true,
+      submit: async ({ descriptor, photoDataUrl, proof }) => {
+        await firstValueFrom(this.faceService.enrolEmployeeFace(emp.id, descriptor, photoDataUrl, proof));
       }
-    }
-  }
-
-  async toggleModalCameraFacing() {
-    this.modalFacingMode.set(this.modalFacingMode() === 'user' ? 'environment' : 'user');
-    await this.startModalCamera();
-  }
-
-  closeSingleModal() {
-    this.faceService.stopCamera(this.modalStream, this.modalVideoRef?.nativeElement);
-    this.modalStream = null;
-    this.showSingleModal.set(false);
-  }
-
-  async confirmSingleModalCapture() {
-    const videoEl = this.modalVideoRef?.nativeElement;
-    const canvasEl = this.modalCanvasRef?.nativeElement;
-    if (!videoEl) return;
-
-    this.isProcessingModal.set(true);
-    const extraction = await this.faceService.extractFaceDescriptor(videoEl, canvasEl);
-    if (!extraction) {
-      this.modalStatusText.set('No face detected! Please look clearly at the camera.');
-      this.isProcessingModal.set(false);
-      return;
-    }
-
-    if (this.singleModalMode() === 'ADMIN_VERIFY') {
-      this.adminFaceDescriptor.set(extraction.descriptor);
-      this.adminPhotoDataUrl.set(extraction.photoDataUrl);
-      this.adminFaceVerified.set(true);
-      this.isProcessingModal.set(false);
-      this.faceService.playSuccessBeep();
-      this.snackBar.open('Admin Face & GPS Verified! Bulk Attendance Unlocked ✅', 'Close', { duration: 3500 });
-      this.closeSingleModal();
-    } else {
-      const emp = this.targetEnrolEmployee();
-      if (!emp) return;
-      this.faceService.enrolEmployeeFace(emp.id, extraction.descriptor, extraction.photoDataUrl).subscribe({
-        next: (res) => {
-          this.isProcessingModal.set(false);
-          this.faceService.playSuccessBeep();
-          this.snackBar.open(res.message || `Enrolled face for ${emp.first_name}! ✅`, 'Close', { duration: 4000 });
-          this.closeSingleModal();
-          this.loadBranchEmployees();
-          // Switch to Tab 1 (Live 1-to-N Kiosk) with camera OFF (paused screen), ready for Admin to click Start Camera
-          this.stopKioskScanner();
-          this.activeTab.set('kiosk');
-        },
-        error: (err) => {
-          this.isProcessingModal.set(false);
-          this.snackBar.open(err.error?.message || 'Enrolment failed', 'Close', { duration: 4000 });
-        }
-      });
+    });
+    if (saved) {
+      this.snackBar.open('✓ Face registered', 'OK', { duration: 4000 });
+      this.loadBranchEmployees();
     }
   }
 
   toggleEmployeeSelection(empId: number) {
-    if (!this.adminFaceVerified()) {
-      this.snackBar.open('Please complete Step 1 (Scan Admin Face) first!', 'Close', { duration: 3000 });
-      return;
-    }
     const next = new Set(this.selectedEmployeeIds());
     if (next.has(empId)) next.delete(empId);
     else next.add(empId);
@@ -1590,11 +1427,6 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
   }
 
   toggleSelectAllFiltered(event: any) {
-    if (!this.adminFaceVerified()) {
-      event.target.checked = false;
-      this.snackBar.open('Please complete Step 1 (Scan Admin Face) first!', 'Close', { duration: 3000 });
-      return;
-    }
     const checked = event.target.checked;
     const next = new Set(this.selectedEmployeeIds());
     this.filteredEmployees().forEach((e) => {
@@ -1608,44 +1440,25 @@ export class FaceAttendanceKioskComponent implements OnInit, OnDestroy {
     const ids = Array.from(this.selectedEmployeeIds());
     if (ids.length === 0) return;
 
-    let coords = this.geoCoords();
-    if (!coords) {
-      try {
-        coords = await this.faceService.getCurrentPosition();
-        this.geoCoords.set(coords);
-      } catch {
-        this.snackBar.open('GPS Location is required for Bulk Attendance! Please allow location access.', 'Close', { duration: 4000 });
-        return;
-      }
-    }
-
     this.isSubmittingBulk.set(true);
-    const { date, time } = this.getLocalDateTimePayload();
-
-    this.faceService.adminBulkPunchWithFace({
-      adminDescriptor: this.adminFaceDescriptor(),
-      employeeIds: ids,
-      action,
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      accuracy: coords.accuracy,
-      address: coords.address,
-      photoDataUrl: this.adminPhotoDataUrl(),
-      date,
-      time
-    }).subscribe({
-      next: (res) => {
-        this.isSubmittingBulk.set(false);
-        this.faceService.playSuccessBeep();
-        this.snackBar.open(res.message || `Bulk Punch ${action} marked for ${ids.length} employees! ✅`, 'Close', { duration: 4500 });
+    let message = '';
+    try {
+      const saved = await this.cameraDialog.open({
+        purpose: 'bulk',
+        submit: async ({ photoDataUrl, proof }) => {
+          const coords = await this.faceService.getCurrentPosition(false, false);
+          const result = await firstValueFrom(this.faceService.adminBulkPunchWithFace({
+            employeeIds: ids, action, proof, photoDataUrl, ...coords
+          }));
+          message = result.message;
+        }
+      });
+      if (saved) {
         this.selectedEmployeeIds.set(new Set());
+        this.snackBar.open(message, 'OK', { duration: 4500 });
         this.loadBranchEmployees();
-      },
-      error: (err) => {
-        this.isSubmittingBulk.set(false);
-        this.snackBar.open(err.error?.message || 'Bulk attendance failed', 'Close', { duration: 4500 });
       }
-    });
+    } finally { this.isSubmittingBulk.set(false); }
   }
 
   // ─── TAB 4: GEOFENCE SETUP ─────────────────────────────────────────────────

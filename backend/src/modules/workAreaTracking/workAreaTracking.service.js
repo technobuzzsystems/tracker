@@ -6,7 +6,7 @@ const AppError = require('../../utils/AppError');
 const moment = require('moment-timezone');
 const { isSuperAdmin, isCompanyAdmin, isBranchAdmin, isTrackerAdmin, normalizeRole } = require('../../utils/roleUtils');
 const { ensureFaceAndSessionSchema, logFaceAttempt, checkAndClaimActiveSession, clearActiveSession } = require('../../utils/faceLogs');
-const sface = require('../faceAttendance/sface.service');
+const liveScan = require('../faceAttendance/liveScan');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
 
@@ -214,6 +214,7 @@ async function ensureWorkAreaTrackingSchema() {
 
     -- Finger-drawn / Freehand Route Path Support on employee_work_areas
     ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS route_type VARCHAR(30) NOT NULL DEFAULT 'circle';
+    ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS route_color VARCHAR(7);
     ALTER TABLE employee_work_areas ADD COLUMN IF NOT EXISTS path_points JSONB NOT NULL DEFAULT '[]'::jsonb;
 
     -- Employee Mentioned Route Shortcuts / Alternate Paths
@@ -417,6 +418,39 @@ function parseWaypoints(raw) {
     .filter((wp) => Number.isFinite(wp.latitude) && Number.isFinite(wp.longitude));
 }
 
+function routeColor(value) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) {
+    throw new AppError('Choose a valid route color.', 400);
+  }
+  return value.toLowerCase();
+}
+
+// A street starts at the first point or at a pen lift. Never silently drop
+// a bad vertex on write, which could create a new segment across a block.
+function validateRoutePath(raw) {
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw); } catch { throw new AppError('Invalid street coordinates.', 400); }
+  }
+  const points = parsePathPoints(raw);
+  if (!Array.isArray(raw) || points.length !== raw.length ||
+      points.some(p => Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180)) {
+    throw new AppError('Invalid street coordinates.', 400);
+  }
+  let start = 0;
+  let moved = false;
+  for (let i = 0; i <= points.length; i++) {
+    if (i === points.length || points[i].breakBefore) {
+      if (!moved) throw new AppError('Draw at least two different points on each street.', 400);
+      start = i;
+      moved = false;
+    } else if (points[i].lat !== points[start].lat || points[i].lng !== points[start].lng) {
+      moved = true;
+    }
+  }
+  return points;
+}
+
 function parsePathPoints(raw) {
   if (!raw) return [];
   let arr = raw;
@@ -424,14 +458,17 @@ function parsePathPoints(raw) {
     try { arr = JSON.parse(raw); } catch { return []; }
   }
   if (!Array.isArray(arr)) return [];
+  const coordinate = value => typeof value === 'number' ||
+    (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
   return arr
     .map((pt) => {
       if (Array.isArray(pt) && pt.length >= 2) {
-        return { lat: Number(pt[0]), lng: Number(pt[1]) };
+        return { lat: coordinate(pt[0]), lng: coordinate(pt[1]) };
       }
       return {
-        lat: Number(pt?.lat ?? pt?.latitude),
-        lng: Number(pt?.lng ?? pt?.longitude)
+        lat: coordinate(pt?.lat ?? pt?.latitude),
+        lng: coordinate(pt?.lng ?? pt?.longitude),
+        ...(pt?.breakBefore === true ? { breakBefore: true } : {})
       };
     })
     .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
@@ -489,7 +526,7 @@ async function expandRoutesWithInsideSubRoutes(assignedRoutes, companyId) {
   }
 
   const allRes = await db.query(
-    `SELECT id, employee_id, route_name, description, latitude, longitude, radius_m, route_type, path_points, waypoints, coverage_mode
+    `SELECT id, employee_id, route_name, description, latitude, longitude, radius_m, route_type, route_color, path_points, waypoints, coverage_mode
      FROM employee_work_areas
      WHERE is_active = true
        AND ($1::uuid IS NULL OR company_id = $1::uuid)`,
@@ -576,6 +613,7 @@ function evaluateRoutesForPoint(routes, lat, lng) {
     if (route.route_type === 'path' && pathPoints.length >= 2) {
       let minPathDist = Infinity;
       for (let i = 0; i < pathPoints.length - 1; i++) {
+        if (pathPoints[i + 1].breakBefore) continue;
         const d = pointToSegmentDistanceMeters(
           lat, lng,
           pathPoints[i].lat, pathPoints[i].lng,
@@ -880,7 +918,7 @@ exports.listRoutes = async (user, query = {}) => {
   const allActiveByComp = new Map();
   if (rows.some((r) => String(r.coverage_mode || 'on_route') === 'inside_route' && r.route_type !== 'path')) {
     const subRes = await db.query(
-      `SELECT id, company_id, route_name, latitude, longitude, radius_m, route_type, path_points
+      `SELECT id, company_id, route_name, latitude, longitude, radius_m, route_type, route_color, path_points
        FROM employee_work_areas WHERE is_active = true`
     );
     for (const sr of subRes.rows) {
@@ -961,11 +999,13 @@ exports.createRoute = async (user, data) => {
     if (!routeName || !String(routeName).trim()) {
       throw new AppError(`${label}Route / Work Area Name is required.`, 400);
     }
-    const pathPoints = parsePathPoints(item.pathPoints ?? item.path_points ?? []);
-    const routeType = (item.routeType ?? item.route_type) === 'path' || pathPoints.length >= 2 ? 'path' : 'circle';
+    const rawPath = item.pathPoints ?? item.path_points ?? [];
+    const requestedType = item.routeType ?? item.route_type;
+    const routeType = requestedType === 'path' || (!requestedType && rawPath.length) ? 'path' : 'circle';
+    const pathPoints = routeType === 'path' ? validateRoutePath(rawPath) : [];
 
-    let lat = Number(item.latitude);
-    let lng = Number(item.longitude);
+    let lat = item.latitude == null ? NaN : Number(item.latitude);
+    let lng = item.longitude == null ? NaN : Number(item.longitude);
     if ((!Number.isFinite(lat) || !Number.isFinite(lng)) && pathPoints.length > 0) {
       const mid = pathPoints[Math.floor(pathPoints.length / 2)];
       lat = mid.lat;
@@ -973,11 +1013,13 @@ exports.createRoute = async (user, data) => {
     }
 
     const rad = Math.max(20, Number(item.radiusM ?? item.radius_m ?? (routeType === 'path' ? 150 : 250)));
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    if (!Number.isFinite(rad) || !Number.isInteger(rad)) throw new AppError('Enter a radius in whole meters.', 400);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
       throw new AppError(`${label}Valid Latitude and Longitude coordinates (or a drawn route path) are required.`, 400);
     }
     return {
       routeName: String(routeName).trim(),
+      routeColor: routeColor(item.routeColor ?? item.route_color),
       description: item.description ? String(item.description).trim() : null,
       lat,
       lng,
@@ -994,16 +1036,16 @@ exports.createRoute = async (user, data) => {
     const { rows } = await db.query(
       `INSERT INTO employee_work_areas (
          employee_id, company_id, branch_id, route_name, description,
-         latitude, longitude, radius_m, route_type, coverage_mode, path_points, waypoints, is_active, created_by
+         latitude, longitude, radius_m, route_type, coverage_mode, path_points, waypoints, is_active, created_by, route_color
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, true, $13)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, true, $13, $14)
        RETURNING *`,
       [
         emp.id, emp.company_id, emp.branch_id,
         item.routeName, item.description,
         item.lat, item.lng, item.rad,
         item.routeType, item.coverageMode, JSON.stringify(item.pathPoints),
-        JSON.stringify(item.waypoints), user.id
+        JSON.stringify(item.waypoints), user.id, item.routeColor
       ]
     );
     created.push(rows[0]);
@@ -1014,7 +1056,11 @@ exports.createRoute = async (user, data) => {
 
 exports.updateRoute = async (user, routeId, data) => {
   await ensureWorkAreaTrackingSchema();
-  const existing = await db.query('SELECT * FROM employee_work_areas WHERE id = $1', [routeId]);
+  const values = [routeId];
+  const scope = buildTenantFilter(user, 'e', values);
+  const existing = await db.query(
+    `SELECT w.* FROM employee_work_areas w JOIN employees e ON e.id = w.employee_id
+     WHERE w.id = $1 AND ${scope.join(' AND ')}`, values);
   if (existing.rows.length === 0) {
     throw new AppError('Assigned route not found.', 404);
   }
@@ -1022,18 +1068,19 @@ exports.updateRoute = async (user, routeId, data) => {
 
   const routeName = data.routeName !== undefined ? String(data.routeName).trim() : cur.route_name;
   const description = data.description !== undefined ? data.description : cur.description;
-  const pathPoints = data.pathPoints !== undefined || data.path_points !== undefined
-    ? parsePathPoints(data.pathPoints ?? data.path_points)
-    : parsePathPoints(cur.path_points);
-  const routeType = (data.routeType ?? data.route_type) !== undefined
-    ? ((data.routeType ?? data.route_type) === 'path' && pathPoints.length >= 2 ? 'path' : 'circle')
-    : (pathPoints.length >= 2 && cur.route_type === 'path' ? 'path' : 'circle');
+  if (!routeName) throw new AppError('Enter a route name.', 400);
+  const color = routeColor(data.routeColor ?? data.route_color ?? cur.route_color);
+  const routeType = (data.routeType ?? data.route_type ?? cur.route_type) === 'path' ? 'path' : 'circle';
+  const pathPoints = routeType === 'path' ? validateRoutePath(data.pathPoints ?? data.path_points ?? cur.path_points) : [];
 
   const lat = data.latitude !== undefined ? Number(data.latitude) : Number(cur.latitude);
   const lng = data.longitude !== undefined ? Number(data.longitude) : Number(cur.longitude);
   const rad = data.radiusM !== undefined || data.radius_m !== undefined
     ? Math.max(20, Number(data.radiusM ?? data.radius_m))
     : cur.radius_m;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || !Number.isInteger(rad)) {
+    throw new AppError('Enter valid coordinates and a radius in whole meters.', 400);
+  }
   const isActive = data.isActive !== undefined ? Boolean(data.isActive) : (data.is_active !== undefined ? Boolean(data.is_active) : cur.is_active);
   const waypoints = data.waypoints !== undefined ? parseWaypoints(data.waypoints) : parseWaypoints(cur.waypoints);
   const coverageMode = normalizeCoverageMode(
@@ -1045,17 +1092,21 @@ exports.updateRoute = async (user, routeId, data) => {
     `UPDATE employee_work_areas
      SET route_name = $1, description = $2, latitude = $3, longitude = $4,
          radius_m = $5, route_type = $6, coverage_mode = $7, path_points = $8::jsonb, waypoints = $9::jsonb,
-         is_active = $10, updated_at = CURRENT_TIMESTAMP
+         is_active = $10, route_color = $12, updated_at = CURRENT_TIMESTAMP
      WHERE id = $11
      RETURNING *`,
-    [routeName, description, lat, lng, rad, routeType, coverageMode, JSON.stringify(pathPoints), JSON.stringify(waypoints), isActive, routeId]
+    [routeName, description, lat, lng, rad, routeType, coverageMode, JSON.stringify(pathPoints), JSON.stringify(waypoints), isActive, routeId, color]
   );
   return rows[0];
 };
 
 exports.deleteRoute = async (user, routeId) => {
   await ensureWorkAreaTrackingSchema();
-  const { rowCount } = await db.query('DELETE FROM employee_work_areas WHERE id = $1', [routeId]);
+  const values = [routeId];
+  const scope = buildTenantFilter(user, 'e', values);
+  const { rowCount } = await db.query(
+    `DELETE FROM employee_work_areas w USING employees e
+     WHERE w.id = $1 AND w.employee_id = e.id AND ${scope.join(' AND ')}`, values);
   if (rowCount === 0) {
     throw new AppError('Route not found.', 404);
   }
@@ -1080,7 +1131,7 @@ exports.getMyTrackingStatus = async (user) => {
     ),
     db.query(
       `SELECT s.*, w.route_name, w.latitude AS route_lat, w.longitude AS route_lng, w.radius_m AS route_radius_m,
-              w.route_type, w.path_points
+              w.route_type, w.route_color, w.path_points
        FROM work_area_tracking_sessions s
        LEFT JOIN employee_work_areas w ON s.work_area_id = w.id
        WHERE s.employee_id = $1 AND s.status = 'active'
@@ -1176,7 +1227,8 @@ exports.getMyTrackingStatus = async (user) => {
 
   // Include live face registration status so frontend immediately warns unregistered employees
   const faceDescRes = await db.query(
-    `SELECT (e.face_descriptor IS NOT NULL) AS has_desc,
+    `SELECT EXISTS(SELECT 1 FROM face_enrollment_requests f WHERE f.employee_id=e.id AND f.status='approved'
+                     AND COALESCE(f.captures->0->>'photoData', f.captures->0->>'photoDataUrl', f.captures->0->>'photo') IS NOT NULL) AS has_desc,
             (SELECT f.status FROM face_enrollment_requests f WHERE f.employee_id = e.id ORDER BY f.created_at DESC LIMIT 1) AS req_status,
             (SELECT f.review_reason FROM face_enrollment_requests f WHERE f.employee_id = e.id ORDER BY f.created_at DESC LIMIT 1) AS review_reason
      FROM employees e WHERE e.id = $1 LIMIT 1`,
@@ -1253,7 +1305,8 @@ exports.startTracking = async (user, data, io) => {
     }
   }
   const faceGateRes = await db.query(
-    `SELECT status, review_reason FROM face_enrollment_requests WHERE employee_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    `SELECT status, review_reason FROM face_enrollment_requests WHERE employee_id = $1
+     ORDER BY (status='approved') DESC, created_at DESC LIMIT 1`,
     [emp.id]
   );
   if (faceGateRes.rows[0] && faceGateRes.rows[0].status !== 'approved' && !data.fromSupervisorHandoff) {
@@ -1966,7 +2019,7 @@ exports.getLiveMonitor = async (user) => {
 
     const [routesRes, trailRes] = await Promise.all([
       db.query(
-        `SELECT id, employee_id, route_name, description, latitude, longitude, radius_m, route_type, coverage_mode, path_points, waypoints
+        `SELECT id, employee_id, route_name, description, latitude, longitude, radius_m, route_type, route_color, coverage_mode, path_points, waypoints
          FROM employee_work_areas
          WHERE employee_id = ANY($1::uuid[]) AND is_active = true
          ORDER BY created_at ASC`,
@@ -2452,7 +2505,7 @@ exports.fieldEmployeeLogout = async (user) => {
 
 exports.recordClientFaceLog = async (user, body = {}) => {
   await ensureWorkAreaTrackingSchema();
-  const empId = user?.employee_id || body.employeeId || null;
+  const empId = user?.employee_id || null;
   let companyId = user?.company_id || null;
   let branchId = user?.branch_id || null;
   let supId = null;
@@ -2470,11 +2523,8 @@ exports.recordClientFaceLog = async (user, body = {}) => {
     employeeId: empId,
     supervisorUserId: supId,
     attemptType: body.attemptType || 'self_punch_in',
-    status: body.status || 'failed',
-    matchConfidence: body.matchConfidence ?? null,
-    distance: body.distance ?? null,
-    livenessVerified: Boolean(body.livenessVerified),
-    photoData: body.photoData || body.facePhoto || null,
+    status: 'failed',
+    livenessVerified: false,
     latitude: body.latitude ?? null,
     longitude: body.longitude ?? null,
     address: body.address || null,
@@ -3887,12 +3937,59 @@ exports.verifyFirebaseFieldLogin = async (idToken, meta = {}) => {
 // FIELD EMPLOYEE: ONE-TAP PUNCH IN + AUTO-START TRACKING & STOP + PUNCH OUT
 // ============================================================================
 
-exports.punchInAndStartTracking = async (user, data, io) => {
+// Evaluate the same assigned route geometry for every field attendance camera.
+async function fieldAttendanceLocation(emp, latitude, longitude) {
+  const { rows } = await db.query(
+    'SELECT * FROM employee_work_areas WHERE employee_id = $1 AND is_active = true ORDER BY created_at ASC', [emp.id]);
+  if (!rows.length) return { assigned: false };
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180 || (latitude === 0 && longitude === 0)) {
+    throw new AppError('Turn on GPS at your work location.', 400);
+  }
+  const routes = await expandRoutesWithInsideSubRoutes(rows, emp.company_id);
+  const result = evaluateRoutesForPoint(routes, latitude, longitude);
+  if (result.isOutside) {
+    const error = new AppError('Go to your assigned work location. Distance ' + Math.round(result.distanceM) + ' m.', 403);
+    error.location = result;
+    throw error;
+  }
+  return { assigned: true };
+}
+exports.fieldAttendanceLocation = fieldAttendanceLocation;
+
+async function verifyFieldScan(emp, data, purpose, userId) {
+  const photoData = data.facePhoto || data.photoDataUrl;
+  try {
+    return await liveScan.field(db, emp.id, purpose, data.proof, photoData);
+  } catch (error) {
+    await logFaceAttempt({
+      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id,
+      attemptType: purpose === 'login' ? 'face_login' : 'self_punch_' + purpose,
+      status: error.statusCode === 403 ? 'mismatch' : 'blocked',
+      livenessVerified: false, reason: error.message, markedBy: userId,
+      deviceId: data.deviceId, deviceName: data.deviceName
+    });
+    throw error;
+  }
+}
+
+async function requireApprovedPhone(employeeId, deviceId) {
+  const { rows } = await db.query(
+    'SELECT approval_status, device_id FROM employee_registered_devices WHERE employee_id = $1', [employeeId]);
+  if (!deviceId || rows[0]?.approval_status !== 'approved' || rows[0].device_id !== deviceId) {
+    throw new AppError('Use your approved phone or request phone approval.', 403);
+  }
+}
+
+exports.punchInAndStartTracking = (user, data, io) => punchIn(user, data, io);
+
+// Only the internal face-login path can supply a completed comparison.
+async function punchIn(user, data, io, loginMatch) {
   await ensureWorkAreaTrackingSchema();
   const emp = await getEmployeeProfile(user);
 
   // Hard production gate: Admin must approve employee, phone & face enrollment before self check-in
-  const empApprRes = await db.query(`SELECT approval_status, created_by, face_descriptor FROM employees WHERE id = $1 LIMIT 1`, [emp.id]);
+  const empApprRes = await db.query(`SELECT approval_status, created_by FROM employees WHERE id = $1 AND status = 'active' LIMIT 1`, [emp.id]);
   const empMeta = empApprRes.rows[0] || {};
   const photoData = data?.facePhoto || data?.photoDataUrl || null;
   const latNum = data?.latitude != null ? Number(data.latitude) : null;
@@ -3901,163 +3998,35 @@ exports.punchInAndStartTracking = async (user, data, io) => {
   const devId = data?.deviceId || data?.deviceFingerprint || null;
   const devName = data?.deviceName || null;
 
-  if (empMeta.approval_status && empMeta.approval_status !== 'approved') {
+  if (empMeta.approval_status !== 'approved') {
     const reason = `Check-in blocked: employee account is "${empMeta.approval_status}". Waiting for Admin approval.`;
     await logFaceAttempt({
       companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-      attemptType: 'self_punch_in', status: 'blocked', livenessVerified: Boolean(data?.livenessVerified),
+      attemptType: 'self_punch_in', status: 'blocked', livenessVerified: false,
       photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
     });
     throw new AppError(reason, 403);
   }
-  const devGateRes = await db.query(
-    `SELECT approval_status, revocation_reason FROM employee_registered_devices WHERE employee_id = $1 LIMIT 1`,
-    [emp.id]
-  );
-  if (devGateRes.rows[0] && devGateRes.rows[0].approval_status !== 'approved') {
-    const st = devGateRes.rows[0].approval_status;
-    const reason = st === 'revoked'
-      ? `Check-in blocked: your phone was revoked (${devGateRes.rows[0].revocation_reason || 'lost/replaced'}). Register a replacement phone or request review.`
-      : 'Check-in blocked: your phone is pending admin approval.';
-    await logFaceAttempt({
-      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-      attemptType: 'self_punch_in', status: 'device_blocked', livenessVerified: Boolean(data?.livenessVerified),
-      photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-    });
-    throw new AppError(reason, 403);
-  }
-  const faceGateRes = await db.query(
-    `SELECT status, review_reason FROM face_enrollment_requests WHERE employee_id = $1 ORDER BY created_at DESC LIMIT 1`,
-    [emp.id]
-  );
-  if (faceGateRes.rows[0] && faceGateRes.rows[0].status !== 'approved' && !empMeta.face_descriptor) {
-    const reason = `Check-in blocked: face enrollment is "${faceGateRes.rows[0].status}". Waiting for Admin approval.`;
-    await logFaceAttempt({
-      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-      attemptType: 'self_punch_in', status: 'not_enrolled', livenessVerified: Boolean(data?.livenessVerified),
-      photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-    });
-    throw new AppError(reason, 403);
-  }
-
-  // Verify employee face: prefer backend YuNet + SFace microservice when configured & photo provided!
-  let faceMatchConfidence = null;
-  let faceMatchDistance = null;
-  let sfaceVerified = false;
-  if (sface.isConfigured() && photoData) {
-    try {
-      const sf = await sface.verifyEmployeeSelfie(db, emp.id, photoData);
-      if (sf.used) {
-        sfaceVerified = true;
-        faceMatchConfidence = sf.confidence;
-        faceMatchDistance = sf.distance;
-        if (!sf.matched) {
-          const reason = `Full face did not match clearly (${sf.confidence}% similarity). Please center your full face in good lighting and try again.`;
-          await logFaceAttempt({
-            companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-            attemptType: 'self_punch_in', status: 'mismatch', matchConfidence: sf.confidence, distance: sf.distance,
-            livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
-            address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-          });
-          throw new AppError(reason, 400);
-        }
-      }
-    } catch (sfErr) {
-      if (sfErr instanceof AppError) throw sfErr;
-      if (sfErr.status === 422) {
-        const reason = sfErr.message || 'No clear full face detected in selfie. Please look straight at the camera.';
-        await logFaceAttempt({
-          companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-          attemptType: 'self_punch_in', status: 'no_face', livenessVerified: Boolean(data?.livenessVerified),
-          photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-        });
-        throw new AppError(reason, 400);
-      }
-      console.warn('[SFace] punch-in service warning, checking descriptor fallback:', sfErr.message);
-    }
-  }
-  if (!sfaceVerified && Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
-    let stored = empMeta.face_descriptor || emp.face_descriptor;
-    if (typeof stored === 'string') {
-      try { stored = JSON.parse(stored); } catch { stored = null; }
-    }
-    if (!Array.isArray(stored) || stored.length !== 128) {
-      const reason = 'तुमचा चेहरा अजून नोंदवलेला नाही. Please register your face (Eye Blink) or ask Admin/Supervisor first.';
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-        attemptType: 'self_punch_in', status: 'not_enrolled', livenessVerified: Boolean(data?.livenessVerified),
-        photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-      });
-      throw new AppError(reason, 400);
-    }
-    let sum = 0;
-    for (let i = 0; i < 128; i++) {
-      const diff = Number(data.faceDescriptor[i]) - Number(stored[i]);
-      sum += diff * diff;
-    }
-    const dist = Math.sqrt(sum);
-    faceMatchDistance = Number(dist.toFixed(4));
-    faceMatchConfidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
-    if (dist > 0.52) {
-      const reason = `Full face did not match clearly (${faceMatchConfidence}% match). Please center your full face in good lighting and try again.`;
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-        attemptType: 'self_punch_in', status: 'mismatch', matchConfidence: faceMatchConfidence, distance: faceMatchDistance,
-        livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
-        address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-      });
-      throw new AppError(reason, 400);
-    }
-  }
+  await requireApprovedPhone(emp.id, devId);
+  const match = loginMatch || await verifyFieldScan(emp, data, 'in', user.id);
+  const { confidence: faceMatchConfidence, distance: faceMatchDistance } = match;
   const today = getISTToday();
   const nowTime = moment().tz(TZ).format('HH:mm:ss');
 
-  // STRICT GEOFENCE ATTENDANCE GATE (Req #2):
-  // Employee MUST be INSIDE their assigned route (including sub-routes for 'inside_route' mode)
-  // to punch in attendance or start live tracking!
-  const assignedForGate = await db.query(
-    'SELECT * FROM employee_work_areas WHERE employee_id = $1 AND is_active = true ORDER BY created_at ASC',
-    [emp.id]
-  );
-  if (assignedForGate.rows.length > 0) {
-    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
-      const gpsMsg = 'Please turn on GPS and go to your assigned work location to punch in and start live tracking.';
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-        attemptType: 'self_punch_in', status: 'no_gps', livenessVerified: Boolean(data?.livenessVerified),
-        photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason: gpsMsg, markedBy: user.id
-      });
-      return {
-        blocked: true,
-        warningCode: 'NO_GPS',
-        warningMessage: gpsMsg,
-        justPunchedIn: false,
-        trackingStarted: false
-      };
-    }
-    const expandedGate = await expandRoutesWithInsideSubRoutes(assignedForGate.rows, emp.company_id);
-    const gateEval = evaluateRoutesForPoint(expandedGate, latNum, lngNum);
-    if (gateEval.isOutside) {
-      const distText = Math.round(gateEval.distanceM || 0);
-      const routeName = gateEval.nearestRoute?.route_name ? ` ("${gateEval.nearestRoute.route_name}")` : '';
-      const outMsg = `Please go to your assigned work location${routeName} and punch in from there. You are currently ${distText}m away (allowed: ${gateEval.allowedRadiusM}m). Attendance and live tracking will only start inside your assigned work location.`;
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-        attemptType: 'self_punch_in', status: 'outside_route', matchConfidence: faceMatchConfidence, distance: faceMatchDistance,
-        livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
-        address: addrText, deviceId: devId, deviceName: devName, reason: outMsg, markedBy: user.id
-      });
-      return {
-        blocked: true,
-        warningCode: 'OUTSIDE_ROUTE',
-        warningMessage: outMsg,
-        distanceM: distText,
-        allowedRadiusM: gateEval.allowedRadiusM,
-        nearestRouteName: gateEval.nearestRoute?.route_name || null,
-        justPunchedIn: false,
-        trackingStarted: false
-      };
-    }
+  let location;
+  try {
+    location = await fieldAttendanceLocation(emp, latNum, lngNum);
+  } catch (err) {
+    if (!(err instanceof AppError)) throw err;
+    await logFaceAttempt({
+      companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
+      attemptType: 'self_punch_in', status: err.location ? 'outside_route' : 'no_gps',
+      matchConfidence: faceMatchConfidence, distance: faceMatchDistance, livenessVerified: true, photoData,
+      latitude: latNum, longitude: lngNum, deviceId: devId, deviceName: devName, reason: err.message, markedBy: user.id
+    });
+    return { blocked: true, warningCode: err.location ? 'OUTSIDE_ROUTE' : 'NO_GPS', warningMessage: err.message,
+      distanceM: err.location?.distanceM, allowedRadiusM: err.location?.allowedRadiusM,
+      nearestRouteName: err.location?.nearestRoute?.route_name, justPunchedIn: false, trackingStarted: false };
   }
 
   // 1) Mark Attendance Punch In (if not already punched in today) + store Face Photo & GPS
@@ -4068,16 +4037,19 @@ exports.punchInAndStartTracking = async (user, data, io) => {
     [emp.id, today]
   );
 
+  if (existingAtt.rows[0]?.check_out) throw new AppError('Shift already finished today.', 409);
   if (existingAtt.rows.length === 0) {
     const ins = await db.query(
       `INSERT INTO attendance
          (employee_id, branch_id, date, status, check_in, punch_method, verification_source,
           check_in_photo, check_in_lat, check_in_lng, check_in_address, created_by)
        VALUES ($1, $2, $3, 'present', $4, 'face_self', 'face_self', $5, $6, $7, $8, $9)
+       ON CONFLICT (employee_id, date) DO NOTHING
        RETURNING *`,
       [emp.id, emp.branch_id, today, nowTime, photoData, latNum, lngNum, addrText, user.id]
     );
     attRecord = ins.rows[0];
+    if (!attRecord) throw new AppError('Attendance already recorded. Refresh your shift.', 409);
     justPunchedIn = true;
   } else {
     const upd = await db.query(
@@ -4086,11 +4058,12 @@ exports.punchInAndStartTracking = async (user, data, io) => {
            check_in_lat = COALESCE(check_in_lat, $3),
            check_in_lng = COALESCE(check_in_lng, $4),
            check_in_address = COALESCE(check_in_address, $5)
-       WHERE id = $1
+       WHERE id = $1 AND check_out IS NULL AND check_in IS NOT NULL
        RETURNING *`,
       [existingAtt.rows[0].id, photoData, latNum, lngNum, addrText]
     );
-    attRecord = upd.rows[0] || existingAtt.rows[0];
+    attRecord = upd.rows[0];
+    if (!attRecord) throw new AppError('Ask your supervisor to review this shift.', 409);
   }
 
   // Always log successful face punch-in attempt
@@ -4099,11 +4072,11 @@ exports.punchInAndStartTracking = async (user, data, io) => {
     branchId: emp.branch_id,
     employeeId: emp.id,
     supervisorUserId: empMeta.created_by,
-    attemptType: data?.attemptType || 'self_punch_in',
+    attemptType: loginMatch ? 'face_login' : 'self_punch_in',
     status: 'success',
     matchConfidence: faceMatchConfidence,
     distance: faceMatchDistance,
-    livenessVerified: Boolean(data?.livenessVerified),
+    livenessVerified: true,
     photoData,
     latitude: latNum,
     longitude: lngNum,
@@ -4117,12 +4090,7 @@ exports.punchInAndStartTracking = async (user, data, io) => {
   // 2) Immediately start Live Work Area Tracking (if employee has assigned routes and not already tracking)
   let trackingResult = null;
   let trackingNote = null;
-  const routesCheck = await db.query(
-    'SELECT id FROM employee_work_areas WHERE employee_id = $1 AND is_active = true LIMIT 1',
-    [emp.id]
-  );
-
-  if (routesCheck.rows.length > 0) {
+  if (location.assigned) {
     // Auto-close any stale active session from a PREVIOUS day so today always starts a clean session!
     await db.query(
       `UPDATE work_area_tracking_sessions
@@ -4198,7 +4166,7 @@ exports.getHistoryTrail = async (user, { employeeId, date } = {}) => {
       [employeeId, targetDate]
     ),
     db.query(
-      `SELECT id, route_name, latitude, longitude, radius_m, route_type, path_points, waypoints
+      `SELECT id, route_name, latitude, longitude, radius_m, route_type, route_color, path_points, waypoints
        FROM employee_work_areas WHERE employee_id = $1 AND is_active = true ORDER BY created_at ASC`,
       [employeeId]
     ),
@@ -4272,129 +4240,56 @@ exports.stopTrackingAndPunchOut = async (user, data, io) => {
   const devId = data?.deviceId || null;
   const devName = data?.deviceName || null;
 
-  // Verify face for Punch-Out: prefer backend YuNet + SFace microservice when configured & photo provided!
-  const empMetaRes = await db.query(`SELECT face_descriptor, created_by FROM employees WHERE id = $1 LIMIT 1`, [emp.id]);
-  const empMeta = empMetaRes.rows[0] || {};
-  let matchConfidence = null;
-  let matchDistance = null;
-  let sfaceOutVerified = false;
-  if (sface.isConfigured() && photoData) {
-    try {
-      const sf = await sface.verifyEmployeeSelfie(db, emp.id, photoData);
-      if (sf.used) {
-        sfaceOutVerified = true;
-        matchConfidence = sf.confidence;
-        matchDistance = sf.distance;
-        if (!sf.matched) {
-          const reason = `Punch-Out face did not match clearly (${sf.confidence}% similarity). Please center your full face in good lighting and try again.`;
-          await logFaceAttempt({
-            companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-            attemptType: 'self_punch_out', status: 'mismatch', matchConfidence: sf.confidence, distance: sf.distance,
-            livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
-            address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-          });
-          throw new AppError(reason, 400);
-        }
-      }
-    } catch (sfErr) {
-      if (sfErr instanceof AppError) throw sfErr;
-      if (sfErr.status === 422) {
-        const reason = sfErr.message || 'No clear full face detected in punch-out selfie.';
-        await logFaceAttempt({
-          companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-          attemptType: 'self_punch_out', status: 'no_face', livenessVerified: Boolean(data?.livenessVerified),
-          photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-        });
-        throw new AppError(reason, 400);
-      }
-      console.warn('[SFace] punch-out service warning, checking descriptor fallback:', sfErr.message);
-    }
-  }
-  if (!sfaceOutVerified && Array.isArray(data?.faceDescriptor) && data.faceDescriptor.length === 128) {
-    let stored = empMeta.face_descriptor;
-    if (typeof stored === 'string') {
-      try { stored = JSON.parse(stored); } catch { stored = null; }
-    }
-    if (!Array.isArray(stored) || stored.length !== 128) {
-      const reason = 'तुमचा चेहरा अजून Register केलेला नाही. Punch-Out साठी Admin/Supervisor ला सांगा किंवा Face Register करा.';
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-        attemptType: 'self_punch_out', status: 'not_enrolled', livenessVerified: Boolean(data?.livenessVerified),
-        photoData, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-      });
-      throw new AppError(reason, 400);
-    }
-    let sum = 0;
-    for (let i = 0; i < 128; i++) {
-      const diff = Number(data.faceDescriptor[i]) - Number(stored[i]);
-      sum += diff * diff;
-    }
-    const dist = Math.sqrt(sum);
-    matchDistance = Number(dist.toFixed(4));
-    matchConfidence = Math.max(0, Math.min(100, Number(((1 - dist) * 100).toFixed(1))));
-    if (dist > 0.52) {
-      const reason = `Punch-Out face did not match clearly (${matchConfidence}% match). Please center your full face in good lighting and try again.`;
-      await logFaceAttempt({
-        companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
-        attemptType: 'self_punch_out', status: 'mismatch', matchConfidence, distance: matchDistance,
-        livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
-        address: addrText, deviceId: devId, deviceName: devName, reason, markedBy: user.id
-      });
-      throw new AppError(reason, 400);
-    }
-  }
+  const { rows: [empMeta] } = await db.query("SELECT approval_status, created_by FROM employees WHERE id = $1 AND status = 'active'", [emp.id]);
+  if (empMeta?.approval_status !== 'approved') throw new AppError('Employee approval required.', 403);
+  await requireApprovedPhone(emp.id, devId);
+  const { confidence: matchConfidence, distance: matchDistance } = await verifyFieldScan(emp, data, 'out', user.id);
 
-  // 1) Stop any active tracking session
-  const stopResult = await exports.stopTracking(user, data || {});
-
-  // 2) Punch out attendance if punched in and not yet punched out + save Face Photo & GPS
-  let attRecord = null;
-  let justPunchedOut = false;
+  await fieldAttendanceLocation(emp, latNum, lngNum);
   const existingAtt = await db.query(
     'SELECT * FROM attendance WHERE employee_id = $1 AND date = $2 LIMIT 1',
     [emp.id, today]
   );
 
-  if (existingAtt.rows.length > 0 && !existingAtt.rows[0].check_out) {
-    const rec = existingAtt.rows[0];
-    const checkInMoment = moment.tz(`${today} ${rec.check_in}`, 'YYYY-MM-DD HH:mm:ss', TZ);
-    const checkOutMoment = moment.tz(`${today} ${nowTime}`, 'YYYY-MM-DD HH:mm:ss', TZ);
-    const duration = moment.duration(checkOutMoment.diff(checkInMoment));
-    const workHours = Math.max(0.01, duration.asHours()).toFixed(2);
-    const hoursNum = Number(workHours);
-    let newStatus = 'present';
-    if (hoursNum < 4) newStatus = 'absent';
-    else if (hoursNum < 7.5) newStatus = 'half_day';
-    const overtimeHours = hoursNum > 8 ? (hoursNum - 8).toFixed(2) : 0;
-
-    const upd = await db.query(
-      `UPDATE attendance
-       SET check_out = $1, work_hours = $2, overtime_hours = $3, status = $4,
-           check_out_photo = COALESCE($7, check_out_photo),
-           check_out_lat = COALESCE($8, check_out_lat),
-           check_out_lng = COALESCE($9, check_out_lng),
-           check_out_address = COALESCE($10, check_out_address),
-           is_reviewed = false, updated_by = $5, updated_at = NOW()
-       WHERE id = $6
-       RETURNING *`,
-      [nowTime, workHours, overtimeHours, newStatus, user.id, rec.id, photoData, latNum, lngNum, addrText]
-    );
-    attRecord = upd.rows[0];
-    justPunchedOut = true;
-  } else {
-    attRecord = existingAtt.rows[0] || null;
+  if (!existingAtt.rows[0]?.check_in || existingAtt.rows[0].check_out) {
+    throw new AppError('No open shift to finish.', 409);
   }
+  const stopResult = await exports.stopTracking(user, data || {});
+  const rec = existingAtt.rows[0];
+  const checkInMoment = moment.tz(`${today} ${rec.check_in}`, 'YYYY-MM-DD HH:mm:ss', TZ);
+  const checkOutMoment = moment.tz(`${today} ${nowTime}`, 'YYYY-MM-DD HH:mm:ss', TZ);
+  const duration = moment.duration(checkOutMoment.diff(checkInMoment));
+  const workHours = Math.max(0.01, duration.asHours()).toFixed(2);
+  const hoursNum = Number(workHours);
+  let newStatus = 'present';
+  if (hoursNum < 4) newStatus = 'absent';
+  else if (hoursNum < 7.5) newStatus = 'half_day';
+  const overtimeHours = hoursNum > 8 ? (hoursNum - 8).toFixed(2) : 0;
+  const upd = await db.query(
+    `UPDATE attendance
+     SET check_out = $1, work_hours = $2, overtime_hours = $3, status = $4,
+         check_out_photo = COALESCE($7, check_out_photo),
+         check_out_lat = COALESCE($8, check_out_lat),
+         check_out_lng = COALESCE($9, check_out_lng),
+         check_out_address = COALESCE($10, check_out_address),
+         is_reviewed = false, updated_by = $5, updated_at = NOW()
+     WHERE id = $6 AND check_out IS NULL
+     RETURNING *`,
+    [nowTime, workHours, overtimeHours, newStatus, user.id, rec.id, photoData, latNum, lngNum, addrText]
+  );
+  const attRecord = upd.rows[0];
+  if (!attRecord) throw new AppError('Shift already finished.', 409);
 
   await logFaceAttempt({
     companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: empMeta.created_by,
     attemptType: 'self_punch_out', status: 'success', matchConfidence, distance: matchDistance,
-    livenessVerified: Boolean(data?.livenessVerified), photoData, latitude: latNum, longitude: lngNum,
+    livenessVerified: true, photoData, latitude: latNum, longitude: lngNum,
     address: addrText, deviceId: devId, deviceName: devName, reason: 'Face verified & punched out', markedBy: user.id
   });
 
   return {
     stopResult,
-    justPunchedOut,
+    justPunchedOut: true,
     attendance: attRecord
       ? {
           hasPunchedIn: true,
@@ -4520,7 +4415,7 @@ exports.listShortcuts = async (user, query = {}) => {
             b.branch_name,
             d.name AS department_name,
             w.latitude AS route_lat, w.longitude AS route_lng, w.radius_m AS route_radius_m,
-            w.route_type, w.path_points AS route_path_points
+            w.route_type, w.route_color, w.path_points AS route_path_points
      FROM work_area_shortcuts sc
      JOIN employees e ON sc.employee_id = e.id
      LEFT JOIN branches b ON e.branch_id = b.id
@@ -4930,7 +4825,7 @@ exports.uploadWorkPhoto = async (user, { photoType, photoData, latitude, longitu
 };
 
 
-exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, livenessVerified, latitude, longitude, accuracy, address, deviceId, deviceFingerprint, deviceName }, io) => {
+exports.fieldEmployeeFaceLogin = async ({ proof, photoData, facePhoto, latitude, longitude, accuracy, address, deviceId, deviceFingerprint, deviceName }, io) => {
   await ensureWorkAreaTrackingSchema();
   const capturedPhoto = photoData || facePhoto || null;
   const devId = deviceId || deviceFingerprint || null;
@@ -4938,72 +4833,23 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, live
   const lngNum = longitude != null ? Number(longitude) : null;
   const addrText = address || (latNum != null && lngNum != null ? `${latNum.toFixed(5)}, ${lngNum.toFixed(5)}` : null);
 
-  if (!Array.isArray(descriptor) || descriptor.length !== 128) {
-    await logFaceAttempt({
-      attemptType: 'face_login', status: 'no_face', livenessVerified: Boolean(livenessVerified),
-      photoData: capturedPhoto, latitude: latNum, longitude: lngNum, address: addrText, deviceId: devId, deviceName,
-      reason: 'Valid 128D face descriptor missing'
-    });
-    throw new AppError('Valid face scan is required. Please look straight at the camera and blink.', 400);
-  }
-
-  const { rows: candidates } = await db.query(
+  if (!devId) throw new AppError('Use your approved phone.', 403);
+  // Limit matching to the approved phone. Never search across unrelated employers.
+  const { rows } = await db.query(
     `SELECT e.id AS emp_id, e.employee_code, e.first_name, e.last_name, e.created_by,
-            e.company_id, e.branch_id, e.face_descriptor,
-            u.id AS user_id, u.email, u.is_active
-     FROM employees e
-     LEFT JOIN users u ON e.user_id = u.id AND u.deleted_at IS NULL
-     WHERE e.deleted_at IS NULL
-       AND e.status = 'active'
-       AND (u.id IS NULL OR u.is_active = true)
-       AND e.face_descriptor IS NOT NULL`
-  );
-
-  let best = null;
-  let minDist = 999;
-  for (const c of candidates) {
-    let stored = c.face_descriptor;
-    if (typeof stored === 'string') {
-      try { stored = JSON.parse(stored); } catch { stored = null; }
-    }
-    if (!Array.isArray(stored) || stored.length !== 128) continue;
-    let sum = 0;
-    for (let i = 0; i < 128; i++) {
-      const diff = Number(descriptor[i]) - Number(stored[i]);
-      sum += diff * diff;
-    }
-    const dist = Math.sqrt(sum);
-    if (dist < minDist) {
-      minDist = dist;
-      best = c;
-    }
-  }
-
-  const matchConfidence = minDist < 10 ? Math.max(0, Math.min(100, Number(((1 - minDist) * 100).toFixed(1)))) : 0;
-  if (!best || minDist > 0.52) {
-    const reason = candidates.length === 0
-      ? 'No registered employee faces yet. Ask Admin/Supervisor to register your face first.'
-      : `Face did not match any registered employee (best match ${matchConfidence}%).`;
-    await logFaceAttempt({
-      companyId: best?.company_id || null,
-      branchId: best?.branch_id || null,
-      employeeId: best?.emp_id || null,
-      supervisorUserId: best?.created_by || null,
-      attemptType: 'face_login',
-      status: candidates.length === 0 ? 'not_enrolled' : 'mismatch',
-      matchConfidence,
-      distance: minDist < 10 ? Number(minDist.toFixed(4)) : null,
-      livenessVerified: Boolean(livenessVerified),
-      photoData: capturedPhoto,
-      latitude: latNum,
-      longitude: lngNum,
-      address: addrText,
-      deviceId: devId,
-      deviceName,
-      reason
-    });
-    throw new AppError(reason, 400);
-  }
+            e.company_id, e.branch_id, u.id AS user_id, u.email
+     FROM employee_registered_devices d
+     JOIN employees e ON e.id = d.employee_id
+     LEFT JOIN users u ON u.id = e.user_id
+     WHERE d.device_id = $1 AND d.approval_status = 'approved'
+       AND e.deleted_at IS NULL AND e.status = 'active' AND e.approval_status = 'approved'
+       AND (e.user_id IS NULL OR (u.is_active AND u.deleted_at IS NULL)) LIMIT 2`, [devId]);
+  if (rows.length !== 1) throw new AppError('Use your approved phone or sign in with your password.', 403);
+  const best = rows[0];
+  const match = await verifyFieldScan({ ...best, id: best.emp_id },
+    { proof, facePhoto: capturedPhoto, deviceId: devId, deviceName }, 'login', best.user_id);
+  const { confidence: matchConfidence, distance: minDist } = match;
+  const livenessVerified = true;
 
   // Enforce single active device session!
   let sessionId = null;
@@ -5053,7 +4899,7 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, live
   let punchNote = null;
   if (latNum != null && lngNum != null) {
     try {
-      const pRes = await exports.punchInAndStartTracking(
+      const pRes = await punchIn(
         userObj,
         {
           workAreaId: 'ALL',
@@ -5067,7 +4913,7 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, live
           deviceId: devId,
           deviceName
         },
-        io
+        io, match
       );
       trackingStarted = Boolean(pRes?.trackingStarted);
       punchNote = pRes?.warningMessage || pRes?.trackingNote || null;
@@ -5076,6 +4922,7 @@ exports.fieldEmployeeFaceLogin = async ({ descriptor, photoData, facePhoto, live
       console.warn('[FaceLogin] Auto punch-in/track warning:', err.message);
     }
   } else {
+    punchNote = 'Allow GPS to mark attendance.';
     await logFaceAttempt({
       companyId: best.company_id, branchId: best.branch_id, employeeId: best.emp_id, supervisorUserId: best.created_by,
       attemptType: 'face_login', status: 'success', matchConfidence, distance: Number(minDist.toFixed(4)),

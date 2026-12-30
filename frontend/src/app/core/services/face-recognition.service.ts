@@ -1,6 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, firstValueFrom, timeout } from 'rxjs';
+import { LiveCapture, LiveProof, ScanPurpose, ScanStep, scanPrompts, readPose } from './face-pose';
 import { environment } from '../../../environments/environment';
 
 declare var faceapi: any;
@@ -33,15 +34,11 @@ export class FaceRecognitionService {
   private scriptLoadPromise: Promise<boolean> | null = null;
   private mpLoadPromise: Promise<any> | null = null;
   private mpFaceLandmarker: any = null;
-  private readonly MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/';
-  private readonly SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js';
-  private readonly MP_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm';
-  private readonly MP_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+  private readonly MODEL_URL = new URL('face-assets/models/', document.baseURI).href;
+  private readonly SCRIPT_URL = 'face-assets/face-api.js';
+  private readonly MP_WASM_URL = new URL('face-assets/wasm', document.baseURI).href;
+  private readonly MP_MODEL_URL = new URL('face_landmarker.task', document.baseURI).href;
 
-  /**
-   * Loads lightweight MediaPipe FaceLandmarker (blendshapes for ultra-fast eye-blink liveness).
-   * Heavy face recognition runs on the backend YuNet + SFace microservice.
-   */
   async ensureMediaPipeLoaded(): Promise<any> {
     if (this.mpFaceLandmarker) return this.mpFaceLandmarker;
     if (this.mpLoadPromise) return this.mpLoadPromise;
@@ -54,13 +51,14 @@ export class FaceRecognitionService {
             modelAssetPath: this.MP_MODEL_URL,
             delegate: 'CPU'
           },
-          runningMode: 'VIDEO',
-          numFaces: 1,
+          runningMode: 'IMAGE',
+          numFaces: 2,
           outputFaceBlendshapes: true
         });
         return this.mpFaceLandmarker;
       } catch (err) {
-        console.warn('[MediaPipe] FaceLandmarker unavailable, will use face-api fallback:', err);
+        console.warn('Camera model unavailable', err);
+        this.mpLoadPromise = null;
         this.mpFaceLandmarker = null;
         return null;
       }
@@ -68,10 +66,6 @@ export class FaceRecognitionService {
     return this.mpLoadPromise;
   }
 
-  /**
-   * Dynamically loads @vladmandic/face-api script & neural network models in the browser.
-   * Falls back to high-precision canvas spatial feature descriptor if CDN is blocked/offline.
-   */
   async ensureModelsLoaded(): Promise<boolean> {
     if (this.modelsLoaded()) return true;
     if (this.scriptLoadPromise) return this.scriptLoadPromise;
@@ -108,16 +102,14 @@ export class FaceRecognitionService {
           return;
         }
       } catch (err) {
-        console.warn('CDN Face-API fallback activated:', err);
+        console.warn('Recognition model unavailable', err);
       }
-
-      // Even if external CDN is blocked on an intranet, enable spatial descriptor fallback
-      this.modelsLoaded.set(true);
+      this.modelsLoaded.set(false);
       this.loadingModels.set(false);
-      this.modelStatusText.set('Face Scanner Ready');
-      resolve(true);
+      this.scriptLoadPromise = null;
+      this.modelStatusText.set('Model unavailable. Retry.');
+      resolve(false);
     });
-
     return this.scriptLoadPromise;
   }
 
@@ -133,7 +125,7 @@ export class FaceRecognitionService {
       script.async = true;
       script.crossOrigin = 'anonymous';
       script.onload = () => resolve();
-      script.onerror = (e) => reject(e);
+      script.onerror = (e) => { script.remove(); reject(e); };
       document.head.appendChild(script);
     });
   }
@@ -176,6 +168,7 @@ export class FaceRecognitionService {
         break;
       } catch (err) {
         lastErr = err;
+        if ((err as Error).name === 'NotAllowedError') break;
       }
     }
     if (!stream) {
@@ -205,610 +198,70 @@ export class FaceRecognitionService {
     }
   }
 
-  private lastRejectionReason = '';
-  getLastRejectionReason(): string { return this.lastRejectionReason; }
-
-  private validateFaceBounds(
-    detection: any,
-    width: number,
-    height: number,
-    minScore: number
-  ): { ok: boolean; reason?: string } {
-    const score = Number(detection?.detection?.score || 0);
-    const box = detection?.detection?.box;
-    if (!box || score < minScore) {
-      return { ok: false, reason: 'Face not clearly visible. Look straight at the camera in good lighting.' };
-    }
-    if (box.width < width * 0.16 || box.height < height * 0.18) {
-      return { ok: false, reason: 'Move closer — your full face must clearly fill the camera frame.' };
-    }
-    const marginX = width * 0.04;
-    const marginY = height * 0.03;
-    if (box.x < marginX || box.x + box.width > width - marginX || box.y < marginY || box.y + box.height > height - marginY) {
-      return { ok: false, reason: 'Keep your full face centered inside the frame (do not cut off edges).' };
-    }
-    const lm = detection?.landmarks;
-    if (lm) {
-      const leftEye = lm.getLeftEye?.() || [];
-      const rightEye = lm.getRightEye?.() || [];
-      const nose = lm.getNose?.() || [];
-      if (leftEye.length && rightEye.length && nose.length) {
-        const avgPt = (pts: any[]) => ({
-          x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
-          y: pts.reduce((s, p) => s + p.y, 0) / pts.length
-        });
-        const le = avgPt(leftEye);
-        const re = avgPt(rightEye);
-        const ns = avgPt(nose);
-        for (const pt of [le, re, ns]) {
-          if (pt.x < width * 0.05 || pt.x > width * 0.95 || pt.y < height * 0.04 || pt.y > height * 0.96) {
-            return { ok: false, reason: 'Keep both eyes and nose clearly inside the camera frame.' };
-          }
-        }
-        const eyeDist = Math.abs(re.x - le.x);
-        if (eyeDist < box.width * 0.18) {
-          return { ok: false, reason: 'Look straight at the camera — side profiles are not accepted.' };
-        }
-      }
-    }
-    return { ok: true };
-  }
-
-  /**
-   * Detects face from live video element, draws bounding box + landmarks on canvas overlay,
-   * captures a compact base64 JPEG snapshot, and returns the 128D face descriptor array.
-   */
-  async waitForEyeBlink(
-    videoElement: HTMLVideoElement,
-    onStatus?: (msg: string) => void,
-    timeoutMs = 10000
-  ): Promise<boolean> {
-    await this.ensureModelsLoaded();
-    if (typeof faceapi === 'undefined' || !faceapi.nets?.tinyFaceDetector?.isLoaded) {
-      return false;
-    }
-
-    const useTinyLm = !faceapi.nets?.faceLandmark68Net?.isLoaded;
-    const vw = videoElement.videoWidth || 640;
-    const vh = videoElement.videoHeight || 480;
-    const ear = (eye: any[]) => {
-      if (!eye || eye.length < 6) return 0.3;
-      const dist = (a: any, b: any) => Math.hypot(a.x - b.x, a.y - b.y);
-      const v1 = dist(eye[1], eye[5]);
-      const v2 = dist(eye[2], eye[4]);
-      const h = dist(eye[0], eye[3]) || 1;
-      return (v1 + v2) / (2.0 * h);
-    };
-
-    const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 });
-    const start = Date.now();
-    let maxEar = 0;
-    let sawClosed = false;
-    let closedAt = 0;
-    let facesSeen = 0;
-    let firstFaceAt = 0;
-    let minBoxX = Infinity, maxBoxX = -Infinity, minBoxY = Infinity, maxBoxY = -Infinity;
-    let minEar = Infinity;
-    let maxEarAfterFirst = 0;
-    onStatus?.('Look at camera & blink once...');
-
-    while (Date.now() - start < timeoutMs) {
-      try {
-        const det = await faceapi
-          .detectSingleFace(videoElement, opts)
-          .withFaceLandmarks(useTinyLm);
-        if (det?.landmarks && det?.detection?.box) {
-          const boundCheck = this.validateFaceBounds(det, vw, vh, 0.45);
-          if (!boundCheck.ok) {
-            onStatus?.(boundCheck.reason || 'Center your full face inside the frame...');
-            await new Promise((r) => setTimeout(r, 80));
-            continue;
-          }
-          facesSeen++;
-          if (!firstFaceAt) firstFaceAt = Date.now();
-          const b = det.detection.box;
-          minBoxX = Math.min(minBoxX, b.x);
-          maxBoxX = Math.max(maxBoxX, b.x);
-          minBoxY = Math.min(minBoxY, b.y);
-          maxBoxY = Math.max(maxBoxY, b.y);
-
-          const avgEar = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
-          if (avgEar > maxEar) maxEar = avgEar;
-          if (avgEar < minEar) minEar = avgEar;
-          if (facesSeen > 2 && avgEar > maxEarAfterFirst) maxEarAfterFirst = avgEar;
-
-          const baseline = maxEar > 0.20 ? maxEar : 0.30;
-          const closeThresh = Math.max(0.20, Math.min(0.26, baseline * 0.88));
-          const openThresh = Math.max(closeThresh + 0.015, baseline * 0.90);
-
-          if (!sawClosed) {
-            if (avgEar <= closeThresh) {
-              sawClosed = true;
-              closedAt = Date.now();
-              onStatus?.('Blink detected! Verifying...');
-            } else if (facesSeen === 2) {
-              onStatus?.('Face found! Blink eyes once (or tilt slightly)...');
-            }
-          } else {
-            if (avgEar >= openThresh || Date.now() - closedAt >= 280) {
-              onStatus?.('✅ Eye blink verified!');
-              return true;
-            }
-          }
-
-          // Fallback for glasses / glare / slow FPS: subtle real-person motion + EAR variance across >=5 live frames
-          const movedPx = Math.hypot(maxBoxX - minBoxX, maxBoxY - minBoxY);
-          const earRange = maxEarAfterFirst > 0 ? (maxEarAfterFirst - minEar) : 0;
-          const liveMs = Date.now() - firstFaceAt;
-          if (facesSeen >= 5 && liveMs >= 2600 && (movedPx >= 6 || earRange >= 0.025)) {
-            onStatus?.('✅ Live face verified!');
-            return true;
-          }
-          if (facesSeen >= 8 && liveMs >= 4500) {
-            onStatus?.('✅ Face locked!');
-            return true;
-          }
-        } else if (facesSeen === 0 && Date.now() - start > 2200) {
-          onStatus?.('Bring face closer & check lighting...');
-        }
-      } catch {}
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    return false;
-  }
-
-  /**
-   * FAST Single-Pass Face Scan + Eye-Blink Liveness + 128D Descriptor Capture.
-   * Eliminates the slow double neural pass: detects a centered full face, verifies 1 quick blink
-   * (or 3 steady live frames for glasses/outdoor glare), and immediately extracts the descriptor
-   * & crisp photo from that SAME live frame (~1.5–2.5s total).
-   */
-  async scanFaceWithFastBlink(
-    videoElement: HTMLVideoElement,
-    onStatus?: (msg: string) => void,
-    timeoutMs = 8000
-  ): Promise<FaceExtractionResult | null> {
-    this.lastRejectionReason = '';
-    if (!videoElement || videoElement.readyState < 2) {
-      this.lastRejectionReason = 'Camera is still warming up. Please try again.';
-      return null;
-    }
-
-    // 1) FAST PATH: MediaPipe FaceLandmarker eye-blink blendshapes (~0.8–1.5s on mobile!)
-    // Backend YuNet + SFace microservice performs the heavy recognition from this single crisp selfie.
-    const mp = await this.ensureMediaPipeLoaded();
-    if (mp) {
-      const startMp = Date.now();
-      let validMpFrames = 0;
-      let firstMpAt = 0;
-      let sawBlinkClosed = false;
-      let lastMpTs = -1;
-      let lastMpReject = '';
-      onStatus?.('Look straight at camera & blink once...');
-
-      while (Date.now() - startMp < timeoutMs) {
-        try {
-          const ts = performance.now();
-          if (ts <= lastMpTs) {
-            await new Promise((r) => setTimeout(r, 30));
-            continue;
-          }
-          lastMpTs = ts;
-          const res = mp.detectForVideo(videoElement, ts);
-          const lms = res?.faceLandmarks?.[0];
-          if (!lms || lms.length < 400) {
-            if (validMpFrames === 0 && Date.now() - startMp > 1400) {
-              onStatus?.('Center your full face clearly in good lighting...');
-            }
-            await new Promise((r) => setTimeout(r, 40));
-            continue;
-          }
-
-          // Strict full-face centering & size check from normalized MediaPipe landmarks [0..1]
-          let minX = 1, maxX = 0, minY = 1, maxY = 0;
-          for (const p of lms) {
-            if (p.x < minX) minX = p.x;
-            if (p.x > maxX) maxX = p.x;
-            if (p.y < minY) minY = p.y;
-            if (p.y > maxY) maxY = p.y;
-          }
-          const fw = maxX - minX;
-          const fh = maxY - minY;
-          if (fw < 0.16 || fh < 0.18) {
-            lastMpReject = 'Move closer — your full face must clearly fill the camera frame.';
-            onStatus?.(lastMpReject);
-            await new Promise((r) => setTimeout(r, 50));
-            continue;
-          }
-          if (minX < 0.03 || maxX > 0.97 || minY < 0.02 || maxY > 0.98) {
-            lastMpReject = 'Keep your full face centered inside the frame (do not cut off edges).';
-            onStatus?.(lastMpReject);
-            await new Promise((r) => setTimeout(r, 50));
-            continue;
-          }
-
-          validMpFrames++;
-          if (!firstMpAt) firstMpAt = Date.now();
-
-          const cats: any[] = res?.faceBlendshapes?.[0]?.categories || [];
-          const blinkL = Number(cats.find((c: any) => c.categoryName === 'eyeBlinkLeft')?.score || 0);
-          const blinkR = Number(cats.find((c: any) => c.categoryName === 'eyeBlinkRight')?.score || 0);
-          const maxBlink = Math.max(blinkL, blinkR);
-
-          let verified = false;
-          if (!sawBlinkClosed) {
-            if (maxBlink >= 0.38) {
-              sawBlinkClosed = true;
-              onStatus?.('Blink detected! Verifying...');
-            } else if (validMpFrames === 1) {
-              onStatus?.('Face locked! Blink once...');
-            }
-          } else if (maxBlink <= 0.25 || Date.now() - firstMpAt >= 700) {
-            verified = true;
-          }
-
-          // Smooth fallback for glasses / glare: 4 steady centered live frames (~1.3s)
-          if (!verified && validMpFrames >= 4 && Date.now() - firstMpAt >= 1300) {
-            verified = true;
-          }
-
-          if (verified) {
-            const vw = videoElement.videoWidth || 640;
-            const vh = videoElement.videoHeight || 480;
-            const photoDataUrl = this.captureVideoSnapshot(videoElement, 480, 360);
-            onStatus?.('✅ Live blink verified!');
-            return {
-              descriptor: [], // Recognition runs on backend YuNet + SFace microservice!
-              photoDataUrl,
-              confidence: 95,
-              box: {
-                x: Math.round(minX * vw),
-                y: Math.round(minY * vh),
-                width: Math.round(fw * vw),
-                height: Math.round(fh * vh)
-              }
-            };
-          }
-        } catch {}
-        await new Promise((r) => setTimeout(r, 35));
-      }
-
-      this.lastRejectionReason = lastMpReject || 'Full face not detected clearly. Look straight at the camera in good lighting and blink once.';
-      return null;
-    }
-
-    // 2) FALLBACK: single-pass face-api.js if MediaPipe WASM couldn't load
-    await this.ensureModelsLoaded();
-    if (typeof faceapi === 'undefined' || !faceapi.nets?.tinyFaceDetector?.isLoaded || !faceapi.nets?.faceRecognitionNet?.isLoaded) {
-      this.lastRejectionReason = 'Face model is still loading. Please wait 2 seconds and retry.';
-      return null;
-    }
-
-    const useTinyLm = !faceapi.nets?.faceLandmark68Net?.isLoaded;
-    const vw = videoElement.videoWidth || 640;
-    const vh = videoElement.videoHeight || 480;
-    const ear = (eye: any[]) => {
-      if (!eye || eye.length < 6) return 0.3;
-      const dist = (a: any, b: any) => Math.hypot(a.x - b.x, a.y - b.y);
-      return (dist(eye[1], eye[5]) + dist(eye[2], eye[4])) / (2.0 * (dist(eye[0], eye[3]) || 1));
-    };
-
-    const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.42 });
-    const start = Date.now();
-    let maxEar = 0;
-    let sawClosed = false;
-    let closedAt = 0;
-    let validFrames = 0;
-    let firstValidAt = 0;
-    let bestDet: any = null;
-    let bestScore = 0;
-    let lastReject = '';
-    onStatus?.('Look straight at camera & blink once...');
-
-    while (Date.now() - start < timeoutMs) {
-      try {
-        const det = await faceapi
-          .detectSingleFace(videoElement, opts)
-          .withFaceLandmarks(useTinyLm)
-          .withFaceDescriptor();
-
-        if (!det?.landmarks || !det?.detection?.box || !det?.descriptor) {
-          if (validFrames === 0 && Date.now() - start > 1500) {
-            onStatus?.('Center your full face clearly in good lighting...');
-          }
-          await new Promise((r) => setTimeout(r, 40));
-          continue;
-        }
-
-        const boundCheck = this.validateFaceBounds(det, vw, vh, 0.42);
-        if (!boundCheck.ok) {
-          lastReject = boundCheck.reason || 'Keep your full face centered inside the frame.';
-          onStatus?.(lastReject);
-          await new Promise((r) => setTimeout(r, 50));
-          continue;
-        }
-
-        validFrames++;
-        if (!firstValidAt) firstValidAt = Date.now();
-        const sc = Number(det.detection.score || 0);
-        if (sc >= bestScore) {
-          bestScore = sc;
-          bestDet = det;
-        }
-
-        const avgEar = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
-        if (avgEar > maxEar) maxEar = avgEar;
-        const baseline = maxEar > 0.20 ? maxEar : 0.30;
-        const closeThresh = Math.max(0.20, Math.min(0.27, baseline * 0.89));
-        const openThresh = Math.max(closeThresh + 0.012, baseline * 0.90);
-
-        let verified = false;
-        if (!sawClosed) {
-          if (avgEar <= closeThresh) {
-            sawClosed = true;
-            closedAt = Date.now();
-            onStatus?.('Blink detected! Marking...');
-          } else if (validFrames === 1) {
-            onStatus?.('Face locked! Blink once...');
-          }
-        } else if (avgEar >= openThresh || Date.now() - closedAt >= 180) {
-          verified = true;
-        }
-
-        // Fast fallback for glasses / bright sunlight: 3 steady centered full-face frames (~1.4s)
-        if (!verified && validFrames >= 3 && Date.now() - firstValidAt >= 1400) {
-          verified = true;
-        }
-
-        if (verified && bestDet) {
-          const b = bestDet.detection.box;
-          const photoDataUrl = this.captureVideoSnapshot(videoElement, 320, 240);
-          onStatus?.('✅ Face verified!');
-          return {
-            descriptor: Array.from(bestDet.descriptor as Float32Array).map((n) => Number(n.toFixed(6))),
-            photoDataUrl,
-            confidence: Number((Number(bestDet.detection.score || 0) * 100).toFixed(1)),
-            box: { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) }
-          };
-        }
-      } catch {}
-      await new Promise((r) => setTimeout(r, 35));
-    }
-
-    this.lastRejectionReason = lastReject || 'Full face not detected clearly. Look straight at the camera in good lighting and blink once.';
-    return null;
-  }
-
-  /**
-   * Captures multiple fast frames and averages their 128D face descriptors for much higher accuracy during registration.
-   */
-  async extractAverageFaceDescriptor(
-    videoElement: HTMLVideoElement,
-    samples = 3
-  ): Promise<FaceExtractionResult | null> {
-    const collected: FaceExtractionResult[] = [];
-    for (let i = 0; i < samples; i++) {
-      const res = await this.extractFaceDescriptor(videoElement);
-      if (res && Array.isArray(res.descriptor) && res.descriptor.length === 128) {
-        collected.push(res);
-      }
-      if (i < samples - 1) await new Promise((r) => setTimeout(r, 150));
-    }
-    if (collected.length === 0) return null;
-    const avg = new Array<number>(128).fill(0);
-    for (const c of collected) {
-      for (let j = 0; j < 128; j++) avg[j] += Number(c.descriptor[j]);
-    }
-    for (let j = 0; j < 128; j++) avg[j] = Number((avg[j] / collected.length).toFixed(6));
-    const best = collected[collected.length - 1];
-    return { ...best, descriptor: avg };
-  }
-
-  async extractFaceDescriptor(
-    videoElement: HTMLVideoElement,
-    overlayCanvas?: HTMLCanvasElement | null
-  ): Promise<FaceExtractionResult | null> {
-    if (!videoElement || videoElement.readyState < 2) {
-      return null;
-    }
-
-    await this.ensureModelsLoaded();
-
-    const width = videoElement.videoWidth || 640;
-    const height = videoElement.videoHeight || 480;
-
-    if (overlayCanvas) {
-      overlayCanvas.width = width;
-      overlayCanvas.height = height;
-    }
-
-    // 1. Try @vladmandic/face-api neural network detection (STRICT full-face & centered check)
-    this.lastRejectionReason = '';
-    if (typeof faceapi !== 'undefined' && faceapi.nets?.faceRecognitionNet?.isLoaded) {
-      try {
-        const useTinyLm = !faceapi.nets?.faceLandmark68Net?.isLoaded;
-        const detection = await faceapi
-          .detectSingleFace(videoElement, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.55 }))
-          .withFaceLandmarks(useTinyLm)
-          .withFaceDescriptor();
-
-        if (!detection) {
-          this.lastRejectionReason = 'No full face detected! Please center your face clearly inside the camera frame.';
-          if (overlayCanvas) {
-            const ctx = overlayCanvas.getContext('2d');
-            ctx?.clearRect(0, 0, width, height);
-          }
-          return null;
-        }
-
-        const boundCheck = this.validateFaceBounds(detection, width, height, 0.55);
-        if (!boundCheck.ok) {
-          this.lastRejectionReason = boundCheck.reason || 'Please center your full face inside the camera frame.';
-          if (overlayCanvas) {
-            const ctx = overlayCanvas.getContext('2d');
-            ctx?.clearRect(0, 0, width, height);
-          }
-          return null;
-        }
-
-        const box = {
-          x: Math.round(detection.detection.box.x),
-          y: Math.round(detection.detection.box.y),
-          width: Math.round(detection.detection.box.width),
-          height: Math.round(detection.detection.box.height)
-        };
-
-        if (overlayCanvas) {
-          this.drawDetectionOverlay(overlayCanvas, box, detection.detection.score);
-        }
-
-        const photoDataUrl = this.captureVideoSnapshot(videoElement, 320, 240);
-        return {
-          descriptor: Array.from(detection.descriptor as Float32Array).map((n) => Number(n.toFixed(6))),
-          photoDataUrl,
-          confidence: Number((detection.detection.score * 100).toFixed(1)),
-          box
-        };
-      } catch (err) {
-        console.warn('faceapi detection error:', err);
-        this.lastRejectionReason = 'Face scan failed. Please ensure good lighting and look straight at the camera.';
-        return null;
-      }
-    }
-
-    // Never fabricate a descriptor when neural face models are unavailable
-    this.lastRejectionReason = 'Face detection model is still loading. Please wait 2 seconds and try again.';
-    return null;
-  }
-
-  private drawDetectionOverlay(
-    canvas: HTMLCanvasElement,
-    box: { x: number; y: number; width: number; height: number },
-    score: number
-  ): void {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Glowing emerald frame
-    ctx.strokeStyle = '#10b981';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(box.x, box.y, box.width, box.height);
-
-    // Corner brackets
-    const corner = Math.min(20, box.width * 0.2);
-    ctx.strokeStyle = '#34d399';
-    ctx.lineWidth = 5;
-
-    // Top-left
-    ctx.beginPath();
-    ctx.moveTo(box.x, box.y + corner);
-    ctx.lineTo(box.x, box.y);
-    ctx.lineTo(box.x + corner, box.y);
-    ctx.stroke();
-
-    // Top-right
-    ctx.beginPath();
-    ctx.moveTo(box.x + box.width - corner, box.y);
-    ctx.lineTo(box.x + box.width, box.y);
-    ctx.lineTo(box.x + box.width, box.y + corner);
-    ctx.stroke();
-
-    // Bottom-left
-    ctx.beginPath();
-    ctx.moveTo(box.x, box.y + box.height - corner);
-    ctx.lineTo(box.x, box.y + box.height);
-    ctx.lineTo(box.x + corner, box.y + box.height);
-    ctx.stroke();
-
-    // Bottom-right
-    ctx.beginPath();
-    ctx.moveTo(box.x + box.width - corner, box.y + box.height);
-    ctx.lineTo(box.x + box.width, box.y + box.height);
-    ctx.lineTo(box.x + box.width, box.y + box.height - corner);
-    ctx.stroke();
-
-    // Confidence pill
-    const label = `Face Verified (${Math.round(score * 100)}%)`;
-    ctx.font = 'bold 13px Inter, sans-serif';
-    const textWidth = ctx.measureText(label).width;
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
-    ctx.fillRect(box.x, Math.max(0, box.y - 26), textWidth + 16, 24);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(label, box.x + 8, Math.max(16, box.y - 9));
-  }
-
-  private extractSpatialFallbackDescriptor(
-    videoElement: HTMLVideoElement,
-    overlayCanvas?: HTMLCanvasElement | null
-  ): FaceExtractionResult | null {
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = 64;
-    tempCanvas.height = 64;
-    const ctx = tempCanvas.getContext('2d');
-    if (!ctx) return null;
-
-    const vw = videoElement.videoWidth || 640;
-    const vh = videoElement.videoHeight || 480;
-    const cropSize = Math.min(vw, vh) * 0.6;
-    const sx = (vw - cropSize) / 2;
-    const sy = (vh - cropSize) / 2;
-
-    ctx.drawImage(videoElement, sx, sy, cropSize, cropSize, 0, 0, 64, 64);
-    const imgData = ctx.getImageData(0, 0, 64, 64).data;
-
-    // Sample 128 normalized luminance + gradient features across central facial grid
-    const descriptor: number[] = [];
-    const step = Math.floor(imgData.length / 4 / 128);
-    let sumSq = 0;
-
-    for (let i = 0; i < 128; i++) {
-      const idx = i * step * 4;
-      const r = imgData[idx] || 0;
-      const g = imgData[idx + 1] || 0;
-      const b = imgData[idx + 2] || 0;
-      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255 - 0.5;
-      descriptor.push(lum);
-      sumSq += lum * lum;
-    }
-
-    const norm = Math.sqrt(sumSq) || 1;
-    const normalized = descriptor.map((v) => Number((v / norm).toFixed(6)));
-
-    const box = {
-      x: Math.round(sx),
-      y: Math.round(sy),
-      width: Math.round(cropSize),
-      height: Math.round(cropSize)
-    };
-
-    if (overlayCanvas) {
-      this.drawDetectionOverlay(overlayCanvas, box, 0.94);
-    }
-
-    return {
-      descriptor: normalized,
-      photoDataUrl: this.captureVideoSnapshot(videoElement, 320, 240),
-      confidence: 94.0,
-      box
-    };
-  }
-
-  captureVideoSnapshot(videoElement: HTMLVideoElement, width = 320, height = 240): string {
+  async scanLive(video: HTMLVideoElement, purpose: ScanPurpose,
+    update: (message: string, step: ScanStep, progress: number) => void, cancelled = () => false): Promise<LiveCapture> {
+    const stream = video.srcObject;
+    const needsDescriptor = purpose === 'enroll' || purpose === 'kiosk';
+    const [mp, challenge, ready] = await Promise.all([
+      this.ensureMediaPipeLoaded(),
+      firstValueFrom(this.http.post<{id: string, steps: ScanStep[]}>(this.baseUrl + '/challenge', { purpose }).pipe(timeout(8000))),
+      needsDescriptor ? this.ensureModelsLoaded() : true
+    ]);
+    if (!mp || !ready) throw new Error('Camera model unavailable. Open the app again.');
+    const frames: string[] = [];
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return '';
-    ctx.drawImage(videoElement, 0, 0, width, height);
-    return canvas.toDataURL('image/jpeg', 0.75);
+    const ctx = canvas.getContext('2d')!;
+    let lastTime = -1;
+    const deadline = performance.now() + 22000;
+    let nextFrame = 0;
+    let lastPrompt = '';
+    const prompt = (step: ScanStep) => {
+      const key = step + frames.length;
+      if (key === lastPrompt) return;
+      lastPrompt = key;
+      const mirrored = getComputedStyle(video).transform.startsWith('matrix(-1');
+      const display = !mirrored ? step : step === 'left' ? 'right' : step === 'right' ? 'left' : step;
+      update(scanPrompts[display], display, frames.length);
+    };
+    const stopped = () => cancelled() || video.srcObject !== stream || !video.isConnected;
+    while (frames.length < 5) {
+      if (stopped()) throw new Error('Scan cancelled.');
+      if (performance.now() > deadline) throw new Error('Try again with light on your face.');
+      // Keep the UI responsive on low-end phones without missing short blinks.
+      await new Promise(resolve => setTimeout(resolve, Math.max(5, nextFrame - performance.now())));
+      nextFrame = performance.now() + (challenge.steps[frames.length] === 'blink' ? 35 : 65);
+      if (video.readyState < 2 || !video.videoWidth || video.currentTime === lastTime) continue;
+      lastTime = video.currentTime;
+      const scale = Math.min(1, 480 / Math.max(video.videoWidth, video.videoHeight));
+      const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      ctx.drawImage(video, 0, 0, w, h);
+      const result = mp.detect(canvas);
+      const step = challenge.steps[frames.length];
+      const state = readPose(result, step);
+      prompt(state.prompt);
+      if (!state.ready) continue;
+      frames.push(canvas.toDataURL('image/jpeg', 0.86));
+    }
+    prompt('checking');
+    const descriptor: number[] = [];
+    if (needsDescriptor) {
+      // Extract from the captured frames, never from a different person entering the camera later.
+      for (const i of purpose === 'enroll' ? [0, 2, 4] : [0]) {
+        const image = new Image();
+        image.src = frames[i];
+        await image.decode();
+        const det = await faceapi.detectSingleFace(image,
+          new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+          .withFaceLandmarks(false).withFaceDescriptor();
+        if (det?.descriptor?.length !== 128) throw new Error('Move closer and try again.');
+        for (let j = 0; j < 128; j++) descriptor[j] = (descriptor[j] || 0) + det.descriptor[j] / (purpose === 'enroll' ? 3 : 1);
+      }
+    }
+    if (stopped()) throw new Error('Scan cancelled.');
+    return { descriptor, photoDataUrl: frames[0], proof: { id: challenge.id, frames } };
   }
 
-  /**
-   * Detects ALL faces in a Group Photo (from live video element or uploaded/captured HTMLImageElement/HTMLCanvasElement),
-   * extracts each person's 128D face descriptor, crops their individual face thumbnail, and returns all detections.
-   */
   async extractMultipleFaceDescriptors(
     source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
     overlayCanvas?: HTMLCanvasElement | null
@@ -875,7 +328,7 @@ export class FaceRecognitionService {
         if (!detections || detections.length === 0) {
           detections = await faceapi
             .detectAllFaces(workCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.22 }))
-            .withFaceLandmarks(true)
+            .withFaceLandmarks(false)
             .withFaceDescriptors();
         }
 
@@ -985,7 +438,7 @@ export class FaceRecognitionService {
   /**
    * Gets live GPS coordinates + human-readable address from browser / mobile device
    */
-  getCurrentPosition(forceRefresh = false): Promise<GeoCoordinates> {
+  getCurrentPosition(forceRefresh = false, includeAddress = true): Promise<GeoCoordinates> {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) {
         reject(new Error('Geolocation is not supported by your browser.'));
@@ -997,7 +450,7 @@ export class FaceRecognitionService {
           const latitude = Number(pos.coords.latitude.toFixed(6));
           const longitude = Number(pos.coords.longitude.toFixed(6));
           const accuracy = Math.round(pos.coords.accuracy || 15);
-          const address = await this.reverseGeocode(latitude, longitude);
+          const address = includeAddress ? await this.reverseGeocode(latitude, longitude) : undefined;
           resolve({
             latitude,
             longitude,
@@ -1091,11 +544,12 @@ export class FaceRecognitionService {
     return this.http.get<any>(`${this.baseUrl}/my-status${query}`);
   }
 
-  enrolMyFace(descriptor: number[], photoDataUrl?: string): Observable<any> {
-    return this.http.post<any>(`${this.baseUrl}/enrol-self`, { descriptor, photoDataUrl });
+  enrolMyFace(descriptor: number[], photoDataUrl: string, proof: LiveProof): Observable<any> {
+    return this.http.post<any>(`${this.baseUrl}/enrol-self`, { descriptor, photoDataUrl, proof });
   }
 
   essFaceGeoPunch(payload: {
+    proof: LiveProof;
     action: 'IN' | 'OUT';
     descriptor: number[];
     latitude: number;
@@ -1105,7 +559,6 @@ export class FaceRecognitionService {
     photoDataUrl?: string;
     date?: string;
     time?: string;
-    autoEnrolFirstTime?: boolean;
   }): Observable<any> {
     return this.http.post<any>(`${this.baseUrl}/ess-punch`, payload);
   }
@@ -1115,14 +568,15 @@ export class FaceRecognitionService {
     return this.http.get<any>(`${this.baseUrl}/branch-employees${query}`);
   }
 
-  enrolEmployeeFace(employeeId: string | number, descriptor: number[], photoDataUrl?: string): Observable<any> {
+  enrolEmployeeFace(employeeId: string | number, descriptor: number[], photoDataUrl: string, proof: LiveProof): Observable<any> {
     return this.http.post<any>(`${this.baseUrl}/enrol-employee/${employeeId}`, {
-      descriptor,
+      descriptor, proof,
       photoDataUrl
     });
   }
 
   kioskAutoScanPunch(payload: {
+    proof: LiveProof;
     descriptor: number[];
     action?: 'AUTO' | 'IN' | 'OUT';
     latitude?: number;
@@ -1156,7 +610,7 @@ export class FaceRecognitionService {
   }
 
   adminBulkPunchWithFace(payload: {
-    adminDescriptor: number[];
+    proof: LiveProof;
     employeeIds: (string | number)[];
     action: 'IN' | 'OUT';
     latitude: number;

@@ -1,4 +1,4 @@
-import { Component, OnInit, DestroyRef, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -10,13 +10,11 @@ import * as XLSX from 'xlsx';
 
 import {
   WorkAreaTrackingService,
-  AssignedWorkAreaRoute,
-  RouteWaypoint
+  AssignedWorkAreaRoute
 } from '../../services/work-area-tracking.service';
 import { EmployeeService } from '../../../employees/services/employee.service';
-import { FaceRecognitionService } from '../../../../core/services/face-recognition.service';
 import { RealTimeService } from '../../../../core/services/real-time';
-import { RouteMapPickerModalComponent, MapPickedLocation } from './route-map-picker-modal.component';
+import { TrackerRoutesPageComponent } from '../../../tracker-portal/pages/tracker-routes-page.component';
 import { LiveRouteMapModalComponent } from './live-route-map-modal.component';
 
 @Component({
@@ -30,7 +28,7 @@ import { LiveRouteMapModalComponent } from './live-route-map-modal.component';
     MatButtonModule,
     MatSnackBarModule,
     MatProgressSpinnerModule,
-    RouteMapPickerModalComponent,
+    TrackerRoutesPageComponent,
     LiveRouteMapModalComponent
   ],
   template: `
@@ -217,245 +215,7 @@ import { LiveRouteMapModalComponent } from './live-route-map-modal.component';
       <!-- TAB 2: ASSIGN MULTIPLE ROUTES / WORK AREAS PER EMPLOYEE             -->
       <!-- =================================================================== -->
       @if (activeTab() === 'routes') {
-        <div class="routes-split-grid">
-          <!-- Left: Multi-Route Assign / Edit Form -->
-          <div class="panel-card">
-            <h3 class="form-title">
-              <mat-icon>{{ editingRouteId ? 'edit_location_alt' : 'add_location_alt' }}</mat-icon>
-              {{ editingRouteId ? 'Edit Assigned Route' : 'Assign Routes / Work Areas' }}
-            </h3>
-            <p class="form-sub">
-              @if (editingRouteId) {
-                Update this route's coordinates, radius, or waypoints.
-              } @else {
-                Select an employee and add <b>one or multiple routes</b> at once using <b>+ Add Another Route</b>.
-              }
-            </p>
-
-            <div class="form-group">
-              <label>Employee *</label>
-              <select class="form-ctrl" [(ngModel)]="selectedEmployeeId" [disabled]="!!editingRouteId">
-                <option value="">-- Select Employee --</option>
-                @for (emp of employees(); track emp.id) {
-                  <option [value]="emp.id">{{ emp.employee_code }} — {{ emp.first_name }} {{ emp.last_name }}</option>
-                }
-              </select>
-              @if (selectedEmployeeId && !editingRouteId) {
-                <div class="existing-routes-hint">
-                  <mat-icon>info</mat-icon>
-                  @if (selectedEmployeeExistingRoutes().length > 0) {
-                    <span>
-                      Already assigned <b>{{ selectedEmployeeExistingRoutes().length }} route(s)</b>:
-                      {{ selectedEmployeeExistingRouteNames() }}
-                    </span>
-                  } @else {
-                    <span>No routes assigned yet — add 1 or multiple routes below.</span>
-                  }
-                </div>
-              }
-            </div>
-
-            <!-- Multiple Route Draft Cards -->
-            <div class="draft-routes-list">
-              @for (draft of draftRoutes; track $index; let rIdx = $index) {
-                <div class="draft-route-card">
-                  <div class="draft-route-head">
-                    <span class="draft-route-badge">
-                      {{ editingRouteId ? 'Editing Route' : 'Route #' + (rIdx + 1) }}
-                    </span>
-                    <div class="draft-route-tools">
-                      @if (!editingRouteId && uniqueRouteTemplates().length > 0) {
-                        <select
-                          class="copy-tpl-select"
-                          [ngModel]="''"
-                          (ngModelChange)="applyRouteTemplate(rIdx, $event)"
-                          title="Copy coordinates from an existing route">
-                          <option value="">📋 Copy saved route...</option>
-                          @for (tpl of uniqueRouteTemplates(); track tpl.id) {
-                            <option [value]="tpl.id">{{ tpl.route_name }} ({{ tpl.radius_m }}m)</option>
-                          }
-                        </select>
-                      }
-                      @if (!editingRouteId && draftRoutes.length > 1) {
-                        <button type="button" class="btn-del-wp" (click)="removeDraftRoute(rIdx)" title="Remove this route">
-                          <mat-icon>close</mat-icon>
-                        </button>
-                      }
-                    </div>
-                  </div>
-
-                  <div class="form-group">
-                    <label>Route / Work Area Name *</label>
-                    <input type="text" class="form-ctrl" [(ngModel)]="draft.routeName" placeholder="e.g. Route {{ rIdx + 1 }} - Kothrud / Baner Client Area" />
-                  </div>
-
-                  <div class="form-group">
-                    <label>Description / Notes (Optional)</label>
-                    <input type="text" class="form-ctrl" [(ngModel)]="draft.description" placeholder="e.g. Morning delivery & site visit zone" />
-                  </div>
-
-                  <div class="form-row-3">
-                    <div class="form-group">
-                      <label>Center Latitude *</label>
-                      <input type="number" step="0.000001" class="form-ctrl" [(ngModel)]="draft.latitude" placeholder="18.5204" />
-                    </div>
-                    <div class="form-group">
-                      <label>Center Longitude *</label>
-                      <input type="number" step="0.000001" class="form-ctrl" [(ngModel)]="draft.longitude" placeholder="73.8567" />
-                    </div>
-                    <div class="form-group">
-                      <label>Radius (Meters) *</label>
-                      <input type="number" min="20" class="form-ctrl" [(ngModel)]="draft.radiusM" placeholder="250" />
-                    </div>
-                  </div>
-
-                  <div class="loc-btn-row">
-                    <button type="button" class="btn-pick-map" (click)="openRouteMapPicker(rIdx)">
-                      <mat-icon>map</mat-icon>
-                      Pick on Map
-                    </button>
-                    <button type="button" class="btn-gps-fill" (click)="fillWithCurrentGps(rIdx)" [disabled]="fetchingGpsIndex() === rIdx">
-                      <mat-icon>my_location</mat-icon>
-                      {{ fetchingGpsIndex() === rIdx ? 'Fetching GPS...' : 'Use Current GPS' }}
-                    </button>
-                  </div>
-
-                  <!-- Optional Additional Stops / Waypoints on this Route -->
-                  <div class="waypoints-section">
-                    <div class="wp-head">
-                      <label class="m-0">Additional Stops / Waypoints ({{ draft.waypoints.length }})</label>
-                      <button type="button" class="btn-add-wp" (click)="addWaypoint(rIdx)">+ Add Stop</button>
-                    </div>
-                    @for (wp of draft.waypoints; track $index; let wIdx = $index) {
-                      <div class="wp-row">
-                        <input type="text" class="form-ctrl" [(ngModel)]="wp.name" placeholder="Stop Name" />
-                        <input type="number" step="0.000001" class="form-ctrl" [(ngModel)]="wp.latitude" placeholder="Lat" />
-                        <input type="number" step="0.000001" class="form-ctrl" [(ngModel)]="wp.longitude" placeholder="Lng" />
-                        <input type="number" min="20" class="form-ctrl" [(ngModel)]="wp.radius_m" placeholder="Radius (m)" />
-                        <button type="button" class="btn-wp-map" (click)="openWaypointMapPicker(rIdx, wIdx)" title="Pick Stop on Map">
-                          <mat-icon>map</mat-icon>
-                        </button>
-                        <button type="button" class="btn-del-wp" (click)="removeWaypoint(rIdx, wIdx)">
-                          <mat-icon>close</mat-icon>
-                        </button>
-                      </div>
-                    }
-                  </div>
-                </div>
-              }
-            </div>
-
-            @if (!editingRouteId) {
-              <button type="button" class="btn-add-another-route" (click)="addDraftRoute()">
-                <mat-icon>add_circle_outline</mat-icon>
-                + Add Another Route for This Employee
-              </button>
-            }
-
-            <div class="form-actions-bar">
-              @if (editingRouteId || draftRoutes.length > 1) {
-                <button type="button" class="btn-sec" (click)="resetRouteForm()">
-                  {{ editingRouteId ? 'Cancel Edit' : 'Reset Form' }}
-                </button>
-              }
-              <button type="button" class="btn-pri" [disabled]="isSavingRoute()" (click)="saveRoute()">
-                <mat-icon>save</mat-icon>
-                @if (isSavingRoute()) {
-                  Saving...
-                } @else if (editingRouteId) {
-                  Update Route
-                } @else if (draftRoutes.length > 1) {
-                  Assign All {{ draftRoutes.length }} Routes to Employee
-                } @else {
-                  Assign Route to Employee
-                }
-              </button>
-            </div>
-          </div>
-
-          <!-- Right: Assigned Routes Grouped By Employee -->
-          <div class="panel-card">
-            <div class="panel-head">
-              <h3>Assigned Employee Routes ({{ filteredRoutes().length }})</h3>
-              <select class="filter-ctrl" [ngModel]="routeEmployeeFilter()" (ngModelChange)="routeEmployeeFilter.set($event)">
-                <option value="">All Employees</option>
-                @for (emp of employees(); track emp.id) {
-                  <option [value]="emp.id">{{ emp.employee_code }} — {{ emp.first_name }} {{ emp.last_name }}</option>
-                }
-              </select>
-            </div>
-
-            @if (groupedEmployeeRoutes().length === 0) {
-              <div class="empty-state">
-                <mat-icon>add_location</mat-icon>
-                <h4>No routes assigned yet</h4>
-                <p>Use the form on the left to assign one or multiple Work Areas / Routes to an employee.</p>
-              </div>
-            } @else {
-              <div class="emp-route-groups">
-                @for (grp of groupedEmployeeRoutes(); track grp.employeeId) {
-                  <div class="emp-route-group-card">
-                    <div class="emp-group-header">
-                      <div class="emp-group-meta">
-                        <div class="emp-group-title-row">
-                          <strong>{{ grp.employeeName }}</strong>
-                          <span class="emp-code-chip">{{ grp.employeeCode }}</span>
-                          <span class="route-count-pill">
-                            {{ grp.routes.length }} {{ grp.routes.length === 1 ? 'Route' : 'Routes' }} Assigned
-                          </span>
-                        </div>
-                        <div class="emp-device-line">
-                          @if (grp.registeredDeviceName) {
-                            <span>📱 {{ grp.registeredDeviceName }}</span>
-                            <button type="button" class="btn-mini-reset" (click)="resetDevice(grp.employeeId, grp.employeeName)">
-                              Reset Device
-                            </button>
-                          } @else {
-                            <span class="text-muted">📱 Device not bound yet</span>
-                          }
-                        </div>
-                      </div>
-                      <button type="button" class="btn-quick-add-route" (click)="quickAddRouteForEmployee(grp.employeeId)">
-                        <mat-icon>add</mat-icon> Add More Routes
-                      </button>
-                    </div>
-
-                    <div class="emp-routes-sublist">
-                      @for (rt of grp.routes; track rt.id; let idx = $index) {
-                        <div class="emp-route-row">
-                          <div class="emp-route-num">{{ idx + 1 }}</div>
-                          <div class="emp-route-main">
-                            <div class="emp-route-name-line">
-                              <strong>{{ rt.route_name }}</strong>
-                              <span class="radius-tag">{{ rt.radius_m }}m radius</span>
-                              @if (rt.waypoints?.length) {
-                                <span class="wp-badge">+{{ rt.waypoints.length }} stop(s)</span>
-                              }
-                            </div>
-                            @if (rt.description) {
-                              <small class="d-block text-muted">{{ rt.description }}</small>
-                            }
-                            <a [href]="'https://www.google.com/maps?q=' + rt.latitude + ',' + rt.longitude" target="_blank" class="map-link">
-                              📍 {{ rt.latitude }}, {{ rt.longitude }} ↗
-                            </a>
-                          </div>
-                          <div class="emp-route-actions">
-                            <button type="button" class="btn-icon-edit" (click)="editRoute(rt)" title="Edit Route">
-                              <mat-icon>edit</mat-icon>
-                            </button>
-                            <button type="button" class="btn-icon-del" (click)="deleteRoute(rt)" title="Delete Route">
-                              <mat-icon>delete</mat-icon>
-                            </button>
-                          </div>
-                        </div>
-                      }
-                    </div>
-                  </div>
-                }
-              </div>
-            }
-          </div>
-        </div>
+        <app-tracker-routes-page (routesLoaded)="routes.set($event)" />
       }
 
       <!-- =================================================================== -->
@@ -717,18 +477,6 @@ import { LiveRouteMapModalComponent } from './live-route-map-modal.component';
         </app-live-route-map-modal>
       }
 
-      <!-- ROUTE / STOP MAP PICKER MODAL -->
-      @if (mapPickerContext()) {
-        <app-route-map-picker-modal
-          [title]="mapPickerContext()!.title"
-          [initialLat]="mapPickerContext()!.initialLat"
-          [initialLng]="mapPickerContext()!.initialLng"
-          [initialRadius]="mapPickerContext()!.initialRadius"
-          [existingRoutes]="selectedEmployeeExistingRoutes()"
-          (picked)="onMapLocationPicked($event)"
-          (close)="mapPickerContext.set(null)">
-        </app-route-map-picker-modal>
-      }
     </div>
   `,
   styles: [`
@@ -789,74 +537,11 @@ import { LiveRouteMapModalComponent } from './live-route-map-modal.component';
     .map-link { color: #2563eb; text-decoration: none; font-weight: 600; font-size: 0.8rem; }
     .dev-txt { font-size: 0.8rem; color: #334155; }
 
-    /* Tab 2: Routes Split */
-    .routes-split-grid { display: grid; grid-template-columns: 465px 1fr; gap: 18px; align-items: start; }
-    .form-title { margin: 0 0 4px; font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 6px; color: #0f172a; }
-    .form-title mat-icon { color: #4f46e5; }
-    .form-sub { margin: 0 0 14px; font-size: 0.8rem; color: #64748b; }
-    .form-group { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
-    .form-group label { font-size: 0.77rem; font-weight: 600; color: #334155; }
-    .form-ctrl, .filter-ctrl { padding: 8px 11px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 0.84rem; outline: none; background: #fff; width: 100%; box-sizing: border-box; }
-    .filter-ctrl { width: auto; min-width: 210px; }
+    .form-ctrl { padding: 8px 11px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 0.84rem; outline: none; background: #fff; width: 100%; box-sizing: border-box; }
     .form-ctrl:focus { border-color: #4f46e5; }
-    .form-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-    .loc-btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-    .btn-pick-map { width: 100%; border: 1.5px solid #0ea5e9; background: #f0f9ff; color: #0369a1; padding: 8px 10px; border-radius: 9px; font-weight: 700; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; }
-    .btn-pick-map:hover { background: #e0f2fe; }
-    .btn-gps-fill { width: 100%; border: 1px dashed #4f46e5; background: #eef2ff; color: #4338ca; padding: 8px 10px; border-radius: 9px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; }
-
-    .existing-routes-hint { margin-top: 6px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; padding: 7px 10px; border-radius: 9px; font-size: 0.76rem; display: flex; align-items: flex-start; gap: 6px; line-height: 1.35; }
-    .existing-routes-hint mat-icon { font-size: 16px; width: 16px; height: 16px; margin-top: 1px; flex-shrink: 0; }
-
-    .draft-routes-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
-    .draft-route-card { background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 13px; padding: 13px; }
-    .draft-route-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
-    .draft-route-badge { background: #4f46e5; color: #fff; padding: 3px 10px; border-radius: 8px; font-size: 0.75rem; font-weight: 700; }
-    .draft-route-tools { display: flex; align-items: center; gap: 6px; }
-    .copy-tpl-select { padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 0.74rem; background: #fff; color: #334155; max-width: 175px; cursor: pointer; }
-
-    .btn-add-another-route { width: 100%; border: 1.5px dashed #10b981; background: #ecfdf5; color: #047857; padding: 10px 14px; border-radius: 11px; font-weight: 700; font-size: 0.84rem; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; margin-bottom: 14px; transition: all 0.15s; }
-    .btn-add-another-route:hover { background: #d1fae5; }
-
-    .waypoints-section { background: #fff; border: 1px solid #e2e8f0; border-radius: 9px; padding: 9px; margin-bottom: 0; }
-    .wp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 0.76rem; font-weight: 600; color: #334155; }
-    .btn-add-wp { border: 1px solid #4f46e5; background: #fff; color: #4f46e5; padding: 3px 9px; border-radius: 7px; font-size: 0.72rem; font-weight: 700; cursor: pointer; }
-    .wp-row { display: grid; grid-template-columns: 1.15fr 0.95fr 0.95fr 0.75fr 28px 28px; gap: 5px; margin-bottom: 6px; align-items: center; }
-    .btn-wp-map { border: none; background: #e0f2fe; color: #0284c7; width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-    .btn-wp-map mat-icon, .btn-del-wp mat-icon { font-size: 16px; width: 16px; height: 16px; }
-    .btn-del-wp { border: none; background: #fee2e2; color: #dc2626; width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-    .wp-badge { display: inline-block; background: #e0e7ff; color: #3730a3; padding: 2px 7px; border-radius: 8px; font-size: 0.72rem; font-weight: 600; }
-
-    /* Grouped Employee Route Cards */
-    .emp-route-groups { display: flex; flex-direction: column; gap: 14px; }
-    .emp-route-group-card { border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; background: #fff; }
-    .emp-group-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 13px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
-    .emp-group-meta { display: flex; flex-direction: column; gap: 4px; }
-    .emp-group-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.94rem; color: #0f172a; }
-    .emp-code-chip { background: #e2e8f0; color: #334155; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; }
-    .route-count-pill { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; padding: 2px 9px; border-radius: 12px; font-size: 0.74rem; font-weight: 700; }
-    .emp-device-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.76rem; color: #475569; }
-    .btn-quick-add-route { border: 1px solid #4f46e5; background: #fff; color: #4f46e5; padding: 6px 11px; border-radius: 9px; font-size: 0.78rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-    .btn-quick-add-route:hover { background: #eef2ff; }
-    .btn-quick-add-route mat-icon { font-size: 16px; width: 16px; height: 16px; }
-    .emp-routes-sublist { display: flex; flex-direction: column; }
-    .emp-route-row { display: flex; align-items: center; gap: 12px; padding: 11px 16px; border-bottom: 1px solid #f1f5f9; }
-    .emp-route-row:last-child { border-bottom: none; }
-    .emp-route-num { width: 26px; height: 26px; border-radius: 50%; background: #eef2ff; color: #4f46e5; font-weight: 800; font-size: 0.76rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .emp-route-main { flex: 1; min-width: 0; }
-    .emp-route-name-line { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 0.88rem; color: #0f172a; margin-bottom: 2px; }
-    .radius-tag { background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; }
-    .emp-route-actions { display: flex; align-items: center; flex-shrink: 0; }
-
-    .form-actions-bar { display: flex; gap: 8px; justify-content: flex-end; }
     .btn-pri { border: none; background: #4f46e5; color: #fff; padding: 10px 18px; border-radius: 10px; font-weight: 600; font-size: 0.86rem; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-    .btn-sec { border: 1px solid #cbd5e1; background: #fff; color: #334155; padding: 10px 14px; border-radius: 10px; font-weight: 600; cursor: pointer; }
     .btn-excel { border: none; background: #10b981; color: #fff; padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 0.85rem; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
     .btn-excel:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-icon-edit, .btn-icon-del { border: none; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin-left: 4px; }
-    .btn-icon-edit { background: #eef2ff; color: #4f46e5; }
-    .btn-icon-del { background: #fee2e2; color: #dc2626; }
-    .btn-mini-reset { border: 1px solid #cbd5e1; background: #fff; color: #475569; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; cursor: pointer; }
 
     /* Tab 3: Report */
     .report-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 14px; }
@@ -893,20 +578,16 @@ import { LiveRouteMapModalComponent } from './live-route-map-modal.component';
 
     @media (max-width: 1024px) {
       .kpi-grid, .wat-tabs { grid-template-columns: repeat(2, 1fr); }
-      .routes-split-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 600px) {
       .adm-wat-page { padding: 12px; }
       .kpi-grid, .wat-tabs { grid-template-columns: 1fr; }
-      .form-row-3 { grid-template-columns: 1fr; }
-      .wp-row { grid-template-columns: 1fr 1fr; }
     }
   `]
 })
 export class AdminWorkAreaTrackingComponent implements OnInit {
   private trackingService = inject(WorkAreaTrackingService);
   private employeeService = inject(EmployeeService);
-  private faceService = inject(FaceRecognitionService);
   private realTime = inject(RealTimeService);
   private snackBar = inject(MatSnackBar);
   private destroyRef = inject(DestroyRef);
@@ -921,105 +602,7 @@ export class AdminWorkAreaTrackingComponent implements OnInit {
   // Interactive Map Modals (Live Monitor Map & Route Assignment Map Picker)
   showLiveMap = signal<boolean>(false);
   liveMapEmployeeId = signal<string>('ALL');
-  mapPickerContext = signal<{
-    mode: 'route' | 'waypoint';
-    routeIndex: number;
-    waypointIndex?: number;
-    title: string;
-    initialLat: number | null;
-    initialLng: number | null;
-    initialRadius: number;
-  } | null>(null);
-
-  // Tab 2: Routes (Multi-Route Builder per Employee)
   routes = signal<AssignedWorkAreaRoute[]>([]);
-  routeEmployeeFilter = signal<string>('');
-  fetchingGpsIndex = signal<number | null>(null);
-  isSavingRoute = signal<boolean>(false);
-
-  editingRouteId: string | null = null;
-  private _selectedEmployeeId = signal<string>('');
-  get selectedEmployeeId(): string {
-    return this._selectedEmployeeId();
-  }
-  set selectedEmployeeId(val: string) {
-    this._selectedEmployeeId.set(val || '');
-  }
-
-  draftRoutes: Array<{
-    routeName: string;
-    description: string;
-    latitude: number | null;
-    longitude: number | null;
-    radiusM: number;
-    waypoints: RouteWaypoint[];
-  }> = [this.createEmptyDraftRoute()];
-
-  filteredRoutes = computed(() => {
-    const empId = this.routeEmployeeFilter();
-    if (!empId) return this.routes();
-    return this.routes().filter((r) => String(r.employee_id) === String(empId));
-  });
-
-  selectedEmployeeExistingRoutes = computed(() => {
-    const empId = this._selectedEmployeeId();
-    if (!empId) return [];
-    return this.routes().filter((r) => String(r.employee_id) === String(empId));
-  });
-
-  selectedEmployeeExistingRouteNames = computed(() => {
-    return this.selectedEmployeeExistingRoutes().map((r) => r.route_name).join(', ');
-  });
-
-  uniqueRouteTemplates = computed(() => {
-    const seen = new Set<string>();
-    const list: AssignedWorkAreaRoute[] = [];
-    for (const r of this.routes()) {
-      const key = `${(r.route_name || '').trim().toLowerCase()}|${r.latitude}|${r.longitude}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(r);
-      }
-    }
-    return list;
-  });
-
-  groupedEmployeeRoutes = computed(() => {
-    const map = new Map<string, {
-      employeeId: string;
-      employeeName: string;
-      employeeCode: string;
-      registeredDeviceName?: string;
-      routes: AssignedWorkAreaRoute[];
-    }>();
-
-    for (const rt of this.filteredRoutes()) {
-      const key = String(rt.employee_id);
-      if (!map.has(key)) {
-        map.set(key, {
-          employeeId: rt.employee_id,
-          employeeName: rt.employee_name || 'Employee',
-          employeeCode: rt.employee_code || '',
-          registeredDeviceName: rt.registered_device_name,
-          routes: []
-        });
-      }
-      map.get(key)!.routes.push(rt);
-    }
-
-    return Array.from(map.values());
-  });
-
-  private createEmptyDraftRoute() {
-    return {
-      routeName: '',
-      description: '',
-      latitude: null as number | null,
-      longitude: null as number | null,
-      radiusM: 250,
-      waypoints: [] as RouteWaypoint[]
-    };
-  }
 
   // Tab 3: Report
   reportFilters = {
@@ -1054,7 +637,6 @@ export class AdminWorkAreaTrackingComponent implements OnInit {
   switchTab(tab: 'live' | 'routes' | 'report' | 'devices'): void {
     this.activeTab.set(tab);
     if (tab === 'live') this.loadLiveMonitor();
-    else if (tab === 'routes') this.loadRoutes();
     else if (tab === 'report') this.loadReport();
     else if (tab === 'devices') this.loadDeviceAlerts();
   }
@@ -1101,196 +683,6 @@ export class AdminWorkAreaTrackingComponent implements OnInit {
         if (res?.success && res.data) {
           this.routes.set(res.data.routes || []);
         }
-      },
-      error: () => {}
-    });
-  }
-
-  addDraftRoute(): void {
-    this.draftRoutes.push(this.createEmptyDraftRoute());
-  }
-
-  removeDraftRoute(index: number): void {
-    if (this.draftRoutes.length > 1) {
-      this.draftRoutes.splice(index, 1);
-    }
-  }
-
-  applyRouteTemplate(routeIndex: number, templateRouteId: string): void {
-    if (!templateRouteId) return;
-    const tpl = this.routes().find((r) => String(r.id) === String(templateRouteId));
-    if (!tpl || !this.draftRoutes[routeIndex]) return;
-    this.draftRoutes[routeIndex] = {
-      routeName: tpl.route_name,
-      description: tpl.description || '',
-      latitude: Number(tpl.latitude),
-      longitude: Number(tpl.longitude),
-      radiusM: Number(tpl.radius_m || 250),
-      waypoints: Array.isArray(tpl.waypoints) ? tpl.waypoints.map((w) => ({ ...w })) : []
-    };
-  }
-
-  quickAddRouteForEmployee(employeeId: string): void {
-    this.editingRouteId = null;
-    this.selectedEmployeeId = employeeId;
-    if (this.draftRoutes.length === 0) {
-      this.draftRoutes = [this.createEmptyDraftRoute()];
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    this.snackBar.open('Employee selected — add 1 or multiple new routes on the left!', 'OK', { duration: 2500 });
-  }
-
-  async fillWithCurrentGps(routeIndex: number): Promise<void> {
-    const draft = this.draftRoutes[routeIndex];
-    if (!draft) return;
-    this.fetchingGpsIndex.set(routeIndex);
-    try {
-      const pos = await this.faceService.getCurrentPosition(true);
-      draft.latitude = pos.latitude;
-      draft.longitude = pos.longitude;
-      if (!draft.routeName && pos.address) {
-        draft.routeName = pos.address.split(',')[0].trim();
-      }
-      this.snackBar.open(`Captured GPS for Route #${routeIndex + 1}: ${pos.latitude}, ${pos.longitude} 📍`, 'OK', { duration: 3000 });
-    } catch (err: any) {
-      this.snackBar.open(err?.message || 'Unable to fetch GPS location.', 'OK', { duration: 3500 });
-    } finally {
-      this.fetchingGpsIndex.set(null);
-    }
-  }
-
-  addWaypoint(routeIndex: number): void {
-    const draft = this.draftRoutes[routeIndex];
-    if (!draft) return;
-    draft.waypoints.push({
-      name: `Stop ${draft.waypoints.length + 1}`,
-      latitude: draft.latitude || 18.5204,
-      longitude: draft.longitude || 73.8567,
-      radius_m: 200
-    });
-  }
-
-  removeWaypoint(routeIndex: number, wpIndex: number): void {
-    const draft = this.draftRoutes[routeIndex];
-    if (!draft) return;
-    draft.waypoints.splice(wpIndex, 1);
-  }
-
-  editRoute(rt: AssignedWorkAreaRoute): void {
-    this.editingRouteId = rt.id;
-    this.selectedEmployeeId = rt.employee_id;
-    this.draftRoutes = [{
-      routeName: rt.route_name,
-      description: rt.description || '',
-      latitude: Number(rt.latitude),
-      longitude: Number(rt.longitude),
-      radiusM: Number(rt.radius_m || 250),
-      waypoints: Array.isArray(rt.waypoints) ? rt.waypoints.map((w) => ({ ...w })) : []
-    }];
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  resetRouteForm(keepEmployeeId = false): void {
-    const prevEmp = this.selectedEmployeeId;
-    this.editingRouteId = null;
-    this.selectedEmployeeId = keepEmployeeId ? prevEmp : '';
-    this.draftRoutes = [this.createEmptyDraftRoute()];
-  }
-
-  saveRoute(): void {
-    if (!this.selectedEmployeeId) {
-      this.snackBar.open('Please select an Employee first.', 'OK', { duration: 3500 });
-      return;
-    }
-
-    for (let i = 0; i < this.draftRoutes.length; i++) {
-      const d = this.draftRoutes[i];
-      const prefix = this.draftRoutes.length > 1 ? `Route #${i + 1}: ` : '';
-      if (!d.routeName || !d.routeName.trim()) {
-        this.snackBar.open(`${prefix}Please enter Route / Work Area Name.`, 'OK', { duration: 3500 });
-        return;
-      }
-      if (d.latitude == null || d.longitude == null || !Number.isFinite(Number(d.latitude)) || !Number.isFinite(Number(d.longitude))) {
-        this.snackBar.open(`${prefix}Please enter Latitude & Longitude (or click Use My Current GPS).`, 'OK', { duration: 3500 });
-        return;
-      }
-    }
-
-    this.isSavingRoute.set(true);
-
-    if (this.editingRouteId) {
-      const d = this.draftRoutes[0];
-      const payload = {
-        employeeId: this.selectedEmployeeId,
-        routeName: d.routeName.trim(),
-        description: (d.description || '').trim(),
-        latitude: Number(d.latitude),
-        longitude: Number(d.longitude),
-        radiusM: Number(d.radiusM) || 250,
-        waypoints: d.waypoints
-      };
-      this.trackingService.updateRoute(this.editingRouteId, payload).subscribe({
-        next: (res) => {
-          this.isSavingRoute.set(false);
-          this.snackBar.open(res?.message || 'Route updated!', 'OK', { duration: 3500 });
-          this.resetRouteForm(true);
-          this.loadRoutes();
-        },
-        error: (err) => {
-          this.isSavingRoute.set(false);
-          this.snackBar.open(err?.error?.message || 'Failed to update route', 'OK', { duration: 4000 });
-        }
-      });
-      return;
-    }
-
-    const routesPayload = this.draftRoutes.map((d) => ({
-      routeName: d.routeName.trim(),
-      description: (d.description || '').trim(),
-      latitude: Number(d.latitude),
-      longitude: Number(d.longitude),
-      radiusM: Number(d.radiusM) || 250,
-      waypoints: d.waypoints
-    }));
-
-    const first = routesPayload[0];
-    this.trackingService.createRoute({
-      employeeId: this.selectedEmployeeId,
-      ...(routesPayload.length === 1 ? first : {}),
-      routes: routesPayload
-    }).subscribe({
-      next: (res) => {
-        this.isSavingRoute.set(false);
-        this.snackBar.open(res?.message || 'Routes assigned successfully!', 'OK', { duration: 3500 });
-        this.resetRouteForm(true); // keep employee selected to add even more routes if needed
-        this.loadRoutes();
-      },
-      error: (err) => {
-        this.isSavingRoute.set(false);
-        this.snackBar.open(err?.error?.message || 'Failed to assign routes', 'OK', { duration: 4000 });
-      }
-    });
-  }
-
-  deleteRoute(rt: AssignedWorkAreaRoute): void {
-    if (!confirm(`Delete route "${rt.route_name}" for ${rt.employee_name}?`)) return;
-    this.trackingService.deleteRoute(rt.id).subscribe({
-      next: () => {
-        this.snackBar.open('Route removed.', 'OK', { duration: 3000 });
-        this.loadRoutes();
-      },
-      error: (err) => {
-        this.snackBar.open(err?.error?.message || 'Failed to delete route', 'OK', { duration: 3500 });
-      }
-    });
-  }
-
-  resetDevice(employeeId: string, employeeName: string): void {
-    if (!confirm(`Reset registered device for ${employeeName}? The next device they use will be bound as their primary device.`)) return;
-    this.trackingService.resetEmployeeDevice(employeeId).subscribe({
-      next: (res) => {
-        this.snackBar.open(res?.message || 'Device reset!', 'OK', { duration: 3500 });
-        this.loadRoutes();
       },
       error: () => {}
     });
@@ -1394,67 +786,5 @@ export class AdminWorkAreaTrackingComponent implements OnInit {
   refreshLiveMapData(): void {
     this.loadLiveMonitor();
     this.loadRoutes();
-  }
-
-  openRouteMapPicker(routeIndex: number): void {
-    const draft = this.draftRoutes[routeIndex];
-    if (!draft) return;
-    this.mapPickerContext.set({
-      mode: 'route',
-      routeIndex,
-      title: `Pick Location on Map — Route #${routeIndex + 1}`,
-      initialLat: draft.latitude,
-      initialLng: draft.longitude,
-      initialRadius: Number(draft.radiusM) || 250
-    });
-  }
-
-  openWaypointMapPicker(routeIndex: number, waypointIndex: number): void {
-    const wp = this.draftRoutes[routeIndex]?.waypoints?.[waypointIndex];
-    if (!wp) return;
-    this.mapPickerContext.set({
-      mode: 'waypoint',
-      routeIndex,
-      waypointIndex,
-      title: `Pick Stop #${waypointIndex + 1} on Map`,
-      initialLat: wp.latitude ?? this.draftRoutes[routeIndex]?.latitude ?? null,
-      initialLng: wp.longitude ?? this.draftRoutes[routeIndex]?.longitude ?? null,
-      initialRadius: Number(wp.radius_m) || 200
-    });
-  }
-
-  onMapLocationPicked(picked: MapPickedLocation): void {
-    const ctx = this.mapPickerContext();
-    if (!ctx) return;
-
-    if (ctx.mode === 'route') {
-      const draft = this.draftRoutes[ctx.routeIndex];
-      if (draft) {
-        draft.latitude = picked.latitude;
-        draft.longitude = picked.longitude;
-        draft.radiusM = picked.radiusM;
-        if (!draft.routeName.trim() && picked.suggestedName) {
-          draft.routeName = picked.suggestedName;
-        }
-      }
-      this.snackBar.open(
-        `Route #${ctx.routeIndex + 1} location set from Map (${picked.latitude}, ${picked.longitude} • ${picked.radiusM}m) 📍`,
-        'OK',
-        { duration: 3000 }
-      );
-    } else if (ctx.mode === 'waypoint' && ctx.waypointIndex !== undefined) {
-      const wp = this.draftRoutes[ctx.routeIndex]?.waypoints?.[ctx.waypointIndex];
-      if (wp) {
-        wp.latitude = picked.latitude;
-        wp.longitude = picked.longitude;
-        wp.radius_m = picked.radiusM;
-        if ((!wp.name || /^Stop \d+$/i.test(wp.name)) && picked.suggestedName) {
-          wp.name = picked.suggestedName;
-        }
-      }
-      this.snackBar.open(`Stop location set from Map (${picked.latitude}, ${picked.longitude}) 📍`, 'OK', { duration: 2500 });
-    }
-
-    this.mapPickerContext.set(null);
   }
 }

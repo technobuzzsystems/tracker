@@ -7,13 +7,14 @@ import {
   OnDestroy,
   ElementRef,
   ViewChild,
-  signal
+  computed, signal
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import * as L from 'leaflet';
-import { AssignedWorkAreaRoute, RoutePathPoint } from '../../services/work-area-tracking.service';
+import { addRouteTiles, drawRoute, drawStreets, MappedRoute, streetLines, streetPin } from './route-map';
+import { RoutePathPoint } from '../../services/work-area-tracking.service';
 
 export interface MapPickedLocation {
   latitude: number;
@@ -39,7 +40,7 @@ export interface MapPickedLocation {
               <h3>{{ title || 'Pick or Draw Route on Map' }}</h3>
               <small>
                 @if (drawMode() === 'path') {
-                  Drag your finger or mouse directly on the map to draw the exact custom route path
+                  Tap corners or trace the road. Use Move to pan and zoom.
                 } @else {
                   Search any area or click/drag the pin directly on the map
                 }
@@ -68,7 +69,7 @@ export interface MapPickedLocation {
               [class.active]="drawMode() === 'path'"
               (click)="setDrawMode('path')">
               <mat-icon>gesture</mat-icon>
-              <span>Draw with Finger</span>
+              <span>Street route</span>
             </button>
           </div>
 
@@ -137,7 +138,7 @@ export interface MapPickedLocation {
                 [class.sub-active-pen]="penActive()"
                 (click)="setPenActive(true)">
                 <mat-icon>edit</mat-icon>
-                <span>{{ penActive() ? '✍️ Finger Draw ON' : 'Draw Route' }}</span>
+                <span>Draw</span>
               </button>
               <button
                 type="button"
@@ -145,14 +146,21 @@ export interface MapPickedLocation {
                 [class.sub-active-pan]="!penActive()"
                 (click)="setPenActive(false)">
                 <mat-icon>pan_tool</mat-icon>
-                <span>Move / Zoom Map</span>
+                <span>Move</span>
               </button>
+              @if (allowBranches) {
+                <button type="button" class="sub-btn" [class.sub-active-pen]="newStreet()"
+                        [disabled]="!complete()" [attr.aria-pressed]="newStreet()"
+                        (click)="newStreet.set(!newStreet()); setPenActive(true)">
+                  <mat-icon>alt_route</mat-icon>{{ newStreet() ? 'Cancel branch' : 'Add street' }}
+                </button>
+              }
             </div>
 
             <div class="draw-subbar-right">
               <span class="pts-pill">
                 <mat-icon>timeline</mat-icon>
-                {{ drawnPoints().length }} pts • {{ drawnLengthLabel() }}
+                {{ streets().length }} {{ streets().length === 1 ? 'street' : 'streets' }} · {{ drawnLengthLabel() }}
               </span>
               <button type="button" class="sub-btn" [disabled]="drawnPoints().length === 0" (click)="undoStroke()">
                 <mat-icon>undo</mat-icon> Undo
@@ -169,9 +177,11 @@ export interface MapPickedLocation {
           <div #mapContainer class="picker-map" [class.touch-lock]="drawMode() === 'path' && penActive()"></div>
           <div class="map-floating-hint" [class.hint-draw]="drawMode() === 'path' && penActive()">
             @if (drawMode() === 'path' && penActive()) {
-              ✍️ Drag your finger or mouse across the roads to draw the route (switch to "Move / Zoom Map" to pan)
+              @if (newStreet()) { Tap where the next street starts }
+              @else if (drawnPoints().length && !complete()) { Tap the other end of this street }
+              @else { Tap corners or drag along the road }
             } @else if (drawMode() === 'path' && !penActive()) {
-              🖐️ Pan &amp; zoom to your area, then click "Draw Route" to trace with your finger
+              Move to your area, then tap Draw
             } @else {
               👆 Click anywhere on map or drag pin to place work area center
             }
@@ -200,7 +210,7 @@ export interface MapPickedLocation {
             <button
               type="button"
               class="btn-confirm"
-              [disabled]="drawMode() === 'path' && drawnPoints().length < 2"
+              [disabled]="pickedRadius < 20 || pickedRadius > 20000 || (drawMode() === 'path' && !complete())"
               (click)="confirmPick()">
               <mat-icon>check_circle</mat-icon>
               {{ drawMode() === 'path' ? 'Use Drawn Route' : 'Use This Location' }}
@@ -345,8 +355,19 @@ export interface MapPickedLocation {
     }
     .btn-confirm:disabled { opacity: 0.5; cursor: not-allowed; }
     @media (max-width: 640px) {
-      .picker-modal { height: 95vh; border-radius: 12px; }
-      .map-floating-hint { font-size: 0.68rem; padding: 5px 10px; }
+      .picker-backdrop { padding: 0; }
+      .picker-modal { height: 100dvh; max-height: none; border-radius: 0; overflow-y: auto; }
+      .picker-title small, .picked-coords-pill, .pts-pill, .radius-control input[type=range] { display: none; }
+      .picker-head, .picker-toolbar, .draw-subbar, .picker-foot { padding: 7px 9px; gap: 6px; }
+      .picker-foot { justify-content: flex-end; }
+      .picker-title h3 { font-size: 14px; }
+      .picker-title mat-icon { flex-shrink: 0; width: 26px; height: 26px; }
+      .search-wrap { order: 3; min-width: 100%; }
+      .mode-btn, .sub-btn { padding: 6px; }
+      .sub-btn mat-icon, .mode-btn mat-icon { display: none; }
+      .picker-map-wrap { min-height: 245px; }
+      .map-floating-hint { width: max-content; }
+      .map-floating-hint { font-size: 0.74rem; padding: 5px 10px; }
     }
   `]
 })
@@ -360,7 +381,9 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
   @Input() initialRouteType: 'circle' | 'path' = 'circle';
   @Input() initialPathPoints: RoutePathPoint[] = [];
   @Input() circleOnly = false;
-  @Input() existingRoutes: AssignedWorkAreaRoute[] = [];
+  @Input() existingRoutes: MappedRoute[] = [];
+  @Input() lineColor = '#269647';
+  @Input() allowBranches = false;
 
   @Output() picked = new EventEmitter<MapPickedLocation>();
   @Output() close = new EventEmitter<void>();
@@ -374,6 +397,11 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
   penActive = signal<boolean>(true);
   drawnPoints = signal<RoutePathPoint[]>([]);
 
+  newStreet = signal(false);
+  streets = computed(() => streetLines(this.drawnPoints()));
+  complete = computed(() => this.streets().length > 0 && this.streets().every(line =>
+    line.some(p => p[0] !== line[0][0] || p[1] !== line[0][1])));
+
   searchQuery = '';
   isSearching = signal(false);
   searchNotice = signal('');
@@ -386,6 +414,9 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
   private isPointerDrawing = false;
   private strokeLengths: number[] = [];
   private searchTimer: any;
+  private resizeTimer?: ReturnType<typeof setTimeout>;
+  private circleRadius = 250;
+  private streetRadius = 20;
 
   // Bound DOM pointer handlers so we can cleanly detach on destroy
   private onPointerDownBound = (e: PointerEvent) => this.handlePointerDown(e);
@@ -394,14 +425,14 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
 
   ngAfterViewInit(): void {
     const validInitPts = (this.initialPathPoints || [])
-      .map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) }))
+      .map((p) => ({ ...p, lat: Number(p.lat), lng: Number(p.lng) }))
       .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
 
     if (!this.circleOnly && (this.initialRouteType === 'path' || validInitPts.length >= 2)) {
       this.drawMode.set('path');
       this.drawnPoints.set(validInitPts);
       if (validInitPts.length > 0) {
-        this.strokeLengths = [validInitPts.length];
+        this.strokeLengths = this.streets().map(line => line.length);
       }
     } else {
       this.drawMode.set('circle');
@@ -417,10 +448,12 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
     }
     this.pickedRadius = Math.max(20, Number(this.initialRadius) || 250);
 
-    setTimeout(() => this.initMap(), 40);
+    if (!this.allowBranches) this.streetRadius = this.circleRadius = this.pickedRadius;
+    this.initMap();
   }
 
   ngOnDestroy(): void {
+    clearTimeout(this.resizeTimer);
     if (this.searchTimer) clearTimeout(this.searchTimer);
     const el = this.mapContainer?.nativeElement;
     if (el) {
@@ -456,40 +489,11 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
       zoomControl: true
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(this.map);
-
-    // Draw existing assigned routes of this employee as reference zones/paths
-    for (const rt of this.existingRoutes || []) {
-      const pts = (rt.path_points || [])
-        .map((p: any) => [Number(p.lat), Number(p.lng)] as [number, number])
-        .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
-      if (rt.route_type === 'path' && pts.length >= 2) {
-        L.polyline(pts, {
-          color: '#0284c7',
-          weight: 4,
-          dashArray: '6 5',
-          opacity: 0.75
-        })
-          .addTo(this.map)
-          .bindTooltip(`Existing Drawn: ${rt.route_name} (±${rt.radius_m}m)`, { sticky: true });
-      } else {
-        const lat = Number(rt.latitude);
-        const lng = Number(rt.longitude);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-        L.circle([lat, lng], {
-          radius: Math.max(20, Number(rt.radius_m) || 250),
-          color: '#0284c7',
-          fillColor: '#38bdf8',
-          fillOpacity: 0.14,
-          dashArray: '6 4',
-          weight: 2
-        })
-          .addTo(this.map)
-          .bindTooltip(`Existing: ${rt.route_name} (${rt.radius_m}m)`, { permanent: true, direction: 'top' });
-      }
+    addRouteTiles(this.map);
+    const reference = L.latLngBounds([]);
+    for (const rt of this.existingRoutes) drawRoute(this.map, rt, reference);
+    if (this.initialLat == null && this.drawMode() === 'path' && reference.isValid()) {
+      this.map.fitBounds(reference, { padding: [50, 50], maxZoom: 18 });
     }
 
     // Draggable marker + active geofence circle
@@ -533,23 +537,31 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
     if (this.drawMode() === 'path' && this.drawnPoints().length >= 2) {
       const bounds = L.latLngBounds(this.drawnPoints().map((p) => [p.lat, p.lng] as [number, number]));
       if (bounds.isValid()) {
-        this.map.fitBounds(bounds, { padding: [45, 45], maxZoom: 16 });
+        this.map.fitBounds(bounds, { padding: [45, 45], maxZoom: 19 });
       }
     }
 
-    setTimeout(() => this.map.invalidateSize(), 150);
+    this.resizeTimer = setTimeout(() => this.map.invalidateSize(), 150);
   }
 
   setDrawMode(mode: 'circle' | 'path'): void {
+    if (mode === this.drawMode()) return;
     this.drawMode.set(mode);
     if (mode === 'path') {
       this.penActive.set(true);
-      if (this.pickedRadius > 500) {
-        this.pickedRadius = 150;
-      }
+      this.circleRadius = this.pickedRadius;
+      this.pickedRadius = this.streetRadius;
+    } else {
+      this.streetRadius = this.pickedRadius;
+      this.pickedRadius = this.circleRadius;
+      this.drawnLayerGroup.clearLayers();
+      this.newStreet.set(false);
+      const center = this.map.getCenter();
+      this.setPickedPoint(center.lat, center.lng, false);
     }
     this.syncMapInteractionMode();
     this.updateZoneVisuals();
+    requestAnimationFrame(() => this.map.invalidateSize());
   }
 
   setPenActive(active: boolean): void {
@@ -580,6 +592,7 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
 
   private handlePointerDown(e: PointerEvent): void {
     if (this.drawMode() !== 'path' || !this.penActive() || !this.map) return;
+    if (!e.isPrimary || e.button !== 0) return;
     // Ignore clicks on Leaflet zoom controls
     const target = e.target as HTMLElement | null;
     if (target && target.closest('.leaflet-control')) return;
@@ -592,10 +605,11 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
     const pt = this.pointerToLatLng(e);
     if (pt) {
       const current = [...this.drawnPoints()];
-      const startLen = current.length;
+      if (this.newStreet() && current.length) pt.breakBefore = true;
+      this.newStreet.set(false);
       current.push(pt);
       this.drawnPoints.set(current);
-      this.strokeLengths.push(current.length - startLen);
+      this.strokeLengths.push(1);
       this.renderDrawnPath();
     }
   }
@@ -608,8 +622,8 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
 
     const current = this.drawnPoints();
     const last = current[current.length - 1];
-    // Only record a new point once finger moves at least ~12 meters (keeps path crisp & lightweight)
-    if (!last || this.haversineM(last.lat, last.lng, pt.lat, pt.lng) >= 12) {
+    if (!e.isPrimary) return;
+    if (!last || this.haversineM(last.lat, last.lng, pt.lat, pt.lng) >= 3) {
       const next = [...current, pt];
       this.drawnPoints.set(next);
       if (this.strokeLengths.length > 0) {
@@ -644,6 +658,7 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
   }
 
   undoStroke(): void {
+    this.newStreet.set(false);
     const pts = [...this.drawnPoints()];
     if (pts.length === 0) return;
     const removeCount = this.strokeLengths.pop() || Math.min(pts.length, 5);
@@ -653,6 +668,7 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
   }
 
   clearDrawing(): void {
+    this.newStreet.set(false);
     this.drawnPoints.set([]);
     this.strokeLengths = [];
     this.renderDrawnPath();
@@ -665,48 +681,12 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
     const pts = this.drawnPoints();
     if (pts.length === 0) return;
 
-    const latLngs = pts.map((p) => [p.lat, p.lng] as [number, number]);
-
-    // Corridor visual halo (scales roughly with corridor meters)
-    if (latLngs.length >= 2) {
-      L.polyline(latLngs, {
-        color: '#10b981',
-        weight: Math.min(44, Math.max(14, Math.round(this.pickedRadius / 10))),
-        opacity: 0.22,
-        lineCap: 'round',
-        lineJoin: 'round'
-      }).addTo(this.drawnLayerGroup);
-
-      // Crisp main drawn route centerline
-      L.polyline(latLngs, {
-        color: '#059669',
-        weight: 5,
-        opacity: 0.95,
-        lineCap: 'round',
-        lineJoin: 'round'
-      }).addTo(this.drawnLayerGroup);
-    }
-
-    // Start marker (Green S)
-    const start = latLngs[0];
-    L.circleMarker(start, {
-      radius: 8,
-      color: '#ffffff',
-      weight: 2.5,
-      fillColor: '#16a34a',
-      fillOpacity: 1
-    }).addTo(this.drawnLayerGroup).bindTooltip('Start', { direction: 'top' });
-
-    // End marker (Indigo Flag)
-    if (latLngs.length >= 2) {
-      const end = latLngs[latLngs.length - 1];
-      L.circleMarker(end, {
-        radius: 8,
-        color: '#ffffff',
-        weight: 2.5,
-        fillColor: '#4f46e5',
-        fillOpacity: 1
-      }).addTo(this.drawnLayerGroup).bindTooltip('End', { direction: 'top' });
+    const lines = this.streets();
+    drawStreets(this.drawnLayerGroup, lines, this.lineColor);
+    const active = lines[lines.length - 1];
+    for (const point of [active[0], active[active.length - 1]]) {
+      L.circleMarker(point, { radius: 5, color: '#fff', weight: 2, fillColor: this.lineColor, fillOpacity: 1, interactive: false })
+        .addTo(this.drawnLayerGroup);
     }
   }
 
@@ -715,6 +695,7 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
     if (pts.length < 2) return '0 m';
     let total = 0;
     for (let i = 0; i < pts.length - 1; i++) {
+      if (pts[i + 1].breakBefore) continue;
       total += this.haversineM(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng);
     }
     return total >= 1000 ? `${(total / 1000).toFixed(2)} km` : `${Math.round(total)} m`;
@@ -744,9 +725,7 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
     if (this.circle) {
       this.circle.setRadius(r);
     }
-    if (this.drawMode() === 'path') {
-      this.renderDrawnPath();
-    }
+    if (this.drawMode() === 'path') this.renderDrawnPath();
   }
 
   onSearchInput(val: string): void {
@@ -871,14 +850,14 @@ export class RouteMapPickerModalComponent implements AfterViewInit, OnDestroy {
   }
 
   confirmPick(): void {
+    if (!Number.isFinite(this.pickedRadius) || this.pickedRadius < 20 || this.pickedRadius > 20000) return;
     const mode = this.drawMode();
     const pts = mode === 'path' ? this.drawnPoints() : [];
     let lat = this.pickedLat;
     let lng = this.pickedLng;
-    if (mode === 'path' && pts.length > 0) {
-      const mid = pts[Math.floor(pts.length / 2)];
-      lat = mid.lat;
-      lng = mid.lng;
+    if (mode === 'path') {
+      if (!this.complete()) return;
+      [lat, lng] = streetPin(this.streets());
     }
 
     this.picked.emit({

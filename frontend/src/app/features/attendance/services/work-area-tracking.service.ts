@@ -11,6 +11,7 @@ export interface RouteWaypoint {
 }
 
 export interface RoutePathPoint {
+  breakBefore?: boolean;
   lat: number;
   lng: number;
 }
@@ -23,6 +24,7 @@ export interface AssignedWorkAreaRoute {
   department_name?: string;
   branch_name?: string;
   route_name: string;
+  route_color?: string | null;
   description?: string;
   latitude: number;
   longitude: number;
@@ -191,6 +193,10 @@ export class WorkAreaTrackingService {
     waypoints?: RouteWaypoint[];
     routes?: Array<{
       routeName: string;
+      routeColor?: string;
+      routeType?: 'circle' | 'path';
+      pathPoints?: RoutePathPoint[];
+      coverageMode?: 'inside_route' | 'on_route';
       description?: string;
       latitude: number;
       longitude: number;
@@ -399,6 +405,8 @@ export class WorkAreaTrackingService {
   // ─── Field Employee Punch-In Auto-Tracking & Shortcuts ────────────────────
 
   punchInAndStartTracking(payload: {
+    proof: import('../../../core/services/face-pose').LiveProof;
+    facePhoto: string;
     workAreaId?: string;
     latitude: number;
     longitude: number;
@@ -413,6 +421,8 @@ export class WorkAreaTrackingService {
   }
 
   stopTrackingAndPunchOut(payload: {
+    proof: import('../../../core/services/face-pose').LiveProof;
+    facePhoto: string;
     latitude?: number;
     longitude?: number;
     address?: string;

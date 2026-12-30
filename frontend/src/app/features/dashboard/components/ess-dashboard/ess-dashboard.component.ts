@@ -1,3 +1,5 @@
+import { LiveCamera } from '../../../../core/services/live-camera.component';
+import { firstValueFrom } from 'rxjs';
 import { Component, OnInit, OnDestroy, inject, signal, computed, ViewChild, ElementRef } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { MatCardModule } from '@angular/material/card';
@@ -207,10 +209,10 @@ import { FaceRecognitionService, GeoCoordinates } from '../../../../core/service
 
               <button
                 type="button"
-                class="btn-enrol-self"
+                class="btn-enrol-self" [disabled]="isFaceEnrolled() || isPunching()"
                 (click)="openFaceGeoModal('ENROL')">
                 <mat-icon>photo_camera_front</mat-icon>
-                {{ isFaceEnrolled() ? 'Update My Registered Face' : 'Register My Face ID Now' }}
+                {{ isFaceEnrolled() ? 'Face registered' : 'Register My Face ID Now' }}
               </button>
 
               <a
@@ -258,7 +260,7 @@ import { FaceRecognitionService, GeoCoordinates } from '../../../../core/service
                           </mat-icon>
                           <span class="text-dark fw-medium">{{ r.status | titlecase }}</span>
                           @if (r.face_verified || r.check_in_face_score || r.punch_method?.includes('face')) {
-                            <span class="tiny-pill face-pill" matTooltip="Face Verified ({{ r.face_confidence || 96 }}%)">
+                            <span class="tiny-pill face-pill" matTooltip="Face attendance">
                               <mat-icon>face</mat-icon> Face
                             </span>
                           }
@@ -343,110 +345,6 @@ import { FaceRecognitionService, GeoCoordinates } from '../../../../core/service
       <!-- ========================================================================= -->
       <!-- COMPULSORY FACE + GEOLOCATION SCANNER MODAL                               -->
       <!-- ========================================================================= -->
-      @if (showScannerModal()) {
-        <div class="face-modal-backdrop" (click)="closeFaceGeoModal()">
-          <div class="face-modal-card" (click)="$event.stopPropagation()">
-            <div class="face-modal-header">
-              <div class="d-flex align-items-center gap-2">
-                <mat-icon class="text-primary">face_retouching_natural</mat-icon>
-                <div>
-                  <h3 class="m-0">
-                    @if (modalAction() === 'ENROL') {
-                      Register Your Face ID
-                    } @else if (modalAction() === 'IN') {
-                      Face & GPS Verification — Punch In
-                    } @else {
-                      Face & GPS Verification — Punch Out
-                    }
-                  </h3>
-                  <small class="text-muted">Look directly into the camera and ensure GPS is active</small>
-                </div>
-              </div>
-              <button class="close-btn" (click)="closeFaceGeoModal()"><mat-icon>close</mat-icon></button>
-            </div>
-
-            <!-- Live Camera Viewport -->
-            <div class="camera-viewport">
-              <video #scannerVideo autoplay playsinline muted class="camera-video" [class.mirrored]="cameraFacingMode() === 'user'"></video>
-              <canvas #scannerCanvas class="camera-canvas" [class.mirrored]="cameraFacingMode() === 'user'"></canvas>
-
-              <div class="face-guide-oval"></div>
-
-              <button type="button" class="camera-switch-btn" (click)="toggleCameraFacingMode()" matTooltip="Switch Front / Back Camera">
-                <mat-icon>flip_camera_ios</mat-icon>
-                {{ cameraFacingMode() === 'user' ? 'Front Cam' : 'Back Cam' }}
-              </button>
-
-              @if (scannerStatusText()) {
-                <div class="scanner-status-pill" [class.status-err]="scannerError()">
-                  {{ scannerStatusText() }}
-                </div>
-              }
-            </div>
-
-            <!-- Geolocation Status Bar -->
-            @if (modalAction() !== 'ENROL') {
-              <div class="geo-status-bar" [class.geo-ok]="!!geoCoords()" [class.geo-err]="!!geoError()">
-                <mat-icon>{{ geoCoords() ? 'my_location' : (geoError() ? 'location_disabled' : 'location_searching') }}</mat-icon>
-                <div class="geo-text">
-                  @if (geoCoords()) {
-                    <strong>📍 {{ geoCoords()!.address || (geoCoords()!.latitude + ', ' + geoCoords()!.longitude) }}</strong>
-                    <span>
-                      Lat: {{ geoCoords()!.latitude }}, Lng: {{ geoCoords()!.longitude }} (±{{ geoCoords()!.accuracy }}m)
-                      {{ geofenceInfo() ? '• ' + geofenceInfo() : '' }}
-                    </span>
-                  } @else if (geoError()) {
-                    <strong>{{ geoError() }}</strong>
-                    <span>Click Retry GPS to allow browser location access</span>
-                  } @else {
-                    <strong>Acquiring Live GPS Coordinates & Address...</strong>
-                    <span>Please allow browser location permission</span>
-                  }
-                </div>
-                <button type="button" class="btn-retry-gps" (click)="fetchLiveGps(true)">
-                  <mat-icon>refresh</mat-icon> Refresh GPS
-                </button>
-              </div>
-            }
-
-            <!-- Modal Footer Buttons -->
-            <div class="face-modal-footer">
-              <button type="button" class="btn-cancel" (click)="closeFaceGeoModal()" [disabled]="isPunching()">Cancel</button>
-
-              @if (modalAction() === 'ENROL') {
-                <button type="button" class="btn-verify-submit" (click)="captureAndEnrolFace()" [disabled]="isPunching()">
-                  @if (isPunching()) {
-                    <mat-spinner diameter="18" color="accent"></mat-spinner>
-                    <span>Saving Face ID...</span>
-                  } @else {
-                    <mat-icon>verified_user</mat-icon>
-                    <span>Capture & Register My Face</span>
-                  }
-                </button>
-              } @else {
-                <button
-                  type="button"
-                  class="btn-verify-submit"
-                  [class.btn-out-mode]="modalAction() === 'OUT'"
-                  (click)="captureAndExecutePunch()"
-                  [disabled]="isPunching() || !geoCoords()">
-                  @if (isPunching()) {
-                    <mat-spinner diameter="18" color="accent"></mat-spinner>
-                    <span>Verifying Face & GPS...</span>
-                  } @else {
-                    <mat-icon>fact_check</mat-icon>
-                    <span>
-                      {{ !isFaceEnrolled() ? 'Register Face & ' : 'Verify Face & ' }}
-                      {{ modalAction() === 'IN' ? 'Punch In Now' : 'Punch Out Now' }}
-                    </span>
-                  }
-                </button>
-              }
-            </div>
-          </div>
-        </div>
-      }
-
     </div>
   `,
   styles: [`
@@ -651,6 +549,7 @@ export class EssDashboardComponent implements OnInit, OnDestroy {
   private snackBar = inject(MatSnackBar);
   private authService = inject(AuthService);
   private leaveService = inject(LeaveService);
+  private cameraDialog = inject(LiveCamera);
   private faceService = inject(FaceRecognitionService);
 
   @ViewChild('scannerVideo') scannerVideoRef?: ElementRef<HTMLVideoElement>;
@@ -664,16 +563,9 @@ export class EssDashboardComponent implements OnInit, OnDestroy {
 
   // Face & Geolocation signals
   isFaceEnrolled = signal<boolean>(false);
-  showScannerModal = signal<boolean>(false);
-  modalAction = signal<'IN' | 'OUT' | 'ENROL'>('IN');
-  cameraFacingMode = signal<'user' | 'environment'>('user');
-  scannerStatusText = signal<string>('Initializing Camera...');
-  scannerError = signal<boolean>(false);
-  geoCoords = signal<GeoCoordinates | null>(null);
-  geoError = signal<string | null>(null);
   geofenceInfo = signal<string>('');
 
-  private activeStream: MediaStream | null = null;
+
 
   todayStatus = signal<{
     hasPunchedIn: boolean;
@@ -712,7 +604,7 @@ export class EssDashboardComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     if (this.timerRef) clearInterval(this.timerRef);
-    this.stopScannerCamera();
+
   }
 
   private getLocalDateTimePayload() {
@@ -785,160 +677,30 @@ export class EssDashboardComponent implements OnInit, OnDestroy {
   }
 
   async openFaceGeoModal(action: 'IN' | 'OUT' | 'ENROL') {
-    this.modalAction.set(action);
-    this.showScannerModal.set(true);
-    this.scannerError.set(false);
-    this.scannerStatusText.set('Starting Camera & Loading AI Face Model...');
-
-    if (action !== 'ENROL') {
-      this.fetchLiveGps();
-    }
-
-    setTimeout(async () => {
-      await this.startScannerCamera();
-    }, 150);
-  }
-
-  closeFaceGeoModal() {
-    this.stopScannerCamera();
-    this.showScannerModal.set(false);
-  }
-
-  async startScannerCamera() {
-    this.stopScannerCamera();
-    const videoEl = this.scannerVideoRef?.nativeElement;
-    if (!videoEl) return;
-
-    try {
-      await this.faceService.ensureModelsLoaded();
-      this.activeStream = await this.faceService.startCamera(videoEl, this.cameraFacingMode());
-      this.scannerError.set(false);
-      this.scannerStatusText.set('Camera Ready — Position your face inside the oval');
-    } catch (err: any) {
-      this.scannerError.set(true);
-      this.scannerStatusText.set('Camera access denied or unavailable. Please allow camera permission.');
-    }
-  }
-
-  stopScannerCamera() {
-    this.faceService.stopCamera(this.activeStream, this.scannerVideoRef?.nativeElement);
-    this.activeStream = null;
-  }
-
-  async toggleCameraFacingMode() {
-    this.cameraFacingMode.set(this.cameraFacingMode() === 'user' ? 'environment' : 'user');
-    await this.startScannerCamera();
-  }
-
-  async fetchLiveGps(force = false) {
-    this.geoError.set(null);
-    this.geoCoords.set(null);
-    try {
-      const coords = await this.faceService.getCurrentPosition(force);
-      this.geoCoords.set(coords);
-    } catch (err: any) {
-      this.geoError.set(err.message || 'Location permission required');
-    }
-  }
-
-  async captureAndEnrolFace() {
-    const videoEl = this.scannerVideoRef?.nativeElement;
-    const canvasEl = this.scannerCanvasRef?.nativeElement;
-    if (!videoEl) return;
-
-    this.isPunching.set(true);
-    this.scannerStatusText.set('Scanning facial landmarks (128D)...');
-
-    try {
-      const extraction = await this.faceService.extractFaceDescriptor(videoEl, canvasEl);
-      if (!extraction) {
-        this.scannerError.set(true);
-        this.scannerStatusText.set('No clear face detected! Please look directly at the camera.');
-        this.isPunching.set(false);
-        return;
-      }
-
-      this.faceService.enrolMyFace(extraction.descriptor, extraction.photoDataUrl).subscribe({
-        next: (res) => {
-          this.faceService.playSuccessBeep();
-          this.isFaceEnrolled.set(true);
-          this.isPunching.set(false);
-          this.snackBar.open(res.message || 'Face ID registered successfully! ✅', 'Close', { duration: 4000 });
-          this.closeFaceGeoModal();
-        },
-        error: (err) => {
-          this.scannerError.set(true);
-          this.scannerStatusText.set(err.error?.message || 'Face registration failed');
-          this.isPunching.set(false);
-        }
-      });
-    } catch (err: any) {
-      this.scannerError.set(true);
-      this.scannerStatusText.set(err.message || 'Failed to process face');
-      this.isPunching.set(false);
-    }
-  }
-
-  async captureAndExecutePunch() {
-    const videoEl = this.scannerVideoRef?.nativeElement;
-    const canvasEl = this.scannerCanvasRef?.nativeElement;
-    const coords = this.geoCoords();
-
-    if (!coords) {
-      this.snackBar.open('GPS Location is compulsory! Please allow location access.', 'Close', { duration: 3500 });
+    if (action !== 'ENROL' && !this.isFaceEnrolled()) {
+      this.snackBar.open('Register your face first.', 'OK', { duration: 4000 });
       return;
     }
-    if (!videoEl) return;
-
     this.isPunching.set(true);
-    this.scannerError.set(false);
-    this.scannerStatusText.set('Detecting & matching 128D facial signature...');
-
     try {
-      const extraction = await this.faceService.extractFaceDescriptor(videoEl, canvasEl);
-      if (!extraction) {
-        this.scannerError.set(true);
-        this.scannerStatusText.set('No face detected! Position your face clearly in the frame.');
-        this.isPunching.set(false);
-        return;
-      }
-
-      const { date, time } = this.getLocalDateTimePayload();
-      const action = this.modalAction() === 'OUT' ? 'OUT' : 'IN';
-
-      this.faceService.essFaceGeoPunch({
-        action,
-        descriptor: extraction.descriptor,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-        address: coords.address,
-        photoDataUrl: extraction.photoDataUrl,
-        date,
-        time,
-        autoEnrolFirstTime: !this.isFaceEnrolled()
-      }).subscribe({
-        next: (res) => {
-          this.faceService.playSuccessBeep();
-          this.isFaceEnrolled.set(true);
-          this.isPunching.set(false);
-          this.snackBar.open(res.message || `Punched ${action} with Face & GPS! ✅`, 'Close', { duration: 4500 });
-          this.closeFaceGeoModal();
-          this.loadTodayStatus();
-          this.loadHistory();
-        },
-        error: (err) => {
-          this.scannerError.set(true);
-          const msg = err.error?.message || `Face/GPS Punch ${action} failed`;
-          this.scannerStatusText.set(msg);
-          this.snackBar.open(msg, 'Close', { duration: 5000 });
-          this.isPunching.set(false);
+      const saved = await this.cameraDialog.open({
+        purpose: action === 'ENROL' ? 'enroll' : action === 'IN' ? 'ess-in' : 'ess-out',
+        submit: async ({ descriptor, proof, photoDataUrl }) => {
+          if (action === 'ENROL') {
+            await firstValueFrom(this.faceService.enrolMyFace(descriptor, photoDataUrl, proof));
+          } else {
+            const coords = await this.faceService.getCurrentPosition(false, false);
+            await firstValueFrom(this.faceService.essFaceGeoPunch({ action, descriptor, proof, photoDataUrl, ...coords }));
+          }
         }
       });
-    } catch (err: any) {
-      this.scannerError.set(true);
-      this.scannerStatusText.set(err.message || 'Face verification error');
-      this.isPunching.set(false);
-    }
+      if (saved) {
+        this.faceService.playSuccessBeep();
+        this.snackBar.open(action === 'ENROL' ? '✓ Face registered' : '✓ Punch ' + action, 'OK', { duration: 4000 });
+        this.loadFaceAndGeoStatus();
+        this.loadTodayStatus();
+        this.loadHistory();
+      }
+    } finally { this.isPunching.set(false); }
   }
 }

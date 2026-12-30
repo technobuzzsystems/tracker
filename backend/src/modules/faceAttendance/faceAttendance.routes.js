@@ -3,6 +3,11 @@ const router = express.Router();
 const controller = require('./faceAttendance.controller');
 const authMiddleware = require('../../middlewares/authMiddleware');
 
+const liveScan = require('./liveScan');
+router.post('/challenge', (req, res) => {
+  res.set('Cache-Control', 'no-store').json(liveScan.issue(req.body?.purpose));
+});
+
 router.use(authMiddleware.protect);
 
 // Accessible by all authenticated users (ESS Employees, Branch Admin, Company Admin, Super Admin)

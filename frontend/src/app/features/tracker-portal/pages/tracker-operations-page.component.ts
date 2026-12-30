@@ -1,3 +1,6 @@
+import { drawRoute } from '../../attendance/pages/work-area-tracking/route-map';
+import { LiveCamera } from '../../../core/services/live-camera.component';
+import { firstValueFrom } from 'rxjs';
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -21,7 +24,7 @@ import * as L from 'leaflet';
         <div>
           <span class="eyebrow">SIDDHIVINAYAK GROUP • FIELD OPERATIONS WORKFLOW</span>
           <h1>Operations Control Center</h1>
-          <p>Roster, 6-state GPS rules, device &amp; 5-capture face approvals, supervisor handoffs, transfers, inspections &amp; disputes</p>
+          <p>Roster, 6-state GPS rules, device &amp; face approvals, supervisor handoffs, transfers, inspections &amp; disputes</p>
         </div>
         <button type="button" class="btn-ref" (click)="refreshCurrent()">
           <mat-icon>refresh</mat-icon> Refresh
@@ -1029,39 +1032,6 @@ import * as L from 'leaflet';
       }
 
       <!-- INLINE LIVE EYE-BLINK CAMERA MODAL FOR ADMIN / SUPERVISOR -->
-      @if (empFaceModalEmp()) {
-        <div style="position:fixed;inset:0;background:rgba(15,23,42,0.75);z-index:2000;display:flex;align-items:center;justify-content:center;padding:16px;">
-          <div style="background:#fff;border-radius:16px;max-width:420px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.35);">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-              <div>
-                <h3 style="margin:0;font-size:1.05rem;">
-                  {{ empFaceModalMode() === 'direct_enroll' ? 'Register Face (Eye Blink)' : 'Scan Face for Attendance' }}
-                </h3>
-                <small style="color:#64748b;">{{ empFaceModalEmp()?.employee_name }} ({{ empFaceModalEmp()?.employee_code }})</small>
-              </div>
-              <button type="button" (click)="closeEmpFaceModal()" style="border:none;background:#f1f5f9;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700;">✕</button>
-            </div>
-            <div style="border-radius:12px;overflow:hidden;background:#0f172a;position:relative;margin-bottom:10px;">
-              <video id="supEmpFaceVideo" autoplay muted playsinline style="width:100%;height:260px;object-fit:cover;display:block;"></video>
-              <button type="button" (click)="toggleEmpFaceCamera()" style="position:absolute;top:8px;right:8px;border:none;background:rgba(15,23,42,0.85);color:#fff;padding:6px 11px;border-radius:8px;font-size:0.75rem;font-weight:700;cursor:pointer;">
-                🔄 {{ empFaceFacingMode() === 'environment' ? 'Front Cam' : 'Back Cam' }}
-              </button>
-              <div style="padding:8px 10px;background:rgba(15,23,42,0.9);color:#e2e8f0;font-size:0.8rem;text-align:center;font-weight:700;">
-                {{ empFaceModalStatus() }}
-              </div>
-            </div>
-            <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
-              <button type="button" class="btn-ref" (click)="closeEmpFaceModal()">Cancel</button>
-              @if (empFaceStreamActive()) {
-                <button type="button" class="btn-sm btn-amber" (click)="captureEmpFaceNow()">📸 Capture Now</button>
-              }
-              <button type="button" class="btn-pri" [disabled]="empFaceModalBusy()" (click)="runEmpFaceCapture()">
-                {{ empFaceModalBusy() ? 'Scanning...' : 'Start Scan (' + (empFaceFacingMode() === 'environment' ? 'Back' : 'Front') + ')' }}
-              </button>
-            </div>
-          </div>
-        </div>
-      }
       @if (selectedProfileEmpId()) {
         <app-employee-overview-modal
           [employeeId]="selectedProfileEmpId()!"
@@ -1154,6 +1124,7 @@ import * as L from 'leaflet';
 export class TrackerOperationsPageComponent implements OnInit {
   private ops = inject(FieldOperationsService);
   private tracking = inject(WorkAreaTrackingService);
+  private cameraDialog = inject(LiveCamera);
   private faceService = inject(FaceRecognitionService);
   private route = inject(ActivatedRoute);
   private snack = inject(MatSnackBar);
@@ -1178,13 +1149,7 @@ export class TrackerOperationsPageComponent implements OnInit {
   previewPhoto = signal<string | null>(null);
   historyData = signal<any>(null);
   private histMap: L.Map | null = null;
-  empFaceModalEmp = signal<any>(null);
-  empFaceModalMode = signal<'scan_verify' | 'direct_enroll'>('scan_verify');
-  empFaceModalStatus = signal<string>('Tap "Start Scan" to open camera (Back/Front switch available)');
-  empFaceModalBusy = signal<boolean>(false);
-  empFaceFacingMode = signal<'user' | 'environment'>('environment');
-  empFaceStreamActive = signal<boolean>(false);
-  private empFaceStream: MediaStream | null = null;
+
   staffList = signal<any[]>([]);
   supervisors = signal<any[]>([]);
   zones = signal<any[]>([]);
@@ -1300,14 +1265,7 @@ export class TrackerOperationsPageComponent implements OnInit {
 
     // Assigned route(s)
     for (const rt of hd.routes || []) {
-      if (rt.route_type === 'path' && Array.isArray(rt.path_points) && rt.path_points.length >= 2) {
-        const pts: L.LatLngExpression[] = rt.path_points.map((p: any) => [Number(p.lat), Number(p.lng)]);
-        L.polyline(pts, { color: '#f59e0b', weight: 4, opacity: 0.8 }).addTo(this.histMap);
-        pts.forEach((p) => bounds.extend(p));
-      } else if (Number.isFinite(rt.latitude) && Number.isFinite(rt.longitude)) {
-        L.circle([rt.latitude, rt.longitude], { radius: rt.radius_m || 250, color: '#0284c7', fillOpacity: 0.12 }).addTo(this.histMap);
-        bounds.extend([rt.latitude, rt.longitude]);
-      }
+      drawRoute(this.histMap, rt, bounds);
     }
 
     const trail: any[] = hd.trail || [];
@@ -1358,142 +1316,24 @@ export class TrackerOperationsPageComponent implements OnInit {
     });
   }
 
-  openEmpFaceModal(emp: any, mode: 'scan_verify' | 'direct_enroll'): void {
-    this.empFaceModalEmp.set(emp);
-    this.empFaceModalMode.set(mode);
-    this.empFaceModalStatus.set(mode === 'direct_enroll' ? 'Ready to register face (Back/Front camera)' : 'Ready to scan face & mark attendance');
-    this.empFaceModalBusy.set(false);
-    this.empFaceStreamActive.set(false);
-  }
-
-  closeEmpFaceModal(): void {
-    this.empFaceStream?.getTracks().forEach((t) => t.stop());
-    this.empFaceStream = null;
-    this.empFaceStreamActive.set(false);
-    this.empFaceModalEmp.set(null);
-    this.empFaceModalBusy.set(false);
-  }
-
-  async toggleEmpFaceCamera(): Promise<void> {
-    const next = this.empFaceFacingMode() === 'environment' ? 'user' : 'environment';
-    this.empFaceFacingMode.set(next);
-    const video = document.getElementById('supEmpFaceVideo') as HTMLVideoElement | null;
-    if (video && this.empFaceStreamActive()) {
-      try {
-        this.empFaceStream?.getTracks().forEach((t) => t.stop());
-        this.empFaceStream = await this.faceService.startCamera(video, next);
-      } catch {
-        this.snack.open('Could not switch camera on this device.', 'OK', { duration: 2500 });
+  async openEmpFaceModal(emp: any, mode: 'scan_verify' | 'direct_enroll') {
+    const enroll = mode === 'direct_enroll';
+    const gps = enroll ? undefined : this.faceService.getCurrentPosition(false, false).catch(() => undefined);
+    const saved = await this.cameraDialog.open({
+      purpose: enroll ? 'enroll' : 'supervisor', name: emp.employee_name || emp.employee_code, rear: true,
+      submit: async (scan) => {
+        const payload = { employeeId: emp.employee_id, ...scan };
+        if (enroll) await firstValueFrom(this.ops.directEnrollFace(payload));
+        else await firstValueFrom(this.ops.supervisorScanVerifyEmployee({
+          ...payload, ...await gps, workAreaId: emp.work_area_id || null
+        }));
       }
-    }
-  }
-
-  async captureEmpFaceNow(): Promise<void> {
-    const emp = this.empFaceModalEmp();
-    const mode = this.empFaceModalMode();
-    const video = document.getElementById('supEmpFaceVideo') as HTMLVideoElement | null;
-    if (!emp || !video || !this.empFaceStreamActive()) return;
-    this.empFaceModalBusy.set(true);
-    this.empFaceModalStatus.set('Capturing face...');
-    try {
-      const det = mode === 'direct_enroll'
-        ? await this.faceService.extractAverageFaceDescriptor(video, 2)
-        : await this.faceService.extractFaceDescriptor(video);
-      if (!det || !det.descriptor) {
-        this.empFaceModalBusy.set(false);
-        this.empFaceModalStatus.set(this.faceService.getLastRejectionReason() || 'No full face detected! Center full face clearly inside the frame.');
-        return;
-      }
-      await this.submitEmpFaceResult(emp, mode, Array.from(det.descriptor as ArrayLike<number>), det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 280, 210));
-    } catch (e: any) {
-      this.empFaceModalBusy.set(false);
-      this.empFaceModalStatus.set(e?.message || 'Capture failed');
-    }
-  }
-
-  private async submitEmpFaceResult(emp: any, mode: 'scan_verify' | 'direct_enroll', descriptor: number[], photoDataUrl: string): Promise<void> {
-    let coords: any = {};
-    try {
-      const pos = await this.faceService.getCurrentPosition(false);
-      coords = { latitude: pos.latitude, longitude: pos.longitude, address: pos.address };
-    } catch {}
-    this.empFaceStream?.getTracks().forEach((t) => t.stop());
-    this.empFaceStream = null;
-    this.empFaceStreamActive.set(false);
-
-    if (mode === 'direct_enroll') {
-      this.ops.directEnrollFace({ employeeId: emp.employee_id, descriptor, photoDataUrl, livenessVerified: true }).subscribe({
-        next: (r: any) => {
-          this.snack.open(r?.data?.message || 'Face registered & approved!', 'OK', { duration: 4000 });
-          this.closeEmpFaceModal();
-          this.loadAttendance();
-          this.loadTeam();
-          this.loadApprovals();
-        },
-        error: (e) => { this.empFaceModalBusy.set(false); this.empFaceModalStatus.set(e?.error?.message || 'Registration failed'); }
-      });
-    } else {
-      this.ops.supervisorScanVerifyEmployee({
-        employeeId: emp.employee_id, descriptor, photoDataUrl, livenessVerified: true, workAreaId: emp.work_area_id || null, ...coords
-      }).subscribe({
-        next: (r: any) => {
-          this.snack.open(r?.data?.message || 'Face verified & marked Present!', 'OK', { duration: 4500 });
-          this.closeEmpFaceModal();
-          this.loadAttendance();
-          this.loadTeam();
-        },
-        error: (e) => {
-          this.empFaceModalBusy.set(false);
-          this.empFaceModalStatus.set(e?.error?.message || 'Face mismatch!');
-          this.snack.open(e?.error?.message || 'Face scan failed (logged)', 'OK', { duration: 4500 });
-        }
-      });
-    }
-  }
-
-  async runEmpFaceCapture(): Promise<void> {
-    const emp = this.empFaceModalEmp();
-    const mode = this.empFaceModalMode();
-    if (!emp) return;
-    this.empFaceModalBusy.set(true);
-    this.empFaceModalStatus.set('Loading face models & camera...');
-    try {
-      await this.faceService.ensureModelsLoaded();
-      let video: HTMLVideoElement | null = null;
-      for (let i = 0; i < 25; i++) {
-        video = document.getElementById('supEmpFaceVideo') as HTMLVideoElement | null;
-        if (video) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      if (!video) throw new Error('Camera element not ready.');
-      this.empFaceStream = await this.faceService.startCamera(video, this.empFaceFacingMode());
-      this.empFaceStreamActive.set(true);
-      await new Promise((r) => setTimeout(r, 500));
-
-      const blinked = await this.faceService.waitForEyeBlink(video, (m) => this.empFaceModalStatus.set(m), 9000);
-      if (!this.empFaceStreamActive()) return;
-      if (!blinked) {
-        this.empFaceModalBusy.set(false);
-        this.empFaceModalStatus.set('Tap "Capture Now" while face is in frame!');
-        return;
-      }
-
-      this.empFaceModalStatus.set(mode === 'direct_enroll' ? 'Capturing 3-frame face profile...' : 'Matching face...');
-      const det = mode === 'direct_enroll'
-        ? await this.faceService.extractAverageFaceDescriptor(video, 3)
-        : await this.faceService.extractFaceDescriptor(video);
-      if (!det || !det.descriptor) {
-        this.empFaceModalBusy.set(false);
-        this.empFaceModalStatus.set('No clear face detected. Tap "Capture Now".');
-        return;
-      }
-      await this.submitEmpFaceResult(emp, mode, Array.from(det.descriptor as ArrayLike<number>), det.photoDataUrl || this.faceService.captureVideoSnapshot(video, 280, 210));
-    } catch (e: any) {
-      this.empFaceStream?.getTracks().forEach((t) => t.stop());
-      this.empFaceStream = null;
-      this.empFaceStreamActive.set(false);
-      this.empFaceModalBusy.set(false);
-      this.empFaceModalStatus.set(e?.message || 'Camera / face scan failed');
+    });
+    if (saved) {
+      this.snack.open(enroll ? '✓ Face registered' : '✓ Attendance marked', 'OK', { duration: 4000 });
+      this.loadAttendance();
+      this.loadTeam();
+      if (enroll) this.loadApprovals();
     }
   }
 
@@ -1725,12 +1565,6 @@ export class TrackerOperationsPageComponent implements OnInit {
     });
   }
 
-  supervisorScan(m: any): void {
-    this.ops.supervisorScanConfirm({ employeeId: m.employee_id, workAreaId: m.work_area_id, matchConfidence: 97.2, livenessVerified: true }).subscribe({
-      next: (r: any) => { this.snack.open(r?.data?.message || 'Attendance confirmed as Present / Tracking pending', 'OK', { duration: 5000 }); this.loadTeam(); },
-      error: (e) => this.snack.open(e?.error?.message || 'Scan failed', 'OK', { duration: 4000 }),
-    });
-  }
   createTransfer(): void {
     if (!this.transferForm.employeeId || !this.transferForm.toWorkAreaId) return;
     this.ops.createTransfer(this.transferForm).subscribe({
