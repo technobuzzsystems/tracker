@@ -5,7 +5,7 @@ let schemaReadyPromise = null;
 
 function roleToPrefix(role) {
   const norm = normalizeRole(role);
-  if (norm === 'EMPLOYEE') return 'EMP';
+  if (norm === 'EMPLOYEE') return 'SG';
   if (norm === 'SUPERVISOR' || norm === 'BRANCH_ADMIN') return 'SUP';
   if (norm === 'INSPECTOR') return 'INS';
   if (norm === 'INDEPENDENT_REVIEWER') return 'REV';

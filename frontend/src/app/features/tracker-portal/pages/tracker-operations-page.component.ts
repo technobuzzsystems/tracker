@@ -351,7 +351,7 @@ import * as L from 'leaflet';
           <p class="sub-hint">Admin has full control over every approval: new Employees start as <b>PENDING_APPROVAL</b> and cannot check in or track until Admin clicks <b>Approve</b>. Phone &amp; face enrollment are also approved by Admin.</p>
           <div class="form-grid">
             <select class="fc" [(ngModel)]="staffForm.role" (ngModelChange)="refreshNextStaffCode($event)">
-              <option value="Employee">Employee (Field Worker) — EMP###</option>
+              <option value="Employee">Employee (Field Worker) — SG###</option>
               <option value="Supervisor">Supervisor — SUP###</option>
               <option value="Independent Reviewer">Independent Reviewer — REV###</option>
               <option value="Inspector">Inspector — INS###</option>
@@ -367,9 +367,9 @@ import * as L from 'leaflet';
             <input class="fc" [(ngModel)]="staffForm.firstName" placeholder="First Name *" />
             <input class="fc" [(ngModel)]="staffForm.lastName" placeholder="Last Name" />
             <input class="fc" [(ngModel)]="staffForm.phone" placeholder="Mobile Number" />
-            <input class="fc" [(ngModel)]="staffForm.email" [placeholder]="'Email (auto: ' + (nextStaffCodePreview() || 'id').toLowerCase() + '@siddhivinayak.local)'" />
+            <input class="fc" name="new_staff_email" autocomplete="off" [(ngModel)]="staffForm.email" [placeholder]="'Email (auto: ' + (nextStaffCodePreview() || 'id').toLowerCase() + '@siddhivinayak.local)'" />
             @if (staffForm.role === 'Employee') {
-              <input class="fc" [(ngModel)]="staffForm.username" [placeholder]="'App Username (auto: ' + (nextStaffCodePreview() || 'emp').toLowerCase() + ')'" />
+              <input class="fc" name="new_staff_app_username" autocomplete="off" [(ngModel)]="staffForm.username" [placeholder]="'App Username (auto: ' + (nextStaffCodePreview() || 'emp').toLowerCase() + ')'" />
               <select class="fc" [(ngModel)]="staffForm.supervisorId">
                 <option value="">Assign Supervisor</option>
                 @for (sup of supervisors(); track sup.id) {
@@ -377,7 +377,12 @@ import * as L from 'leaflet';
                 }
               </select>
             }
-            <input class="fc" type="password" [(ngModel)]="staffForm.password" placeholder="Password (min 6 chars) *" />
+            <div style="position:relative;display:flex;align-items:center;">
+              <input class="fc" style="width:100%;padding-right:40px;" name="new_staff_password" autocomplete="new-password" [type]="showStaffPassword() ? 'text' : 'password'" [(ngModel)]="staffForm.password" placeholder="Password (min 6 chars) *" />
+              <button type="button" (click)="showStaffPassword.set(!showStaffPassword())" [attr.aria-label]="showStaffPassword() ? 'Hide password' : 'Show password'" style="position:absolute;right:8px;background:transparent;border:none;cursor:pointer;display:flex;align-items:center;color:#64748b;padding:4px;">
+                <mat-icon style="font-size:20px;width:20px;height:20px;">{{ showStaffPassword() ? 'visibility_off' : 'visibility' }}</mat-icon>
+              </button>
+            </div>
             <button type="button" class="btn-green-lg" (click)="createStaff()">
               <mat-icon>person_add</mat-icon> Create Account
             </button>
@@ -1218,6 +1223,7 @@ export class TrackerOperationsPageComponent implements OnInit {
   inspForm = { workAreaId: '', outcome: 'pass', notes: '', reworkNotes: '' };
   staffForm = { role: 'Employee', firstName: '', lastName: '', phone: '', email: '', employeeCode: '', username: '', supervisorId: '', password: '' };
   nextStaffCodePreview = signal<string>('');
+  showStaffPassword = signal<boolean>(false);
 
   refreshNextStaffCode(role?: string): void {
     const targetRole = role || this.staffForm.role || 'Employee';

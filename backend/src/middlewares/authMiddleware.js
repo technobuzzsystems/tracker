@@ -32,7 +32,15 @@ exports.protect = catchAsync(async (req, res, next) => {
   if (secret === 'your_jwt_secret_key') {
     console.warn('[Auth] WARNING: JWT_SECRET is still the insecure default. Change it in .env');
   }
-  const decoded = await promisify(jwt.verify)(token, secret);
+  let decoded;
+  try {
+    decoded = await promisify(jwt.verify)(token, secret);
+  } catch (err) {
+    if (err.name === 'TokenExpiredError') {
+      return next(new AppError('Your session has expired. Please log in again.', 401));
+    }
+    return next(new AppError('Invalid token. Please log in again.', 401));
+  }
 
   // 2b) Support dedicated Field Employee Tracker login tokens (works even if employee has no main users row)
   if (decoded.fieldTracker && decoded.employeeId) {

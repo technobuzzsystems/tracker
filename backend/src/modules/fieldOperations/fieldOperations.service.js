@@ -526,6 +526,18 @@ exports.createStaff = async (user, body) => {
   const dupEmail = await db.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`, [finalEmail]);
   if (dupEmail.rows[0]) throw new AppError(`Email "${finalEmail}" is already registered.`, 409);
 
+  let fieldUsername = null;
+  if (roleNorm === 'EMPLOYEE') {
+    fieldUsername = (username && String(username).trim() ? String(username).trim() : code).toLowerCase();
+    const dupUser = await db.query(
+      `SELECT 1 FROM employee_tracker_credentials WHERE LOWER(username) = LOWER($1) LIMIT 1`,
+      [fieldUsername]
+    );
+    if (dupUser.rowCount > 0) {
+      throw new AppError(`App Username "${fieldUsername}" is already in use. Leave blank to auto-generate or choose a different username.`, 409);
+    }
+  }
+
   const pwdHash = await bcrypt.hash(String(password), 10);
   const userIns = await db.query(
     `INSERT INTO users (role_id, email, password_hash, first_name, last_name, company_id, branch_id, staff_code, is_active)
@@ -535,7 +547,6 @@ exports.createStaff = async (user, body) => {
   const newUser = userIns.rows[0];
 
   let newEmployee = null;
-  let fieldUsername = null;
   if (roleNorm === 'EMPLOYEE') {
     const deptRes = await db.query(`SELECT id FROM departments WHERE deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`);
     const desigRes = await db.query(`SELECT id FROM designations WHERE deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`);
