@@ -36,7 +36,48 @@ export interface Leg {
 
 export const coords = (p: Fix): LatLngTuple => [p.latitude, p.longitude];
 
-// Both the painted trail and the replay consume these same time intervals.
+// A missing interval is always estimated, even when both ends are inside the same route.
+export function segmentState(from: Point, to: Point): State {
+  if (to.gap || to.weak_link || from.state !== to.state || from.incident !== to.incident) return 'uncertain';
+  return from.state;
+}
+
+export interface LivePosition {
+  last_lat?: number | string;
+  last_lng?: number | string;
+  last_ping_at?: string;
+}
+
+// The live pin can be newer than the last accepted fix. Keep it out of the
+// recorded trail and replay, and never draw a link back to a stale pin.
+export function liveEndpoint(last: Point, session?: LivePosition): LatLngTuple | undefined {
+  if (!session?.last_ping_at || !(Date.parse(session.last_ping_at) >= Date.parse(last.until))) return;
+  const { last_lat, last_lng } = session;
+  if (last_lat == null || last_lng == null || !String(last_lat).trim() || !String(last_lng).trim()) return;
+  const lat = Number(last_lat), lng = Number(last_lng);
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180) || (!lat && !lng)) return;
+  return lat === last.latitude && lng === last.longitude ? undefined : [lat, lng];
+}
+
+// Build the line from consecutive fixes, independent of timed replay legs.
+// A zero-duration transition still has geometry, even when it cannot be animated.
+export function trailGeometry(points: Point[], live?: LatLngTuple) {
+  const outline = points.map(coords);
+  const paths: Record<State, LatLngTuple[][]> = { inside: [], outside: [], uncertain: [] };
+  if (live && outline.length) outline.push(live);
+  let previousState: State | undefined;
+  for (let i = 1; i < outline.length; i++) {
+    const from = outline[i-1], to = outline[i];
+    if (from[0] === to[0] && from[1] === to[1]) continue;
+    const state = i === points.length ? 'uncertain' : segmentState(points[i-1], points[i]);
+    const lines = paths[state];
+    if (state !== previousState) lines.push([from]);
+    lines[lines.length-1].push(to);
+    previousState = state;
+  }
+  return { outline, paths };
+}
+
 export function makeLegs(points: Point[]): Leg[] {
   const legs: Leg[] = [];
   let stopSeconds = 0;
@@ -55,10 +96,9 @@ export function makeLegs(points: Point[]): Leg[] {
     const kind = to.gap ? 'gap' : north || east ? 'walk' : 'stop';
     if (kind !== 'stop') stopSeconds = 0;
     if (end <= until) continue;
-    const state = !to.weak_link && from.state === to.state && from.incident === to.incident
-      ? from.state : 'uncertain';
+    const state = segmentState(from, to);
     legs.push({from, to, start:until, end, kind, state, stopSeconds,
-      heading:kind === 'walk' ? Math.atan2(east,north)*180/Math.PI : null});
+      heading:north || east ? Math.atan2(east,north)*180/Math.PI : null});
   }
   return legs;
 }
@@ -73,11 +113,10 @@ export function legAt(legs: Leg[], timestamp: number): number {
   return lo;
 }
 
-// Never interpolate across an outage. The walker disappears until the next reliable position.
-export function positionAt(leg: Leg, timestamp: number): LatLngTuple | null {
+// Interpolation is display-only. A gap remains a gap in the recorded data.
+export function positionAt(leg: Leg, timestamp: number): LatLngTuple {
   if (timestamp >= leg.end) return coords(leg.to);
   if (timestamp <= leg.start) return coords(leg.from);
-  if (leg.kind === 'gap') return null;
   if (leg.kind === 'stop') return coords(leg.from);
   const ratio = (timestamp - leg.start)/(leg.end - leg.start);
   return [

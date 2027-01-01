@@ -1,4 +1,5 @@
 import { MovementHistoryComponent } from './movement-history.component';
+import { teaBreakIcon } from './walking-marker';
 import { ALL_TEAMS, matchesTeam, SupervisorFilterComponent } from './supervisor-filter.component';
 import type { SupervisorTeam } from '../../services/work-area-tracking.service';
 import { addRouteTiles, drawRoute } from './route-map';
@@ -903,8 +904,9 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
         const devWarn = s.device_changed
           ? `<br/><span style="color:#b45309;font-weight:700;">⚠️ Different Device Detected!</span>`
           : '';
-        const popupEmoji = isOutside ? '🚨' : (isChecking ? '⚠️' : '✅');
-        const popupStatusLabel = this.waitingForRoute(s) ? 'WAITING FOR ROUTE' : isOutside
+        const onBreak = s.signal_status === 'authorized_break';
+        const popupEmoji = onBreak ? '☕' : isOutside ? '🚨' : (isChecking ? '⚠️' : '✅');
+        const popupStatusLabel = onBreak ? 'ON BREAK' : this.waitingForRoute(s) ? 'WAITING FOR ROUTE' : isOutside
           ? 'OUTSIDE ASSIGNED ROUTE'
           : (isChecking ? 'CHECKING LOCATION' : 'INSIDE ASSIGNED ROUTE');
 
@@ -922,7 +924,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
 
         const marker = L.marker([plotLat, plotLng], {
           pane: 'liveEmployee',
-          icon: this.createEmployeeBadgeIcon(
+          icon: onBreak ? teaBreakIcon(Boolean(s.device_changed)) : this.createEmployeeBadgeIcon(
             s.employee_name || 'Employee',
             zoneState,
             Boolean(s.device_changed),
@@ -932,7 +934,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
         })
           .addTo(this.layerGroup)
           .bindTooltip(tooltipHtml, {
-            direction: 'top', offset: [0, -42], opacity: 0.98
+            direction: 'top', offset: [0, onBreak ? -69 : -42], opacity: 0.98
           })
           .bindPopup(`
             <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.5;min-width:210px;">

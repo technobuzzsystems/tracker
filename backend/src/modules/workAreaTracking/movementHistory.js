@@ -126,6 +126,17 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
     previous = p;
   }
 
+  // A gap can extend beyond the actual break on either side. Return the
+  // recorded times separately so replay can change the icon without adding fixes.
+  const breakPeriods = trail.some(p => p.gap === 'Break') ? (await db.query(
+    `SELECT b.started_at, COALESCE(b.ended_at, s.stopped_at) AS ended_at
+     FROM employee_breaks b
+     JOIN work_area_tracking_sessions s ON s.id=b.session_id AND s.employee_id=b.employee_id
+     WHERE b.employee_id=$1 AND s.tracking_date=$2::date AND ($3::uuid IS NULL OR s.id=$3)
+     ORDER BY b.started_at`,
+    [employeeId, date, sessionId]
+  )).rows : [];
+
   // Do not send query-only metadata or duplicate addresses in the map geometry.
   for (const p of raw) {
     delete p.time;
@@ -137,7 +148,7 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
     delete p.incident;
   }
   return {
-    trail, raw_trail: raw, raw_points_count: raw.length,
+    trail, raw_trail: raw, raw_points_count: raw.length, break_periods: breakPeriods,
     tracked_seconds: Math.round(tracked), total_walked_m: Math.round(walked), confirmed_outside_seconds: Math.round(outside),
     outside_points_count: outsidePoints,
     gap_count: gaps, stop_count: trail.filter(p => p.stop_seconds).length

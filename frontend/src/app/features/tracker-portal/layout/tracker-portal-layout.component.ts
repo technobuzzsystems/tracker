@@ -46,10 +46,6 @@ import { RealTimeService } from '../../../core/services/real-time';
             <mat-icon>photo_camera</mat-icon>
             <span>Attendance &amp; Faces</span>
           </a>
-          <a routerLink="/tracker/attendance-review" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
-            <mat-icon>fact_check</mat-icon>
-            <span>Attendance Review</span>
-          </a>
           <a routerLink="/tracker/operations" [queryParams]="{ tab: 'face-logs' }" (click)="mobileMenuOpen.set(false)">
             <mat-icon>face_retouching_natural</mat-icon>
             <span>Face Scan Logs</span>
@@ -82,6 +78,18 @@ import { RealTimeService } from '../../../core/services/real-time';
             <mat-icon>manage_accounts</mat-icon>
             <span>Logins &amp; Access</span>
           </a>
+          <details #settingsMenu class="tp-settings">
+            <summary>
+              <mat-icon>settings</mat-icon>
+              <span>Settings</span>
+              <mat-icon class="tp-chevron">expand_more</mat-icon>
+            </summary>
+            <a routerLink="/tracker/attendance-review" routerLinkActive="active" ariaCurrentWhenActive="page"
+               (isActiveChange)="settingsMenu.open = $event" (click)="mobileMenuOpen.set(false)">
+              <mat-icon>fact_check</mat-icon>
+              <span>Attendance Review</span>
+            </a>
+          </details>
         </nav>
 
         <div class="tp-sidebar-foot">
@@ -161,12 +169,17 @@ import { RealTimeService } from '../../../core/services/real-time';
     .mob-close { display: none; margin-left: auto; border: none; background: transparent; color: #cbd5e1; cursor: pointer; }
 
     .tp-nav { flex: 1; padding: 14px 12px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
-    .tp-nav a {
+    .tp-nav a, .tp-settings summary {
       display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 10px;
       color: #cbd5e1; text-decoration: none; font-size: 0.86rem; font-weight: 600; transition: all 0.15s;
     }
-    .tp-nav a mat-icon { font-size: 20px; width: 20px; height: 20px; color: #94a3b8; }
-    .tp-nav a:hover { background: rgba(255,255,255,0.07); color: #fff; }
+    .tp-nav mat-icon { font-size: 20px; width: 20px; height: 20px; color: #94a3b8; }
+    .tp-nav a:hover, .tp-settings summary:hover { background: rgba(255,255,255,0.07); color: #fff; }
+    .tp-settings summary { cursor: pointer; list-style: none; }
+    .tp-settings summary::-webkit-details-marker { display: none; }
+    .tp-settings .tp-chevron { margin-left: auto; }
+    .tp-settings[open] .tp-chevron { transform: rotate(180deg); }
+    .tp-settings a { margin: 4px 0 0 14px; }
     .tp-nav a.active { background: linear-gradient(135deg, #059669, #0d9488); color: #fff; box-shadow: 0 4px 14px rgba(5, 150, 105, 0.35); }
     .tp-nav a.active mat-icon { color: #fff; }
 

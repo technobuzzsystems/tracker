@@ -4,10 +4,11 @@ import * as L from 'leaflet';
 import { WorkAreaTrackingService } from '../../services/work-area-tracking.service';
 
 import { WalkingMarker } from './walking-marker';
-import { coords, legAt, makeLegs, positionAt, type State, type Point, type Fix, type Leg } from './route-replay';
+import { coords, legAt, liveEndpoint, makeLegs, positionAt, trailGeometry, type LivePosition, type Point, type Fix, type Leg } from './route-replay';
 
 interface History {
   trail: Point[];
+  break_periods?: { started_at: string; ended_at: string | null }[];
   raw_trail: Fix[];
   total_walked_m: number;
   tracked_seconds: number;
@@ -52,7 +53,7 @@ const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour:
             {{ playing() ? 'Ⅱ Pause' : replay() && cursor() < end ? '▶ Resume' : '▶ Replay' }}
           </button>
           <select aria-label="Replay speed" (change)="speed = +$any($event.target).value">
-            @for (rate of [1,2,5,10]; track rate) { <option [value]="rate" [selected]="rate === speed">{{ rate }}×</option> }
+            @for (rate of [1,2,5,10,20,50,100]; track rate) { <option [value]="rate" [selected]="rate === speed">{{ rate }}×</option> }
           </select>
         </div>
         <div class="metrics">
@@ -64,10 +65,10 @@ const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour:
           <span><i style="background:#2563eb"></i>Assigned</span>
           <span><i style="background:#059669"></i>Inside</span>
           <span><i style="background:#dc2626"></i>Outside</span>
-          <span><i style="background:#ea8508"></i>Uncertain</span>
+          <span><i style="background:#ea8508"></i>Estimated</span>
         </div>
         @if (!replay() && h.raw_trail[h.raw_trail.length-1]?.recorded_at !== h.trail[h.trail.length-1].until) {
-          <small>Path ends at the last reliable reading.</small>
+          <small>{{ liveTarget(h.trail) ? 'The line to the latest pin is estimated.' : 'Path ends at the last reliable reading.' }}</small>
         }
       } @else {
         <p>{{ h.raw_trail.length ? 'Waiting for reliable GPS. Open Details to see the readings.' : 'No GPS readings recorded for this shift.' }}</p>
@@ -83,7 +84,7 @@ const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour:
       <ng-content></ng-content>
       @if (history(); as h) {
         @if (h.raw_trail.length) {
-          <small>Times in IST. Red shows confirmed exits. Orange marks uncertain movement. Grey dots mark gaps. Stops of 2 minutes or more are estimated. Replay shortens waiting time and skips gaps.</small>
+          <small>Times in IST. Red shows confirmed exits. Orange shows uncertain movement. Straight lines bridge missing readings, breaks and jumps too fast for walking. These links add no distance or tracked time. Replay speeds through gaps and stops of 2 minutes or more.</small>
           <div class="tabs">
             <button type="button" [class.active]="view === 'events'" (click)="switchView('events')">Stops &amp; gaps</button>
             <button type="button" [class.active]="view === 'timeline'" (click)="switchView('timeline')">Timeline</button>
@@ -154,7 +155,7 @@ const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour:
 })
 export class MovementHistoryComponent implements OnChanges, OnDestroy {
   @Input() map!: L.Map;
-  @Input() session?: {employee_id: string; shift_date: string; id: string; last_lat?: number; last_lng?: number};
+  @Input() session?: LivePosition & {employee_id: string; shift_date: string; id: string};
   readonly showPath = output<void>();
   @Input() data?: History;
   @Input() visible = true;
@@ -183,6 +184,7 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
   end = 0;
   private key = '';
   private pending?: History;
+  private breakPeriods?: { start: number; end: number }[];
   speed = 10;
   view: 'raw' | 'timeline' | 'events' = 'events';
   page = 0;
@@ -232,6 +234,9 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
   private apply(data: History): void {
     const first = !this.history()?.trail.length;
     this.legs = makeLegs(data.trail);
+    this.breakPeriods = data.break_periods?.map(b => ({
+      start: Date.parse(b.started_at), end: b.ended_at ? Date.parse(b.ended_at) : Infinity
+    }));
     this.start = data.trail.length ? Date.parse(data.trail[0].recorded_at) : 0;
     this.end = data.trail.length ? Date.parse(data.trail[data.trail.length-1].until) : 0;
     this.cursor.set(this.start);
@@ -265,7 +270,7 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
       Math.abs(p.longitude)<=180 && !!(p.latitude || p.longitude);
   }
   color(p: Fix | Point): string {
-    if ('gap' in p && p.gap) return '#64748b';
+    if ('gap' in p && p.gap) return colors.uncertain;
     if (!('until' in p) && p.reason) return '#d97706';
     return p.state ? colors[p.state] : '#64748b';
   }
@@ -301,44 +306,34 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
     return text;
   }
 
+  liveTarget(points: Point[]): L.LatLngTuple | undefined {
+    if (this.replay() || !points.length) return;
+    return liveEndpoint(points[points.length-1], this.session);
+  }
+
   private draw(): void {
     this.layer.clearLayers();
     const pts = this.history()?.trail;
     if (!this.visible || !pts?.length) return;
     if (!this.map.getPane('movement')) this.map.createPane('movement').style.zIndex = '440';
-    const paths: Record<State, L.LatLngTuple[][]> = { inside: [], outside: [], uncertain: [] };
-    const runs: L.LatLngTuple[][] = [];
-    let previousState: State | undefined;
-    for (const leg of this.legs) {
-      if (leg.kind === 'gap') {
-        previousState = undefined;
-        continue;
-      }
-      if (leg.kind === 'stop') continue;
-      if (!previousState) runs.push([coords(leg.from)]);
-      runs[runs.length-1].push(coords(leg.to));
-      const lines = paths[leg.state];
-      if (previousState !== leg.state) lines.push([coords(leg.from)]);
-      lines[lines.length-1].push(coords(leg.to));
-      previousState = leg.state;
-    }
-    // A single casing per continuous run prevents white seams at colour changes.
+    const { outline, paths } = trailGeometry(pts, this.liveTarget(pts));
+    // One continuous outline. Keep recorded segments visible over estimated links.
     const stroke = {pane:'movement', interactive:false, opacity:1, smoothFactor:0};
-    if (runs.length) L.polyline(runs,{...stroke,color:'#fff',weight:7}).addTo(this.layer);
-    for (const state of ['inside','outside','uncertain'] as const) {
+    if (outline.length > 1) L.polyline(outline,{...stroke,color:'#fff',weight:7}).addTo(this.layer);
+    for (const state of ['uncertain','inside','outside'] as const) {
       if (paths[state].length) {
         L.polyline(paths[state],{...stroke,color:colors[state],weight:4.5}).addTo(this.layer);
       }
     }
-    // Add a few direction chevrons on long stretches. Never connect separate runs.
+    // Only show direction arrows on observed stretches.
     const first = pts[0], last = pts[pts.length-1];
     const firstPx = this.map.project(coords(first)), lastPx = this.map.project(coords(last));
     const decorations = [firstPx,lastPx];
     const stride = Math.max(1, Math.ceil(this.legs.length / 6));
     let nextArrow = 0;
     this.legs.forEach((leg,i) => {
-      if (leg.heading === null || i < nextArrow || this.map.distance(coords(leg.from),coords(leg.to)) < 14) return;
-      const center = positionAt(leg,(leg.start + leg.end)/2)!;
+      if (leg.kind !== 'walk' || leg.heading === null || i < nextArrow || this.map.distance(coords(leg.from),coords(leg.to)) < 14) return;
+      const center = positionAt(leg,(leg.start + leg.end)/2);
       const projected = this.map.project(center);
       if (decorations.some(other => other.distanceTo(projected)<40)) return;
       decorations.push(projected);
@@ -353,13 +348,13 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
     // Stops only open on tap. Nearby ones share a dot, with all times available in Details.
     const cells = new Set<string>();
     for (const p of pts) {
-      if ((!p.stop_seconds && !p.gap) || p === first || p === last) continue;
+      if (!p.stop_seconds || p === first || p === last) continue;
       const px = this.map.project(coords(p));
       const key = Math.round(px.x/26)+','+Math.round(px.y/26);
       if (cells.has(key)) continue;
       cells.add(key);
-      L.circleMarker(coords(p),{pane:'movement',radius:p.stop_seconds ? 5 : 3,color:'#fff',weight:1.5,
-        fillColor:p.stop_seconds ? '#334155' : '#94a3b8',fillOpacity:1})
+      L.circleMarker(coords(p),{pane:'movement',radius:5,color:'#fff',weight:1.5,
+        fillColor:'#334155',fillOpacity:1})
         .addTo(this.layer).bindPopup(this.popup(p),{minWidth:180});
     }
     const same = firstPx.distanceTo(lastPx) < 60;
@@ -390,7 +385,10 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
     const trail = this.history()?.trail;
     if (!trail?.length) return;
     const pad = this.padding();
-    this.map.fitBounds(L.latLngBounds(trail.map(coords)),{
+    const bounds = L.latLngBounds(trail.map(coords));
+    const live = this.liveTarget(trail);
+    if (live) bounds.extend(live);
+    this.map.fitBounds(bounds,{
       paddingTopLeft:[38,68],paddingBottomRight:[pad.x+35,pad.y+42],maxZoom:18,animate:false
     });
   }
@@ -482,17 +480,17 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
     const leg = this.legs[legAt(this.legs,this.position)];
     const point = positionAt(leg,this.position);
     const done = this.position >= this.end;
-    if (point) {
-      if (!this.walker) {
-        this.walker = new WalkingMarker(this.map,point);
-        force = true;
-      }
-      this.walker.update(point,done ? null : leg.heading,elapsed);
-      if (force || performance.now() >= this.nextPan) this.follow(point,force);
-    } else {
-      this.walker?.remove();
-      this.walker = undefined;
+    if (!this.walker) {
+      this.walker = new WalkingMarker(this.map,point);
+      force = true;
     }
+    // Use the last recorded zone until the next fix, including across estimated links.
+    const outside = (done ? leg.to : leg.from).state === 'outside';
+    const onBreak = this.breakPeriods?.some(b => this.position >= b.start && this.position < b.end)
+      ?? (leg.kind === 'gap' && leg.to.gap === 'Break' && !done);
+    this.walker.update(point,done ? null : leg.heading,leg.kind === 'gap' ? 0 : elapsed,
+      onBreak ? 'tea' : outside ? 'resting' : 'walking');
+    if (force || performance.now() >= this.nextPan) this.follow(point,force);
     // Update Angular's clock and scrubber less often than the animation.
     const now = performance.now();
     if (force || done || !elapsed || now-this.lastClockUpdate >= 150 || leg !== this.lastLeg) {
@@ -500,9 +498,10 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
       this.lastLeg = leg;
       this.zone.run(() => {
         this.cursor.set(Math.floor(this.position));
-        this.statusColor.set(leg.kind === 'gap' ? '#64748b' : colors[leg.state]);
+        this.statusColor.set(colors[leg.state]);
         this.status.set(done ? 'Replay complete' :
-          leg.kind === 'gap' ? leg.to.gap+' · '+this.duration(leg.to.gap_seconds)+' skipped' :
+          onBreak ? 'On break' :
+          leg.kind === 'gap' ? 'Estimated link · '+leg.to.gap+' · '+this.duration(leg.to.gap_seconds) :
           leg.kind === 'stop' ? (leg.stopSeconds ? 'Stopped · '+this.duration(leg.stopSeconds) : 'Stationary') :
           labels[leg.state]);
         if (done) this.pause();
@@ -537,8 +536,8 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
     }
     this.lastFrame = now;
     const leg = this.legs[legAt(this.legs,this.position)];
-    // Preserve real walking time at the chosen rate, briefly holding stops and marking gaps.
-    const cap = leg.kind === 'gap' ? 1100 : leg.kind === 'stop' ? (leg.stopSeconds ? 2000 : 450) : Infinity;
+    // Show a brief estimate across missing intervals, preserving their original timestamps.
+    const cap = leg.kind === 'gap' ? 1800 : leg.kind === 'stop' ? (leg.stopSeconds ? 2000 : 450) : Infinity;
     const rate = Math.max(this.speed,(leg.end-leg.start)/cap);
     this.position = Math.min(leg.end,this.position+ms*rate);
     this.display(ms);
