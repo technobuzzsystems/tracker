@@ -7,6 +7,11 @@ export const trackerPortalRoutes: Routes = [
     pathMatch: 'full'
   },
   {
+    path: 'attendance-review',
+    loadComponent: () => import('./pages/tracker-integrity.component').then(m => m.TrackerIntegrityComponent),
+    title: 'Attendance Review'
+  },
+  {
     path: 'operations',
     loadComponent: () =>
       import('./pages/tracker-operations-page.component').then((m) => m.TrackerOperationsPageComponent),

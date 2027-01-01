@@ -15,7 +15,8 @@ const {
 const { encryptDescriptor, decryptDescriptor, euclideanDistance } = require('../../utils/faceCrypto');
 const { ensureFaceAndSessionSchema, logFaceAttempt, clearActiveSession } = require('../../utils/faceLogs');
 const liveScan = require('../faceAttendance/liveScan');
-const { fieldAttendanceLocation } = require('../workAreaTracking/workAreaTracking.service');
+const integrity = require('./integrity');
+const { fieldAttendanceLocation, requireApprovedPhone } = require('../workAreaTracking/workAreaTracking.service');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
 
@@ -75,11 +76,12 @@ function computeMapState(sess, hasActiveBreak, nowMs = Date.now()) {
   if (!sess) return 'device_offline';
   const lastPingMs = sess.last_ping_at ? new Date(sess.last_ping_at).getTime() : 0;
   const contactAgeSec = lastPingMs ? (nowMs - lastPingMs) / 1000 : 99999;
-  if (contactAgeSec > 180) return 'device_offline';
+  const offlineSeconds=Number(sess.field_policy?.warn||5)*60;
+  if (contactAgeSec >= offlineSeconds) return 'device_offline';
 
   const lastRelMs = sess.last_reliable_gps_at ? new Date(sess.last_reliable_gps_at).getTime() : lastPingMs;
   const relAgeSec = lastRelMs ? (nowMs - lastRelMs) / 1000 : 99999;
-  if (relAgeSec > 180) return 'gps_unavailable';
+  if (relAgeSec >= offlineSeconds) return 'gps_unavailable';
 
   if (sess.gps_state === 'checking_location' || sess.current_zone_status === 'checking') {
     return 'checking_location';
@@ -93,138 +95,13 @@ function computeMapState(sess, hasActiveBreak, nowMs = Date.now()) {
 // Compute mutually exclusive 5-category work-time summary (PDF Page 8)
 async function computeShiftSummary(employeeId, workDate) {
   const targetDate = workDate || getTodayIST();
-  const [attRes, sessRes, breaksRes, transRes, exitsRes, handoffRes, logsRes] = await Promise.all([
-    db.query(
-      `SELECT * FROM attendance WHERE employee_id = $1 AND date = $2::date AND deleted_at IS NULL LIMIT 1`,
-      [employeeId, targetDate]
-    ),
-    db.query(
-      `SELECT * FROM work_area_tracking_sessions
-       WHERE employee_id = $1 AND tracking_date = $2::date
-       ORDER BY started_at ASC LIMIT 1`,
-      [employeeId, targetDate]
-    ),
-    db.query(
-      `SELECT * FROM employee_breaks WHERE employee_id = $1 AND started_at::date = $2::date`,
-      [employeeId, targetDate]
-    ),
-    db.query(
-      `SELECT * FROM street_transfers WHERE employee_id = $1 AND effective_at::date = $2::date`,
-      [employeeId, targetDate]
-    ),
-    db.query(
-      `SELECT * FROM work_area_exits WHERE employee_id = $1 AND exit_date = $2::date AND is_confirmed = true`,
-      [employeeId, targetDate]
-    ),
-    db.query(
-      `SELECT * FROM attendance_handoffs WHERE employee_id = $1 AND work_date = $2::date ORDER BY confirmed_at ASC LIMIT 1`,
-      [employeeId, targetDate]
-    ),
-    db.query(
-      `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE is_reliable = false)::int AS unreliable,
-              COUNT(*) FILTER (WHERE is_delayed_sync = true)::int AS delayed_count
-       FROM employee_location_logs
-       WHERE employee_id = $1 AND recorded_at::date = $2::date`,
-      [employeeId, targetDate]
-    ),
-  ]);
-
-  const att = attRes.rows[0] || null;
-  const sess = sessRes.rows[0] || null;
-  const handoff = handoffRes.rows[0] || null;
-  const targetMinutes = Number(sess?.target_minutes || 480);
-
-  // If explicit pre-calculated category totals exist on a finalized/seeded session, use them directly
-  // so worked examples stay exact; otherwise compute from events so every minute is accounted for ONCE.
-  const hasSeededBreakdown = sess && (
-    Number(sess.inside_minutes || 0) +
-    Number(sess.outside_minutes || 0) +
-    Number(sess.break_minutes || 0) +
-    Number(sess.transfer_minutes || 0) +
-    Number(sess.unknown_minutes || 0) > 0
-  );
-
-  let insideMinutes = 0;
-  let outsideMinutes = 0;
-  let breakMinutes = 0;
-  let transferMinutes = 0;
-  let unknownMinutes = 0;
-  let elapsedMinutes = 0;
-
-  if (hasSeededBreakdown) {
-    insideMinutes = Number(sess.inside_minutes || 0);
-    outsideMinutes = Number(sess.outside_minutes || 0);
-    breakMinutes = Number(sess.break_minutes || 0);
-    transferMinutes = Number(sess.transfer_minutes || 0);
-    unknownMinutes = Number(sess.unknown_minutes || 0);
-    elapsedMinutes = insideMinutes + outsideMinutes + breakMinutes + transferMinutes + unknownMinutes;
-  } else {
-    if (sess?.started_at) {
-      const startMs = new Date(sess.started_at).getTime();
-      const endMs = sess.stopped_at ? new Date(sess.stopped_at).getTime() : Date.now();
-      elapsedMinutes = Math.max(0, Math.round((endMs - startMs) / 60000));
-    } else if (att?.check_in && att?.check_out) {
-      const [sh, sm] = String(att.check_in).split(':').map(Number);
-      const [eh, em] = String(att.check_out).split(':').map(Number);
-      elapsedMinutes = Math.max(0, (eh * 60 + em) - (sh * 60 + sm));
-    }
-
-    breakMinutes = breaksRes.rows.reduce((sum, b) => {
-      if (b.ended_at) return sum + Number(b.duration_minutes || 0);
-      return sum + Math.max(0, Math.round((Date.now() - new Date(b.started_at).getTime()) / 60000));
-    }, 0);
-
-    transferMinutes = transRes.rows.reduce((sum, t) => {
-      if (t.ended_at) return sum + Number(t.transfer_minutes || 0);
-      return sum + Math.max(0, Math.round((Date.now() - new Date(t.effective_at).getTime()) / 60000));
-    }, 0);
-
-    outsideMinutes = exitsRes.rows.reduce((sum, ex) => sum + Number(ex.duration_minutes || 0), 0);
-
-    const handoffGap = Number(handoff?.unverified_minutes || sess?.unverified_handoff_minutes || 0);
-    const unreliableCount = Number(logsRes.rows[0]?.unreliable || 0);
-    unknownMinutes = handoffGap + Math.max(0, Math.round(unreliableCount * 0.5));
-
-    // Add unverified handoff gap to elapsed if attendance confirmed before GPS started
-    if (handoff?.confirmed_at && sess?.started_at && new Date(handoff.confirmed_at) < new Date(sess.started_at)) {
-      elapsedMinutes += handoffGap;
-    }
-
-    const accounted = outsideMinutes + breakMinutes + transferMinutes + unknownMinutes;
-    insideMinutes = Math.max(0, elapsedMinutes - accounted);
-    if (elapsedMinutes < accounted) {
-      elapsedMinutes = accounted;
-    }
-  }
-
-  const shortMinutes = Math.max(0, targetMinutes - insideMinutes);
-  const overtimeMinutes = Math.max(0, insideMinutes - targetMinutes);
-
-  return {
-    employeeId,
-    workDate: targetDate,
-    checkIn: att?.check_in || null,
-    checkOut: att?.check_out || null,
-    checkinMethod: sess?.checkin_method || att?.verification_source || (handoff ? 'supervisor_scan' : 'self_face'),
-    isManualCorrection: Boolean(att?.is_manual_correction),
-    targetMinutes,
-    elapsedMinutes,
-    insideMinutes,
-    outsideMinutes,
-    breakMinutes,
-    transferMinutes,
-    unknownMinutes,
-    shortMinutes,
-    overtimeMinutes,
-    unverifiedHandoffMinutes: Number(handoff?.unverified_minutes || sess?.unverified_handoff_minutes || 0),
-    delayedSamplesCount: Number(logsRes.rows[0]?.delayed_count || 0),
-    totalSamplesCount: Number(logsRes.rows[0]?.total || 0),
-    wageDeductionApplied: false, // PDF Page 8: gap calls for review, NOT automatic wage deduction
-    note: shortMinutes > 0
-      ? `${targetMinutes} min target - ${insideMinutes} min inside = ${shortMinutes} min short. Calls for review; no automatic wage deduction.`
-      : `Daily target met (${insideMinutes} / ${targetMinutes} min inside).`,
-  };
+  await integrity.ensure();
+  const {rows:[a]}=await db.query(`SELECT a.*,a.date::text work_date,e.company_id FROM attendance a
+    JOIN employees e ON e.id=a.employee_id WHERE a.employee_id=$1 AND a.date=$2 AND a.deleted_at IS NULL`,[employeeId,targetDate]);
+  if (!a?.check_in) return {employeeId,workDate:targetDate,insideMinutes:0,outsideMinutes:0,unknownMinutes:0,elapsedMinutes:0,
+    overtimeMinutes:0,breakMinutes:0,transferMinutes:0,shortMinutes:0,creditMinutes:0,totalSamplesCount:0,wageDeductionApplied:false};
+  const summary=a.field_summary || await integrity.summarize(db,a);
+  return {...summary,checkOut:a.check_out,integrityState:a.field_state,approvedHours:a.work_hours};
 }
 
 // ─── Work Photos (Before & After with Live GPS) & Attendance Register ───────
@@ -346,6 +223,7 @@ exports.listWorkPhotos = async (user, { date, employeeId, page, limit, search } 
 };
 
 exports.getAttendanceRegister = async (user, { date, page, limit, search, status } = {}) => {
+  await integrity.ensure();
   await ensureWorkPhotosTable();
   await ensureFaceAndSessionSchema();
   const targetDate = date || getTodayIST();
@@ -353,9 +231,9 @@ exports.getAttendanceRegister = async (user, { date, page, limit, search, status
   const comp = getCompFilter(user);
   const supId = canManageAll(user) ? null : user.id;
 
-  // Admins see ALL company employees; Supervisors see their assigned team + before/after/punch-in face photos cleanly
+  // Keep the register linked to the correct company when opening a review.
   const { rows } = await db.query(
-    `SELECT e.id AS employee_id, e.employee_code,
+    `SELECT e.id AS employee_id, e.employee_code,e.company_id,
             TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name,
             e.contact_number,
             COALESCE(e.approval_status, 'approved') AS approval_status,
@@ -371,7 +249,8 @@ exports.getAttendanceRegister = async (user, { date, page, limit, search, status
             r.is_leave,
             r.work_area_id,
             a.id AS attendance_id,
-            COALESCE(a.status::text, CASE WHEN r.is_leave THEN 'on_leave' ELSE 'absent' END) AS attendance_status,
+            a.field_state, CASE WHEN a.field_state IS NOT NULL AND a.field_state NOT IN ('verified','approved','half_day','absent')
+              THEN a.field_state ELSE COALESCE(a.status::text, CASE WHEN r.is_leave THEN 'on_leave' ELSE 'absent' END) END AS attendance_status,
             a.check_in, a.check_out, a.work_hours,
             a.check_in_photo, a.check_in_lat, a.check_in_lng, a.check_in_address,
             a.check_out_photo, a.check_out_lat, a.check_out_lng, a.check_out_address,
@@ -419,7 +298,7 @@ exports.getAttendanceRegister = async (user, { date, page, limit, search, status
   const summary = {
     date: targetDate,
     total: rows.length,
-    present: rows.filter((r) => ['present', 'late', 'half_day'].includes(String(r.attendance_status || '').toLowerCase())).length,
+    present: rows.filter((r) => ['present', 'late', 'half_day','on_duty'].includes(String(r.attendance_status || '').toLowerCase())).length,
     absent: rows.filter((r) => String(r.attendance_status || '').toLowerCase() === 'absent').length,
     onLeave: rows.filter((r) => String(r.attendance_status || '').toLowerCase() === 'on_leave').length,
     beforePhotos: rows.filter((r) => Boolean(r.before_photo_id)).length,
@@ -461,76 +340,31 @@ exports.getAttendanceRegister = async (user, { date, page, limit, search, status
 exports.manageAttendance = async (user, { employeeId, date, action, remarks }) => {
   if (!employeeId) throw new AppError('employeeId is required.', 400);
   const targetDate = date || getTodayIST();
-  const nowTime = moment().tz(TZ).format('HH:mm:ss');
-  const empRes = await db.query(`SELECT id, branch_id FROM employees WHERE id = $1 AND deleted_at IS NULL`, [employeeId]);
-  if (!empRes.rows[0]) throw new AppError('Employee not found.', 404);
-  const branchId = empRes.rows[0].branch_id;
-
-  if (action === 'mark_present') {
-    const { rows } = await db.query(
-      `INSERT INTO attendance (employee_id, branch_id, date, status, check_in, punch_method, verification_source, is_manual_correction, remarks, marked_by, created_by)
-       VALUES ($1,$2,$3::date,'present',$4::time,'manual','manual_correction',true,$5,$6,$6)
-       ON CONFLICT (employee_id, date) DO UPDATE
-         SET status = 'present', check_in = COALESCE(attendance.check_in, EXCLUDED.check_in),
-             is_manual_correction = true, verification_source = 'manual_correction',
-             remarks = COALESCE($5, attendance.remarks), updated_by = $6, updated_at = NOW()
-       RETURNING *`,
-      [employeeId, branchId, targetDate, nowTime, remarks || 'Marked present by Admin/Supervisor', user.id]
-    );
-    return rows[0];
-  }
-  if (action === 'check_out') {
-    const { rows } = await db.query(
-      `UPDATE attendance
-       SET check_out = $3::time,
-           remarks = COALESCE($4, remarks),
-           updated_by = $5,
-           updated_at = NOW()
-       WHERE employee_id = $1 AND date = $2::date
-       RETURNING *`,
-      [employeeId, targetDate, nowTime, remarks || 'Checked out by Admin/Supervisor', user.id]
-    );
-    if (!rows[0]) throw new AppError('Employee has not checked in yet for this date.', 400);
-    // Immediately stop active live tracking & close open exit incidents when Admin/Supervisor manually punches out!
-    await db.query(
-      `UPDATE work_area_tracking_sessions
-       SET status = 'stopped',
-           stopped_at = COALESCE(stopped_at, NOW()),
-           updated_at = NOW()
-       WHERE employee_id = $1 AND status = 'active'`,
-      [employeeId]
-    ).catch(() => {});
-    await db.query(
-      `UPDATE work_area_exits
-       SET return_time = COALESCE(return_time, NOW()),
-           closure_reason = COALESCE(closure_reason, 'Stopped on manual check-out by Admin/Supervisor'),
-           updated_at = NOW()
-       WHERE employee_id = $1 AND return_time IS NULL`,
-      [employeeId]
-    ).catch(() => {});
-    return rows[0];
-  }
-  if (action === 'mark_absent' || action === 'mark_leave') {
-    const st = action === 'mark_leave' ? 'on_leave' : 'absent';
-    const { rows } = await db.query(
-      `INSERT INTO attendance (employee_id, branch_id, date, status, punch_method, verification_source, is_manual_correction, remarks, marked_by, created_by)
-       VALUES ($1,$2,$3::date,$4::attendance_status,'manual','manual_correction',true,$5,$6,$6)
-       ON CONFLICT (employee_id, date) DO UPDATE
-         SET status = EXCLUDED.status, is_manual_correction = true,
-             remarks = COALESCE($5, attendance.remarks), updated_by = $6, updated_at = NOW()
-       RETURNING *`,
-      [employeeId, branchId, targetDate, st, remarks || `Marked ${st} by Admin/Supervisor`, user.id]
-    );
-    // Stop active tracking if employee is marked absent or on leave
-    await db.query(
-      `UPDATE work_area_tracking_sessions
-       SET status = 'stopped', stopped_at = COALESCE(stopped_at, NOW()), updated_at = NOW()
-       WHERE employee_id = $1 AND status = 'active'`,
-      [employeeId]
-    ).catch(() => {});
-    return rows[0];
-  }
-  throw new AppError('Invalid action. Use mark_present, check_out, mark_absent, or mark_leave.', 400);
+  const emp=await integrity.assertTeam(user,employeeId);
+  const reason=String(remarks||'').trim();
+  if(!reason) throw new AppError('A correction reason is required.',400);
+  const settings=await integrity.policy(emp.company_id);
+  const status={mark_present:'present',mark_absent:'absent',mark_leave:'on_leave',check_out:'present'}[action];
+  if(!status) throw new AppError('Close a field shift through Attendance Review.',409);
+  return integrity.transaction(async c=>{
+    await c.query('SELECT id FROM employees WHERE id=$1 FOR UPDATE',[employeeId]);
+    const {rows:[before]}=await c.query('SELECT * FROM attendance WHERE employee_id=$1 AND date=$2 FOR UPDATE',[employeeId,targetDate]);
+    if(action==='check_out' && (!before?.check_in || before.check_out)) throw new AppError('No open check-in found.',409);
+    if(before?.field_state) throw new AppError('Open Attendance Review to correct this field shift.',409);
+    const {rows:[result]}=await c.query(`INSERT INTO attendance(employee_id,branch_id,date,status,punch_method,
+      verification_source,is_manual_correction,remarks,marked_by,created_by,field_state,field_policy,field_flags)
+      VALUES($1,$2,$3,$4,'manual','manual_correction',true,$5,$6,$6,$7,$8,$9)
+      ON CONFLICT(employee_id,date) DO UPDATE SET status=excluded.status,field_state=excluded.field_state,
+        field_flags=excluded.field_flags,field_policy=excluded.field_policy,field_version=attendance.field_version+1,
+        is_manual_correction=true,remarks=$5,updated_by=$6,updated_at=now(),work_hours=NULL,overtime_hours=0,
+        check_out=CASE WHEN $10 THEN (now() AT TIME ZONE $11)::time ELSE attendance.check_out END
+      WHERE attendance.field_state IS NULL RETURNING *`,[employeeId,emp.branch_id,targetDate,status==='present'?'pending_review':status,reason,user.id,
+        status==='present'?'pending_review':status==='absent'?'absent':null,settings,status==='present'?['Manual attendance']:[],action==='check_out',TZ]);
+    if(before) await integrity.closeSessions(c,employeeId,targetDate);
+    if(!result) throw new AppError('Refresh the register.',409);
+    await integrity.audit(c,emp.company_id,result.id,user,action,reason,integrity.snapshot(before),integrity.snapshot(result));
+    return result;
+  });
 };
 
 // ─── Staff & Employee Creation (Admin / Dispatcher / HR) ─────────────────────
@@ -1358,7 +1192,7 @@ exports.directEnrollFace = async (user, { employeeId, descriptor, photoDataUrl, 
 };
 
 // Supervisor / Admin scans a SPECIFIC employee's face directly from the employee list
-exports.supervisorScanVerifyEmployee = async (user, { employeeId, photoDataUrl, proof, latitude, longitude, address, workAreaId }) => {
+exports.supervisorScanVerifyEmployee = async (user, { employeeId, photoDataUrl, proof, latitude, longitude, accuracy, address, workAreaId }) => {
   await ensureFaceAndSessionSchema();
   if (!employeeId) throw new AppError('employeeId is required.', 400);
   const empRes = await db.query(`SELECT * FROM employees WHERE id = $1 AND deleted_at IS NULL LIMIT 1`, [employeeId]);
@@ -1381,31 +1215,30 @@ exports.supervisorScanVerifyEmployee = async (user, { employeeId, photoDataUrl, 
       attemptType: 'supervisor_scan', status: 'blocked', livenessVerified: false, reason: error.message });
     throw error;
   }
-  await fieldAttendanceLocation(emp, latNum, lngNum);
+  await integrity.assertTeam(user,employeeId);
+  const settings=await integrity.policy(emp.company_id);
+  if (!Number.isFinite(accuracy)||accuracy<0||accuracy>settings.accuracy) throw new AppError('Wait for an accurate GPS location.',400);
+  await fieldAttendanceLocation(emp, latNum, lngNum,settings,undefined,workAreaId);
   const { confidence, distance: dist } = result;
   const today = getTodayIST();
   const nowTime = moment().tz(TZ).format('HH:mm:ss');
 
-  const attRes = await db.query(
-    `INSERT INTO attendance (employee_id, branch_id, date, status, check_in, punch_method, verification_source, check_in_photo, check_in_lat, check_in_lng, check_in_address, marked_by, created_by)
-     VALUES ($1, $2, $3::date, 'present', $4::time, 'supervisor_scan', 'supervisor_scan', $5, $6, $7, $8, $9, $9)
-     ON CONFLICT (employee_id, date) DO UPDATE
-       SET check_in = COALESCE(attendance.check_in, EXCLUDED.check_in),
-           status = 'present',
-           punch_method = 'supervisor_scan',
-           verification_source = 'supervisor_scan',
-           check_in_photo = COALESCE(EXCLUDED.check_in_photo, attendance.check_in_photo),
-           check_in_lat = COALESCE(EXCLUDED.check_in_lat, attendance.check_in_lat),
-           check_in_lng = COALESCE(EXCLUDED.check_in_lng, attendance.check_in_lng),
-           check_in_address = COALESCE(EXCLUDED.check_in_address, attendance.check_in_address),
-           marked_by = EXCLUDED.marked_by,
-           updated_at = NOW()
-     WHERE attendance.check_in IS NULL AND attendance.check_out IS NULL
-     RETURNING *`,
-    [employeeId, emp.branch_id, today, nowTime, safePhoto, latNum, lngNum, addrText, user.id]
-  );
-
-  if (!attRes.rows.length) throw new AppError('Attendance already marked today.', 409);
+  const attRes = await integrity.transaction(async c=>{
+    await c.query('SELECT id FROM employees WHERE id=$1 FOR UPDATE',[employeeId]);
+    const open=await c.query("SELECT id FROM attendance WHERE employee_id=$1 AND field_started IS NOT NULL AND field_ended IS NULL AND field_state<>'incomplete'",[employeeId]);
+    if(open.rowCount) throw new AppError('Open shift already exists.',409);
+    const attRes=await c.query(
+    `INSERT INTO attendance (employee_id, branch_id, date, status, check_in, punch_method, verification_source, check_in_photo, check_in_lat, check_in_lng, check_in_address, marked_by, created_by,field_policy,field_state,field_started)
+     VALUES ($1,$2,$3::date,'pending_review',$4::time,'supervisor_scan','supervisor_scan',$5,$6,$7,$8,$9,$9,$10,'tracking_pending',now())
+     ON CONFLICT(employee_id,date) DO NOTHING RETURNING *`,
+      [employeeId,emp.branch_id,today,nowTime,safePhoto,latNum,lngNum,addrText,user.id,settings]);
+    if(!attRes.rowCount) throw new AppError('Attendance already marked today.',409);
+    await c.query(`INSERT INTO attendance_handoffs
+      (company_id,employee_id,supervisor_user_id,work_date,work_area_id,attendance_id,match_confidence,liveness_verified,confirmed_at,status)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,true,now(),'tracking_pending')`,
+      [emp.company_id,employeeId,user.id,today,workAreaId||null,attRes.rows[0].id,confidence]);
+    return attRes;
+  });
   await logFaceAttempt({
     companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, supervisorUserId: user.id,
     attemptType: 'supervisor_scan', status: 'success', matchConfidence: confidence, distance: Number(dist.toFixed(4)),
@@ -1413,22 +1246,8 @@ exports.supervisorScanVerifyEmployee = async (user, { employeeId, photoDataUrl, 
     address: addrText, reason: `Face verified (${confidence}%) & marked present by Supervisor/Admin`, markedBy: user.id
   });
 
-  // Create handoff receipt if none exists today
-  const existingHo = await db.query(
-    `SELECT id FROM attendance_handoffs WHERE employee_id = $1 AND work_date = $2::date LIMIT 1`,
-    [emp.id, today]
-  );
-  if (existingHo.rows.length === 0) {
-    await db.query(
-      `INSERT INTO attendance_handoffs
-        (company_id, employee_id, supervisor_user_id, work_date, work_area_id, attendance_id, match_confidence, liveness_verified, confirmed_at, status)
-       VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,NOW(),'tracking_pending')`,
-      [emp.company_id, employeeId, user.id, today, workAreaId || null, attRes.rows[0].id, confidence, Boolean(livenessVerified)]
-    ).catch(() => {});
-  }
-
   return {
-    message: `✅ ${emp.first_name} verified (${confidence}% match) & marked Present at ${nowTime.slice(0, 5)}!`,
+    message: emp.first_name+' verified. Start tracking on the approved phone.',
     matchConfidence: confidence,
     attendance: attRes.rows[0],
   };
@@ -1535,6 +1354,7 @@ exports.reviewFaceEnrollment = async (user, id, { decision, reason }) => {
 // ─── Supervisor Team & 1:Many Scan -> Present / Tracking Pending ────────────
 
 exports.getMyTeam = async (user, { date } = {}) => {
+  await integrity.ensure();
   const targetDate = date || getTodayIST();
   const wk = getWeekdayShort(targetDate);
   const comp = getCompFilter(user);
@@ -1550,7 +1370,7 @@ exports.getMyTeam = async (user, { date } = {}) => {
             (e.face_descriptor IS NOT NULL) AS has_face_descriptor,
             (SELECT f.captures->0->>'photoData' FROM face_enrollment_requests f WHERE f.employee_id = e.id AND f.status = 'approved' ORDER BY f.reviewed_at DESC NULLS LAST, f.created_at DESC LIMIT 1) AS registered_face_photo,
             (SELECT f.status FROM face_enrollment_requests f WHERE f.employee_id = e.id ORDER BY f.created_at DESC LIMIT 1) AS face_status,
-            a.id AS attendance_id, a.status::text AS attendance_status, a.check_in, a.check_out, a.verification_source,
+            a.id AS attendance_id, a.field_policy, COALESCE(a.field_state,a.status::text) AS attendance_status, a.check_in, a.check_out, a.verification_source,
             h.id AS handoff_id, h.status AS handoff_status, h.confirmed_at, h.gps_started_at, h.unverified_minutes,
             s.id AS session_id, s.status AS session_status, s.gps_state, s.current_zone_status, s.last_ping_at, s.last_reliable_gps_at,
             EXISTS(SELECT 1 FROM employee_breaks b WHERE b.employee_id = e.id AND b.ended_at IS NULL) AS on_break
@@ -1660,7 +1480,7 @@ exports.getMyPendingHandoff = async (user) => {
      FROM attendance_handoffs h
      LEFT JOIN users sup ON h.supervisor_user_id = sup.id
      LEFT JOIN employee_work_areas w ON h.work_area_id = w.id
-     WHERE h.employee_id = $1 AND h.work_date = CURRENT_DATE
+     WHERE h.employee_id = $1 AND h.work_date = (now() AT TIME ZONE 'Asia/Kolkata')::date
        AND h.status IN ('tracking_pending', 'tracking_active', 'disputed')
      ORDER BY h.confirmed_at DESC LIMIT 1`,
     [user.employee_id]
@@ -1668,55 +1488,30 @@ exports.getMyPendingHandoff = async (user) => {
   return rows[0] || null;
 };
 
-exports.startTrackingFromHandoff = async (user, handoffId, { latitude, longitude, address, deviceId, deviceName }) => {
+exports.startTrackingFromHandoff = async (user, handoffId, { latitude, longitude, accuracy, address, deviceId, deviceName }) => {
   if (!user.employee_id) throw new AppError('Employee profile required.', 400);
   const { rows: hRows } = await db.query(
-    `SELECT * FROM attendance_handoffs WHERE id = $1 AND employee_id = $2`,
+    `SELECT h.* FROM attendance_handoffs h JOIN attendance a ON h.attendance_id=a.id
+     WHERE h.id=$1 AND h.employee_id=$2 AND a.field_ended IS NULL AND a.check_out IS NULL
+       AND a.field_state IN ('active','tracking_pending','pending_review')`,
     [handoffId, user.employee_id]
   );
   const handoff = hRows[0];
   if (!handoff) throw new AppError('Handoff receipt not found.', 404);
 
-  const confirmedMs = new Date(handoff.confirmed_at).getTime();
-  const unverifiedMinutes = Math.max(0, Math.round((Date.now() - confirmedMs) / 60000));
-
-  // Ensure active tracking session exists (NO second face scan!)
-  const empRes = await db.query(`SELECT * FROM employees WHERE id = $1`, [user.employee_id]);
-  const emp = empRes.rows[0];
-  const existingSess = await db.query(
-    `SELECT * FROM work_area_tracking_sessions WHERE employee_id = $1 AND status = 'active' LIMIT 1`,
-    [user.employee_id]
-  );
-
-  let session;
-  if (existingSess.rows[0]) {
-    session = existingSess.rows[0];
-  } else {
-    const sRes = await db.query(
-      `INSERT INTO work_area_tracking_sessions
-        (employee_id, user_id, company_id, branch_id, work_area_id, route_mode, tracking_date,
-         started_at, status, current_zone_status, gps_state, checkin_method, unverified_handoff_minutes,
-         last_lat, last_lng, last_address, last_ping_at, last_reliable_gps_at, device_id, device_name)
-       VALUES ($1,$2,$3,$4,$5,'single',CURRENT_DATE,NOW(),'active','inside','inside','supervisor_scan',$6,
-               $7,$8,$9,NOW(),NOW(),$10,$11)
-       RETURNING *`,
-      [
-        user.employee_id, user.id, emp.company_id, emp.branch_id, handoff.work_area_id || null,
-        unverifiedMinutes,
-        latitude || null, longitude || null, address || 'Verified on Start Tracking',
-        deviceId || null, deviceName || 'Employee Approved Phone',
-      ]
-    );
-    session = sRes.rows[0];
-  }
-
-  const { rows: updated } = await db.query(
-    `UPDATE attendance_handoffs
-     SET status = 'tracking_active', gps_started_at = NOW(), unverified_minutes = $2, session_id = $3
-     WHERE id = $1 RETURNING *`,
-    [handoff.id, unverifiedMinutes, session.id]
-  );
-
+  await integrity.ensure();
+  await requireApprovedPhone(user.employee_id,deviceId);
+  if(handoff.status!=='tracking_pending'||moment(handoff.work_date).format('YYYY-MM-DD')!==getTodayIST())
+    throw new AppError('Handoff is no longer available.',409);
+  const {rows:[emp]}=await db.query('SELECT * FROM employees WHERE id=$1',[user.employee_id]);
+  const settings=await integrity.activePolicy(emp);
+  if(!Number.isFinite(accuracy)||accuracy<0||accuracy>settings.accuracy) throw new AppError('Wait for accurate GPS.',400);
+  await fieldAttendanceLocation(emp,Number(latitude),Number(longitude),settings,undefined,handoff.work_area_id);
+  const result=await require('../workAreaTracking/workAreaTracking.service').startTracking(user,
+    {latitude,longitude,accuracy,address,deviceId,deviceName,workAreaId:handoff.work_area_id||'ALL'});
+  const session=result.session;
+  const {rows:updated}=await db.query('SELECT * FROM attendance_handoffs WHERE id=$1',[handoff.id]);
+  const unverifiedMinutes=updated[0].unverified_minutes;
   return {
     handoff: updated[0],
     session,
@@ -1738,6 +1533,7 @@ exports.disputeHandoff = async (user, handoffId, { reason }) => {
   );
   if (!rows[0]) throw new AppError('Handoff receipt not found.', 404);
 
+  await integrity.flag(user.employee_id,'Disputed supervisor scan');
   // Automatically create an attendance dispute so the Independent Reviewer sees it
   await db.query(
     `INSERT INTO attendance_disputes
@@ -1753,6 +1549,7 @@ exports.disputeHandoff = async (user, handoffId, { reason }) => {
 exports.getControlRoom = async (user, { date, zoneId, wardId, supervisorId } = {}) => {
   const targetDate = date || getTodayIST();
   const team = await exports.getMyTeam(user, { date: targetDate });
+  const policy=await integrity.policy(user.company_id);
 
   const filtered = team.filter((m) => {
     if (zoneId && m.zone_name !== zoneId) return true;
@@ -1797,7 +1594,7 @@ exports.getControlRoom = async (user, { date, zoneId, wardId, supervisorId } = {
 
   return {
     date: targetDate,
-    rules: { targetIntervalSec: 30, minExitReadings: 3, minExitSpanSec: 120, maxGapSec: 60, signalLossSec: 180, returnConfirmFixes: 2 },
+    rules: { targetIntervalSec: policy.pingSeconds, minExitReadings: 3, minExitSpanSec: policy.exit*60, maxGapSec: policy.gapSeconds, signalLossSec: policy.warn*60, returnConfirmFixes: 2 },
     rosterCounts,
     mapStateCounts,
     team: filtered,
@@ -1865,16 +1662,20 @@ exports.listTransfers = async (user) => {
 
 exports.createTransfer = async (user, { employeeId, fromWorkAreaId, toWorkAreaId, reason }) => {
   if (!employeeId || !toWorkAreaId) throw new AppError('employeeId and destination street are required.', 400);
+  const employee=await integrity.assertTeam(user,employeeId);
+  const destination=await db.query('SELECT id FROM employee_work_areas WHERE id=$1 AND company_id=$2 AND is_active',[toWorkAreaId,employee.company_id]);
+  if(!destination.rowCount || !String(reason||'').trim()) throw new AppError('Choose an active company route and enter a transfer reason.',400);
   const sessRes = await db.query(
     `SELECT id, work_area_id FROM work_area_tracking_sessions WHERE employee_id = $1 AND status = 'active' ORDER BY started_at DESC LIMIT 1`,
     [employeeId]
   );
+  if(!sessRes.rowCount) throw new AppError('Transfers require active tracking.',409);
   const { rows } = await db.query(
     `INSERT INTO street_transfers
       (company_id, employee_id, session_id, from_work_area_id, to_work_area_id, authorized_by, effective_at, reason, status)
      VALUES ($1,$2,$3,$4,$5,$6,NOW(),$7,'active') RETURNING *`,
     [
-      user.company_id, employeeId, sessRes.rows[0]?.id || null,
+      employee.company_id, employeeId, sessRes.rows[0]?.id || null,
       fromWorkAreaId || sessRes.rows[0]?.work_area_id || null,
       toWorkAreaId, user.id, reason || 'Temporary operational transfer',
     ]
@@ -1883,6 +1684,9 @@ exports.createTransfer = async (user, { employeeId, fromWorkAreaId, toWorkAreaId
 };
 
 exports.endTransfer = async (user, id) => {
+  const {rows:[transfer]}=await db.query("SELECT employee_id FROM street_transfers WHERE id=$1 AND status='active'",[id]);
+  if(!transfer) throw new AppError('Active transfer not found.',404);
+  await integrity.assertTeam(user,transfer.employee_id);
   const { rows } = await db.query(
     `UPDATE street_transfers
      SET ended_at = NOW(),
@@ -1917,6 +1721,7 @@ exports.startBreak = async (user, { breakType = 'authorized', notes } = {}) => {
     `SELECT id FROM work_area_tracking_sessions WHERE employee_id = $1 AND status = 'active' ORDER BY started_at DESC LIMIT 1`,
     [user.employee_id]
   );
+  if(!sess.length) throw new AppError('Start tracking before a break.',409);
   const { rows } = await db.query(
     `INSERT INTO employee_breaks (employee_id, session_id, break_type, notes) VALUES ($1,$2,$3,$4) RETURNING *`,
     [user.employee_id, sess[0]?.id || null, breakType, notes || null]
@@ -1999,6 +1804,7 @@ exports.createInspection = async (user, { workAreaId, zoneId, wardId, segmentCod
 exports.getShiftSummary = async (user, employeeId, date) => {
   const empId = employeeId === 'me' ? user.employee_id : employeeId;
   if (!empId) throw new AppError('Employee ID is required.', 400);
+  if(empId!==user.employee_id) await integrity.assertTeam(user,empId);
   return computeShiftSummary(empId, date || getTodayIST());
 };
 
@@ -2008,33 +1814,19 @@ exports.reconcileDelayedSamples = async (user, { employeeId, workDate, verifiedM
     throw new AppError('employeeId, verifiedMinutes, and reason are required.', 400);
   }
   const targetDate = workDate || getTodayIST();
-  const prev = await computeShiftSummary(employeeId, targetDate);
-  const delta = Math.min(Number(verifiedMinutes), prev.unknownMinutes);
-  if (delta <= 0) throw new AppError('No unknown minutes remain to verify.', 400);
-
-  const newInside = prev.insideMinutes + delta;
-  const newUnknown = Math.max(0, prev.unknownMinutes - delta);
-
-  await db.query(
-    `UPDATE work_area_tracking_sessions
-     SET inside_minutes = $1, outside_minutes = $2, break_minutes = $3, transfer_minutes = $4, unknown_minutes = $5, updated_at = NOW()
-     WHERE employee_id = $6 AND tracking_date = $7::date`,
-    [newInside, prev.outsideMinutes, prev.breakMinutes, prev.transferMinutes, newUnknown, employeeId, targetDate]
-  );
-
-  const revRes = await db.query(
-    `SELECT COALESCE(MAX(revision_number), 0)::int AS max_rev FROM report_revisions WHERE report_code = 'R05' AND work_date = $1::date`,
-    [targetDate]
-  );
-  const nextRev = (revRes.rows[0]?.max_rev || 0) + 1;
-  const newSummary = await computeShiftSummary(employeeId, targetDate);
-
-  const { rows } = await db.query(
-    `INSERT INTO report_revisions (company_id, report_code, work_date, revision_number, previous_summary, new_summary, reason, changed_by)
-     VALUES ($1,'R05',$2::date,$3,$4::jsonb,$5::jsonb,$6,$7) RETURNING *`,
-    [user.company_id, targetDate, nextRev, JSON.stringify(prev), JSON.stringify(newSummary), reason, user.id]
-  );
-  return { revision: rows[0], summary: newSummary };
+  await integrity.assertTeam(user,employeeId);
+  const {rows:[a]}=await db.query(`SELECT id,field_version,field_policy,field_state,check_out FROM attendance
+    WHERE employee_id=$1 AND date=$2 AND field_state IS NOT NULL`,[employeeId,targetDate]);
+  if(!a?.check_out || a.field_state!=='pending_review') throw new AppError('Choose a completed shift awaiting review.',409);
+  const evidence=await computeShiftSummary(employeeId,targetDate);
+  const minutes=Number(verifiedMinutes);
+  if(!Number.isInteger(minutes)||minutes<=0||minutes>evidence.unknownMinutes)
+    throw new AppError('Only unverified minutes can be reconciled.',400);
+  const amount=evidence.creditMinutes+minutes;
+  if(amount<a.field_policy.half) throw new AppError('Review this short shift in Attendance Review.',409);
+  const revision=await integrity.review(user,a.id,{action:amount>=a.field_policy.full?'approve':'half_day',
+    minutes:amount,reason,version:a.field_version});
+  return {revision,summary:await computeShiftSummary(employeeId,targetDate)};
 };
 
 // ─── Disputes, Appeals & Independent Reviewer Self-Decision Block ───────────
@@ -2229,6 +2021,7 @@ exports.listReportRevisions = async (user, { reportCode } = {}) => {
 // ─── ALL 18 REPORTS (R01–R18) with Real Queries, Filters, PDF & Excel ──────
 
 exports.getReport = async (user, query = {}) => {
+  await integrity.ensure();
   const code = String(query.code || 'R01').toUpperCase();
   const meta = REPORT_DIRECTORY.find((r) => r.code === code) || REPORT_DIRECTORY[0];
   const sDate = query.startDate || getTodayIST();
@@ -2263,7 +2056,7 @@ exports.getReport = async (user, query = {}) => {
                 COALESCE(a.check_in::text, '—') AS check_in,
                 COALESCE(a.check_out::text, '—') AS check_out,
                 COALESCE(a.verification_source, '—') AS verification_source,
-                CASE WHEN sr.is_leave THEN 'Approved Leave'
+                CASE WHEN a.field_state IS NOT NULL THEN a.field_state WHEN sr.is_leave THEN 'Approved Leave'
                      WHEN a.is_manual_correction THEN 'Manual Correction'
                      WHEN a.check_in IS NOT NULL THEN COALESCE(a.status::text, 'Present')
                      ELSE 'Missing Start' END AS status
@@ -2597,11 +2390,13 @@ exports.getReport = async (user, query = {}) => {
     case 'R17': { // Monthly attendance summary
       const monthStart = moment.tz(sDate, 'YYYY-MM-DD', TZ).startOf('month').format('YYYY-MM-DD');
       const monthEnd = moment.tz(sDate, 'YYYY-MM-DD', TZ).endOf('month').format('YYYY-MM-DD');
-      columns = ['employee_code', 'employee_name', 'approved_present_days', 'manual_corrections', 'unresolved_disputes'];
+      columns = ['employee_code', 'employee_name', 'approved_present_days', 'pending_shifts', 'manual_corrections', 'unresolved_disputes'];
       const r = await db.query(
         `SELECT e.employee_code,
                 TRIM(COALESCE(e.first_name,'') || ' ' || COALESCE(e.last_name,'')) AS employee_name,
-                COUNT(a.id) FILTER (WHERE a.check_in IS NOT NULL AND NOT COALESCE(a.is_manual_correction, false))::int AS approved_present_days,
+                COUNT(a.id) FILTER (WHERE a.field_state IN ('approved','on_duty','verified') OR
+                  (a.field_state IS NULL AND a.status='present' AND a.check_out IS NOT NULL))::int AS approved_present_days,
+                COUNT(a.id) FILTER (WHERE a.field_state IN ('pending_review','incomplete','escalated','tracking_pending','active'))::int AS pending_shifts,
                 COUNT(a.id) FILTER (WHERE COALESCE(a.is_manual_correction, false))::int AS manual_corrections,
                 (SELECT COUNT(*)::int FROM attendance_disputes d WHERE d.employee_id = e.id AND d.reviewer_decision = 'pending' AND d.attendance_date BETWEEN $1::date AND $2::date) AS unresolved_disputes
          FROM employees e
@@ -2609,7 +2404,7 @@ exports.getReport = async (user, query = {}) => {
          WHERE e.deleted_at IS NULL AND e.status = 'active'
            AND ($3::uuid IS NULL OR e.company_id = $3)
          GROUP BY e.id, e.employee_code, e.first_name, e.last_name
-         ORDER BY e.employee_code ASC LIMIT 300`,
+         ORDER BY e.employee_code ASC`,
         [monthStart, monthEnd, comp]
       );
       rows = r.rows;

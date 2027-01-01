@@ -1,3 +1,4 @@
+import { firstValueFrom } from 'rxjs';
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
@@ -10,6 +11,7 @@ export interface QueuedGpsPing {
   deviceId?: string;
   deviceName?: string;
   recordedAt: string;
+  sessionId?: string;
 }
 
 const STORAGE_KEY = 'sg_offline_gps_queue_v1';
@@ -47,11 +49,17 @@ export class OfflineGpsQueueService {
     }
   }
 
+  storageError = signal(false);
+  private pending?: Promise<void>;
+
   private saveQueue(items: QueuedGpsPing[]): void {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(-500)));
-    } catch {}
-    this.queuedCount.set(items.length);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+      this.storageError.set(false);
+      this.queuedCount.set(items.length);
+    } catch {
+      this.storageError.set(true);
+    }
   }
 
   enqueue(ping: Omit<QueuedGpsPing, 'recordedAt'> & { recordedAt?: string }): void {
@@ -63,21 +71,38 @@ export class OfflineGpsQueueService {
     this.saveQueue(items);
   }
 
-  flush(): void {
-    const items = this.readQueue();
-    if (items.length === 0 || this.syncing() || !this.isOnline()) return;
-    this.syncing.set(true);
-    this.http.post<any>(this.url, { pings: items }).subscribe({
-      next: (res) => {
+  flush(): Promise<void> {
+    if (!this.pending)
+      this.pending = this.drain().finally(() => {
         this.syncing.set(false);
-        if (res?.success) {
-          this.saveQueue([]);
+        this.pending = undefined;
+      });
+    return this.pending;
+  }
+
+  private async drain(): Promise<void> {
+    if (!this.isOnline()) return;
+    const snapshot = this.readQueue();
+    if (!snapshot.length) return;
+    this.syncing.set(true);
+    // Keep failed entries and any new samples queued while the request is in flight.
+    for (let i = 0; i < snapshot.length; i += 200) {
+      const pings = snapshot.slice(i, i + 200);
+      try {
+        const response = await firstValueFrom(this.http.post<any>(this.url, { pings }));
+        if (!response?.success || !Array.isArray(response.data?.results)) return;
+        const confirmed = new Set<string>();
+        for (const r of response.data.results) {
+          const point = pings[r.index];
+          if (r.ok && point && point.recordedAt === r.recordedAt) confirmed.add(JSON.stringify(point));
+        }
+        if (confirmed.size) {
+          this.saveQueue(this.readQueue().filter((p) => !confirmed.has(JSON.stringify(p))));
           this.lastSyncAt.set(new Date().toISOString());
         }
-      },
-      error: () => {
-        this.syncing.set(false);
-      },
-    });
+      } catch {
+        return;
+      }
+    }
   }
 }

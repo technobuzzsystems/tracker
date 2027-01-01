@@ -44,7 +44,11 @@ public class LiveLocationService extends Service implements LocationListener {
     public static final String ACTION_START = "com.siddhivinayak.groups.ACTION_START_TRACKING";
     public static final String ACTION_STOP = "com.siddhivinayak.groups.ACTION_STOP_TRACKING";
 
-    private static final long PING_INTERVAL_MS = 25_000L; // Ping every 25s even when minimized / screen off
+    private long intervalMs() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getInt("pingSeconds", 25) * 1000L;
+    }
+    private GpsOutbox outbox;
+    private volatile long lastQueuedFix = -1;
 
     private LocationManager locationManager;
     private PowerManager.WakeLock wakeLock;
@@ -69,8 +73,9 @@ public class LiveLocationService extends Service implements LocationListener {
 
     private boolean fresh(Location loc) {
         if (loc == null || !hasLocationPermission()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !locationManager.isLocationEnabled()) return false;
         long age = SystemClock.elapsedRealtimeNanos() - loc.getElapsedRealtimeNanos();
-        return age >= 0 && age < 120_000_000_000L;
+        return age >= 0 && age <= Math.min(intervalMs(), 30_000L) * 1_000_000L;
     }
 
     private final Runnable pingRunnable = new Runnable() {
@@ -94,7 +99,7 @@ public class LiveLocationService extends Service implements LocationListener {
                 Log.w(TAG, "Ping tick warning: " + e.getMessage());
             }
             if (isRunning && workerHandler != null) {
-                workerHandler.postDelayed(this, PING_INTERVAL_MS);
+                workerHandler.postDelayed(this, intervalMs());
             }
         }
     };
@@ -107,6 +112,7 @@ public class LiveLocationService extends Service implements LocationListener {
         workerThread.start();
         workerHandler = new Handler(workerThread.getLooper());
         executor = Executors.newSingleThreadExecutor();
+        outbox = new GpsOutbox(this);
         reminders = new TrackingReminders(this);
         createNotificationChannel();
     }
@@ -126,22 +132,7 @@ public class LiveLocationService extends Service implements LocationListener {
         }
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        if (ACTION_START.equals(action) && intent != null) {
-            String token = intent.getStringExtra("token");
-            String apiUrl = intent.getStringExtra("apiUrl");
-            String deviceId = intent.getStringExtra("deviceId");
-            String deviceName = intent.getStringExtra("deviceName");
-            if (token != null && !token.isEmpty()) {
-                prefs.edit()
-                    .putBoolean("active", true)
-                    .putString("token", token)
-                    .putString("apiUrl", (apiUrl != null && !apiUrl.isEmpty()) ? apiUrl : "https://tracker.technobuzzsystems.com/api/v1")
-                    .putString("deviceId", deviceId != null ? deviceId : "")
-                    .putString("deviceName", deviceName != null ? deviceName : "Android Mobile")
-                    .apply();
-            }
-        }
-
+        // A queued start intent must never re-activate a shift after punch-out.
         if (!prefs.getBoolean("active", false)) {
             stopSelf();
             return START_NOT_STICKY;
@@ -240,21 +231,21 @@ public class LiveLocationService extends Service implements LocationListener {
         boolean hasFine = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         try {
             if (hasFine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 20_000L, 0f, this, workerThread.getLooper());
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, intervalMs(), 0f, this, workerThread.getLooper());
             }
         } catch (Exception e) {
             Log.w(TAG, "GPS provider warning: " + e.getMessage());
         }
         try {
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 25_000L, 0f, this, workerThread.getLooper());
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, intervalMs(), 0f, this, workerThread.getLooper());
             }
         } catch (Exception e) {
             Log.w(TAG, "Network provider warning: " + e.getMessage());
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && locationManager.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 20_000L, 0f, this, workerThread.getLooper());
+                locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, intervalMs(), 0f, this, workerThread.getLooper());
             }
         } catch (Exception ignored) {}
     }
@@ -268,10 +259,7 @@ public class LiveLocationService extends Service implements LocationListener {
                     : (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : null);
                 if (provider != null) {
                     locationManager.getCurrentLocation(provider, null, executor, (loc) -> {
-                        if (loc != null) {
-                            lastLocation = loc;
-                            sendPingAsync(loc);
-                        }
+                        if (loc != null && isRunning) onLocationChanged(loc);
                     });
                     return;
                 }
@@ -281,15 +269,30 @@ public class LiveLocationService extends Service implements LocationListener {
         }
     }
 
+    // Treat age as additional uncertainty at walking speed. A newer cell fix
+    // should not automatically replace a recent, more accurate satellite fix.
+    private double uncertainty(Location loc) {
+        double error = loc.hasAccuracy() && loc.getAccuracy() > 0 ? loc.getAccuracy() : 1000;
+        double ageSeconds = (SystemClock.elapsedRealtimeNanos() - loc.getElapsedRealtimeNanos()) / 1e9;
+        return error + 1.5 * Math.max(0, ageSeconds);
+    }
+
+    private Location betterFix(Location best, Location fix) {
+        if (!fresh(fix) || isMockLocation(fix) ||
+                fix.getElapsedRealtimeNanos() <= Math.max(lastConfirmedFixNanos, lastQueuedFix)) return best;
+        return best == null || uncertainty(fix) < uncertainty(best) ? fix : best;
+    }
+
     private Location getBestAvailableLocation() {
-        Location best = lastLocation;
-        if (locationManager == null || !hasLocationPermission()) return best;
+        if (locationManager == null || !hasLocationPermission()) return null;
+        Location best = betterFix(null, lastLocation);
         boolean hasFine = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         try {
-            Location gps = hasFine ? locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) : null;
-            Location net = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-            if (gps != null && (best == null || gps.getTime() > best.getTime())) best = gps;
-            if (net != null && (best == null || net.getTime() > best.getTime())) best = net;
+            if (hasFine) best = betterFix(best, locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER));
+            best = betterFix(best, locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                best = betterFix(best, locationManager.getLastKnownLocation(LocationManager.FUSED_PROVIDER));
+            }
         } catch (Exception ignored) {}
         return best;
     }
@@ -359,15 +362,22 @@ public class LiveLocationService extends Service implements LocationListener {
             Log.w(TAG, "Blocked mock GPS location update");
             return;
         }
-        lastLocation = location;
-        long now = System.currentTimeMillis();
-        if (now - lastPingSentAt >= 18_000L) {
-            sendPingAsync(location);
+        lastLocation = betterFix(betterFix(null, lastLocation), location);
+        if (System.currentTimeMillis() - lastPingSentAt >= intervalMs()) {
+            Location best = getBestAvailableLocation();
+            if (best != null && uncertainty(best) <= 30) {
+                sendPingAsync(best);
+            } else if (workerHandler != null) {
+                // Give the other providers a brief chance to return a better fix.
+                workerHandler.postDelayed(() -> {
+                    if (isRunning) sendPingAsync(getBestAvailableLocation());
+                }, 1500L);
+            }
         }
     }
 
     private synchronized void sendPingAsync(Location loc) {
-        if (!isRunning || !fresh(loc) || System.currentTimeMillis() - lastPingSentAt < 18_000L) return;
+        if (!isRunning || !fresh(loc) || System.currentTimeMillis() - lastPingSentAt < intervalMs()) return;
         if (isMockLocation(loc)) {
             long now = System.currentTimeMillis();
             if (now - lastMockAlertAt > 120_000L) {
@@ -381,7 +391,10 @@ public class LiveLocationService extends Service implements LocationListener {
         if (loc.getElapsedRealtimeNanos() <= lastConfirmedFixNanos) return;
         // Avoid a second network request just after a foreground WebView update.
         long sinceConfirmed = System.currentTimeMillis() - prefs.getLong("lastPingOkAt", 0);
-        if (sinceConfirmed >= 0 && sinceConfirmed < 15_000L) return;
+        if (sinceConfirmed >= 0 && sinceConfirmed < intervalMs() * 3 / 5) {
+            executor.execute(() -> outbox.flush(prefs));
+            return;
+        }
         final String token = prefs.getString("token", "");
         final String apiUrl = prefs.getString("apiUrl", "https://tracker.technobuzzsystems.com/api/v1");
         final String deviceId = prefs.getString("deviceId", "");
@@ -393,6 +406,7 @@ public class LiveLocationService extends Service implements LocationListener {
         executor.execute(() -> {
             if (!isRunning || !fresh(loc) || !sessionId.equals(prefs.getString(TrackingReminders.SESSION, ""))) return;
             HttpURLConnection conn = null;
+            boolean retry = true;
             try {
                 URL url = new URL(apiUrl + "/work-area-tracking/ping");
                 conn = (HttpURLConnection) url.openConnection();
@@ -406,7 +420,8 @@ public class LiveLocationService extends Service implements LocationListener {
                 JSONObject body = new JSONObject();
                 body.put("latitude", loc.getLatitude());
                 body.put("longitude", loc.getLongitude());
-                body.put("accuracy", loc.hasAccuracy() ? loc.getAccuracy() : 25);
+                if (loc.hasAccuracy()) body.put("accuracy", loc.getAccuracy());
+                body.put("sessionId",sessionId);
                 body.put("deviceId", deviceId);
                 body.put("deviceName", deviceName);
                 body.put("devicePlatform", "Android Background Service");
@@ -424,7 +439,9 @@ public class LiveLocationService extends Service implements LocationListener {
                 }
                 JSONObject result = new JSONObject(response.toString());
                 JSONObject data = result.optJSONObject("data");
-                if (!result.optBoolean("success") || data == null || !isRunning) return;
+                if (!result.optBoolean("success") || data == null) return;
+                retry = false;
+                if (!isRunning) return;
                 if (data.optBoolean("stopped") || !data.optBoolean("trackingActive", true)) {
                     new Handler(Looper.getMainLooper()).post(() -> {
                         if (isRunning && sessionId.equals(prefs.getString(TrackingReminders.SESSION, ""))) stopTrackingAndSelf();
@@ -433,11 +450,15 @@ public class LiveLocationService extends Service implements LocationListener {
                         && (sessionId.isEmpty() || sessionId.equals(data.getJSONObject("session").optString("id")))) {
                     lastConfirmedFixNanos = loc.getElapsedRealtimeNanos();
                     reminders.confirmed(sessionId);
+                    outbox.flush(prefs);
                 }
             } catch (Exception e) {
                 Log.w(TAG, "Background ping failed: " + e.getMessage());
             } finally {
                 if (conn != null) conn.disconnect();
+                if (retry && loc.getElapsedRealtimeNanos() > lastQueuedFix && outbox.save(sessionId, deviceId, loc)) {
+                    lastQueuedFix = loc.getElapsedRealtimeNanos();
+                }
             }
         });
     }
@@ -460,18 +481,11 @@ public class LiveLocationService extends Service implements LocationListener {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Keep tracking alive even if employee swipes app from Recents!
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        if (prefs.getBoolean("active", false) && hasLocationPermission()) {
-            Intent restart = new Intent(getApplicationContext(), LiveLocationService.class);
-            restart.setAction(ACTION_START);
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    getApplicationContext().startForegroundService(restart);
-                } else {
-                    getApplicationContext().startService(restart);
-                }
-            } catch (Exception ignored) {}
+        // The sticky location service remains active. A swipe also starts an independent reminder.
+        reminders.taskClosed();
+        if (isRunning) {
+            workerHandler.removeCallbacks(reminderTask);
+            workerHandler.post(reminderTask);
         }
         super.onTaskRemoved(rootIntent);
     }
@@ -491,7 +505,10 @@ public class LiveLocationService extends Service implements LocationListener {
         try {
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         } catch (Exception ignored) {}
-        if (executor != null) executor.shutdownNow();
+        if (executor != null) {
+            executor.execute(() -> { if (outbox != null) outbox.close(); });
+            executor.shutdown();
+        }
         super.onDestroy();
     }
 

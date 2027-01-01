@@ -1,14 +1,14 @@
 import { Injectable, OnDestroy, signal } from '@angular/core';
 
-const FIRST = 5 * 60_000;
-const REPEAT = 15 * 60_000;
-
 interface ShiftBridge {
+  configureShift?(seconds:number,warn:number,repeat:number):void;
   startShift(token: string, url: string, deviceId: string, deviceName: string, sessionId: string, lastUpdate: number): void;
   confirmPing(id: string): void;
   lastConfirmedAt(id: string): number;
   remindersEnabled(): boolean;
   openReminderSettings(): void;
+  preciseRemindersEnabled?(): boolean;
+  openReminderTimingSettings?(): void;
 }
 
 /** Scope this to the field screen. Android owns sound even when the WebView sleeps. */
@@ -16,9 +16,17 @@ interface ShiftBridge {
 export class ShiftReminders implements OnDestroy {
   readonly offline = signal(false);
   readonly muted = signal(false);
+  readonly timingRestricted = signal(false);
   private readonly bridge = (window as any).AndroidLocationTracker as ShiftBridge | undefined;
   readonly native = this.bridge?.startShift ? this.bridge : undefined;
   private session = '';
+  private first = 5 * 60_000;
+  private repeat = 15 * 60_000;
+  configure(p:{pingSeconds:number;warn:number;repeat:number}) {
+    this.first=p.warn*60_000;
+    this.repeat=p.repeat*60_000;
+    this.native?.configureShift?.(p.pingSeconds,p.warn,p.repeat);
+  }
   private lastUpdate = 0;
   private nextAlert = 0;
   private timer?: number;
@@ -48,7 +56,7 @@ export class ShiftReminders implements OnDestroy {
 
   private record(time: number) {
     this.lastUpdate = time;
-    this.nextAlert = time + FIRST;
+    this.nextAlert = time + this.first;
     this.offline.set(false);
     this.notification?.close();
     this.notification = undefined;
@@ -62,10 +70,11 @@ export class ShiftReminders implements OnDestroy {
       const last = this.native.lastConfirmedAt(this.session);
       if (last > this.lastUpdate && last <= now) this.record(last);
       this.muted.set(!this.native.remindersEnabled());
+      this.timingRestricted.set(this.native.preciseRemindersEnabled?.() === false);
     }
-    this.offline.set(now >= this.lastUpdate + FIRST);
+    this.offline.set(now >= this.lastUpdate + this.first);
     if (now >= this.nextAlert) {
-      this.nextAlert = now + REPEAT;
+      this.nextAlert = now + this.repeat;
       if (!this.native) this.alertBrowser();
     }
     // Reconcile native acknowledgements when the WebView is visible again.
@@ -112,6 +121,7 @@ export class ShiftReminders implements OnDestroy {
     this.notification = undefined;
     this.offline.set(false);
     this.muted.set(false);
+    this.timingRestricted.set(false);
   }
 
   ngOnDestroy() {

@@ -436,6 +436,7 @@ exports.deletePayrollRun = async (id, updatedBy, userCtx) => {
  * Finalize a payroll run (only processed status)
  */
 exports.finalizePayrollRun = async (id, updatedBy, req, userCtx) => {
+  await require('../fieldOperations/integrity').ensure();
   const existing = await exports.getPayrollRunById(id, userCtx);
   
   if (existing.status !== 'processed') {
@@ -449,9 +450,24 @@ exports.finalizePayrollRun = async (id, updatedBy, req, userCtx) => {
     
     // Fetch payslips for this run
     const { rows: payslips } = await client.query(
-      `SELECT id, deductions_snapshot, earnings_snapshot, generated_at FROM payslips WHERE payroll_run_id = $1 AND deleted_at IS NULL`,
+      `SELECT id,employee_id, deductions_snapshot, earnings_snapshot, generated_at FROM payslips WHERE payroll_run_id = $1 AND deleted_at IS NULL`,
       [id]
     );
+
+    if(!payslips.length) throw new AppError('No payslips to finalize.',409);
+    const {rows:[period]}=await client.query('SELECT pay_month,pay_year,company_id,status FROM payroll_runs WHERE id=$1 FOR UPDATE',[id]);
+    if(period.status!=='processed') throw new AppError('Payroll status changed.',409);
+    await client.query(`SELECT a.id FROM attendance a JOIN payslips p ON a.employee_id=p.employee_id
+      WHERE p.payroll_run_id=$1 AND p.deleted_at IS NULL AND a.date>=make_date($2,$3,1)
+      AND a.date<make_date($2,$3,1)+interval '1 month' FOR SHARE OF a`,[id,period.pay_year,period.pay_month]);
+    const {summary}=await require('../attendance/attendance_monthly_summary.service').getRawAttendanceData(
+      period.pay_month,period.pay_year,payslips.map(p=>({id:p.employee_id})),period.company_id);
+    if(summary.length!==payslips.length || summary.some(row=>row.attendance_status!=='Verified'))
+      throw new AppError('Resolve missing or unverified attendance before finalizing payroll.',409);
+    const stale=await client.query(`SELECT 1 FROM attendance a JOIN payslips p ON a.employee_id=p.employee_id
+      WHERE p.payroll_run_id=$1 AND p.deleted_at IS NULL AND a.date>=make_date($2,$3,1)
+      AND a.date<make_date($2,$3,1)+interval '1 month' AND a.updated_at>p.generated_at LIMIT 1`,[id,period.pay_year,period.pay_month]);
+    if(stale.rowCount) throw new AppError('Attendance changed. Reprocess payroll before finalization.',409);
 
     // Process loan repayments
     for (const payslip of payslips) {

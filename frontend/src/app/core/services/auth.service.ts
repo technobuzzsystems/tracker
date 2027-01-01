@@ -193,28 +193,6 @@ export class AuthService {
     );
   }
 
-  fieldEmployeeFaceLogin(payload: {
-    proof: import('./face-pose').LiveProof;
-    photoData?: string | null;
-    livenessVerified?: boolean;
-    latitude?: number;
-    longitude?: number;
-    accuracy?: number;
-  }): Observable<LoginResponse> {
-    const url = `${environment.apiBaseUrl}/work-area-tracking/field-login/face`;
-    const dev = this.getOrCreateDeviceInfo();
-    return this.http.post<LoginResponse>(url, { ...payload, deviceId: dev.deviceId, deviceName: dev.deviceName }).pipe(
-      tap((response: LoginResponse) => {
-        const authUser = this.mapToAuthenticatedUser(response.data.user);
-        this.setToken(response.data.token, true);
-        this.saveCachedUser(response.data.user);
-        this.currentUserSignal.set(authUser);
-        this.authInitialized.set(true);
-      }),
-      catchError(this.handleAuthError)
-    );
-  }
-
   requestFieldEmployeeOtp(identifier: string): Observable<{
     success: boolean;
     message: string;

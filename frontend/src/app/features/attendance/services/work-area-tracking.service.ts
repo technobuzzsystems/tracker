@@ -22,6 +22,7 @@ export interface SupervisorTeam {
 }
 
 export interface AssignedWorkAreaRoute {
+  working?: boolean;
   supervisor_id?: string | null;
   id: string;
   employee_id: string;
@@ -222,6 +223,11 @@ export class WorkAreaTrackingService {
       : this.http.post<{ data: { id: string } }>(url, route);
   }
 
+  importDefinitions(companyId: string, radiusM: number, routes: Pick<RouteInput, 'routeName' | 'routeColor' | 'pathPoints'>[]) {
+    return this.http.post<{ data: { routeIds: string[] } }>(
+      `${this.baseUrl}/route-catalog/import`, { companyId, radiusM, routes });
+  }
+
   assignDefinitions(routeIds: string[], employeeIds: string[]) {
     return this.http.post<{ data: { added: number; routeIds: string[] } }>(
       `${this.baseUrl}/route-catalog/assign`, { routeIds, employeeIds });
@@ -231,8 +237,8 @@ export class WorkAreaTrackingService {
     return this.http.delete<{ data: { id: string } }>(`${this.baseUrl}/route-catalog/${routeId}/assignments/${assignmentId}`);
   }
 
-  deleteDefinition(routeId: string) {
-    return this.http.delete(`${this.baseUrl}/route-catalog/${routeId}`);
+  deleteDefinition(routeId: string, password: string) {
+    return this.http.delete(`${this.baseUrl}/route-catalog/${routeId}`, { body: { password } });
   }
 
   listRoutes(employeeId?: string): Observable<any> {
@@ -269,8 +275,8 @@ export class WorkAreaTrackingService {
     return this.http.patch<any>(`${this.baseUrl}/routes/${id}`, payload);
   }
 
-  deleteRoute(id: string): Observable<any> {
-    return this.http.delete<any>(`${this.baseUrl}/routes/${id}`);
+  deleteRoute(id: string, password: string): Observable<any> {
+    return this.http.delete<any>(`${this.baseUrl}/routes/${id}`, { body: { password } });
   }
 
   // ─── Admin Live Monitor, Reports & Device Alerts ───────────────────────────
@@ -279,8 +285,9 @@ export class WorkAreaTrackingService {
     return this.http.get<any>(`${this.baseUrl}/live-monitor`);
   }
 
-  getHistoryTrail(employeeId: string, date: string): Observable<any> {
-    const params = new HttpParams().set('employeeId', employeeId).set('date', date);
+  getHistoryTrail(employeeId: string, date: string, movementOnly = false): Observable<any> {
+    let params = new HttpParams().set('employeeId', employeeId).set('date', date);
+    if (movementOnly) params = params.set('view', 'movement');
     return this.http.get<any>(`${this.baseUrl}/history-trail`, { params });
   }
 

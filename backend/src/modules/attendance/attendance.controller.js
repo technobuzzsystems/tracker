@@ -176,11 +176,18 @@ exports.getImportHistory = catchAsync(async (req, res, next) => {
   });
 });
 
+const {isSuperAdmin,isBranchAdmin}=require('../../utils/roleUtils');
+function attendanceScope(user) {
+  if(isSuperAdmin(user.role)) return {company:null,supervisor:null};
+  if(!user.company_id) throw new AppError('Company access required.',403);
+  return {company:user.company_id,supervisor:isBranchAdmin(user.role)&&!user.has_tracker_admin_access?user.id:null};
+}
+
 exports.getMonthlySummary = catchAsync(async (req, res, next) => {
   if (!req.query.month || !req.query.year) {
     return next(new AppError('month and year query parameters are required', 400));
   }
-  const result = await attendanceMonthlySummaryService.getMonthlySummary(req.query);
+  const result = await attendanceMonthlySummaryService.getMonthlySummary(req.query,attendanceScope(req.user));
   res.status(200).json({
     success: true,
     message: 'Monthly attendance summary retrieved successfully',
@@ -196,19 +203,18 @@ exports.verifyMonth = catchAsync(async (req, res, next) => {
     return next(new AppError('Please provide employeeId, month, and year', 400));
   }
 
-  const result = await db.query(
-    `UPDATE attendance 
-     SET is_reviewed = true 
-     WHERE employee_id = $1 
-       AND EXTRACT(MONTH FROM date) = $2 
-       AND EXTRACT(YEAR FROM date) = $3
-       AND deleted_at IS NULL`,
-    [employeeId, month, year]
-  );
+  await require('../fieldOperations/integrity').ensure();
+  const {company,supervisor}=attendanceScope(req.user);
+  const result=await db.query(`UPDATE attendance a SET is_reviewed=true,updated_by=$6,updated_at=now()
+    FROM employees e WHERE a.employee_id=e.id AND a.employee_id=$1 AND e.deleted_at IS NULL
+      AND ($4::uuid IS NULL OR e.company_id=$4) AND ($5::uuid IS NULL OR e.created_by=$5)
+      AND EXTRACT(MONTH FROM a.date)=$2 AND EXTRACT(YEAR FROM a.date)=$3
+      AND a.deleted_at IS NULL AND a.field_state IS NULL AND (a.check_in IS NULL OR a.check_out IS NOT NULL)
+      AND NOT a.is_reviewed`,[employeeId,month,year,company,supervisor,req.user.id]);
 
   res.status(200).json({
     success: true,
-    message: 'Attendance month verified successfully',
+    message: 'Eligible entries verified. Resolve missing punches and field exceptions separately.',
     data: { updatedRows: result.rowCount }
   });
 });
@@ -219,7 +225,7 @@ exports.getEmployeeDailyDetail = catchAsync(async (req, res, next) => {
   if (!month || !year) {
     return next(new AppError('month and year query parameters are required', 400));
   }
-  const result = await attendanceMonthlySummaryService.getEmployeeDailyDetail(employeeId, month, year);
+  const result = await attendanceMonthlySummaryService.getEmployeeDailyDetail(employeeId, month, year,attendanceScope(req.user));
   res.status(200).json({
     success: true,
     message: 'Employee daily attendance detail retrieved successfully',

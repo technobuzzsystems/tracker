@@ -5,6 +5,7 @@ const essController = require('./ess.controller');
 const authMiddleware = require('../../middlewares/authMiddleware');
 
 router.use(authMiddleware.protect);
+const {regularPunchOnly}=require('../fieldOperations/integrity');
 // We allow employees to access ESS routes
 router.use(authMiddleware.restrictTo('Employee'));
 
@@ -15,7 +16,7 @@ router.use(authMiddleware.restrictTo('Employee'));
  *     summary: Employee punch in
  *     tags: [ESS Attendance]
  */
-router.post('/attendance/punch-in', essAttendanceController.punchIn);
+router.post('/attendance/punch-in', regularPunchOnly, essAttendanceController.punchIn);
 
 /**
  * @swagger
@@ -24,7 +25,7 @@ router.post('/attendance/punch-in', essAttendanceController.punchIn);
  *     summary: Employee punch out
  *     tags: [ESS Attendance]
  */
-router.post('/attendance/punch-out', essAttendanceController.punchOut);
+router.post('/attendance/punch-out', regularPunchOnly, essAttendanceController.punchOut);
 
 /**
  * @swagger

@@ -31,8 +31,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         reminders = new TrackingReminders(this);
+        super.onCreate(savedInstanceState);
 
         if (getWindow() != null && getWindow().getDecorView() != null) {
             getWindow().getDecorView().setBackgroundColor(Color.WHITE);
@@ -50,18 +50,32 @@ public class MainActivity extends BridgeActivity {
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
             settings.setGeolocationEnabled(true);
-
-            webView.addJavascriptInterface(new TrackingBridge(), "AndroidLocationTracker");
         }
+    }
+
+    @Override
+    protected void load() {
+        // Capacitor starts the first navigation inside super.load(). The JS bridge must
+        // be registered first so a cold start can arm reminders without a page reload.
+        WebView webView = findViewById(com.getcapacitor.android.R.id.webview);
+        webView.addJavascriptInterface(new TrackingBridge(), "AndroidLocationTracker");
+        super.load();
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        reminders.appOpened();
         SharedPreferences prefs = getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean("active", false) && hasLocationPermission()) {
             launchLocationServiceFromPrefs();
         }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (isFinishing()) reminders.taskClosed();
+        super.onDestroy();
     }
 
     private boolean hasLocationPermission() {
@@ -76,10 +90,6 @@ public class MainActivity extends BridgeActivity {
         if (token == null || token.isEmpty()) return;
         Intent svc = new Intent(this, LiveLocationService.class);
         svc.setAction(LiveLocationService.ACTION_START);
-        svc.putExtra("token", token);
-        svc.putExtra("apiUrl", prefs.getString("apiUrl", "https://tracker.technobuzzsystems.com/api/v1"));
-        svc.putExtra("deviceId", prefs.getString("deviceId", ""));
-        svc.putExtra("deviceName", prefs.getString("deviceName", "Android Mobile"));
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.startForegroundService(this, svc);
@@ -105,6 +115,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMS || requestCode == REQ_NOTIFICATIONS) reminders.check();
         if (requestCode == REQ_PERMS && hasLocationPermission()) {
             if (pendingStartAfterPerm || getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).getBoolean("active", false)) {
                 pendingStartAfterPerm = false;
@@ -122,6 +133,20 @@ public class MainActivity extends BridgeActivity {
 
     public class TrackingBridge {
         @JavascriptInterface
+        public boolean preciseRemindersEnabled() { return reminders.precise(); }
+
+        @JavascriptInterface
+        public void openReminderTimingSettings() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || reminders.precise()) return;
+                Uri app = Uri.parse("package:" + getPackageName());
+                Intent settings = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app);
+                if (settings.resolveActivity(getPackageManager()) != null) startActivity(settings);
+                else startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app));
+            });
+        }
+
+        @JavascriptInterface
         public boolean remindersEnabled() { return reminders.enabled(); }
 
         @JavascriptInterface
@@ -135,6 +160,13 @@ public class MainActivity extends BridgeActivity {
                 if (settings.resolveActivity(getPackageManager()) != null) startActivity(settings);
                 else startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
             });
+        }
+
+        @JavascriptInterface
+        public void configureShift(int seconds, int warn, int repeat) {
+            if (seconds < 15 || seconds > 60 || warn < 1 || warn > 60 || repeat < 1 || repeat > 120) return;
+            getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE).edit()
+                .putInt("pingSeconds", seconds).putInt("warnMinutes", warn).putInt("repeatMinutes", repeat).apply();
         }
 
         @JavascriptInterface
@@ -160,14 +192,13 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> {
                 if (token == null || token.isEmpty() || sessionId == null) return;
                 SharedPreferences prefs = getSharedPreferences(LiveLocationService.PREFS_NAME, MODE_PRIVATE);
-                reminders.begin(sessionId, lastUpdate);
                 prefs.edit()
-                    .putBoolean("active", true)
                     .putString("token", token)
                     .putString("apiUrl", (apiUrl != null && !apiUrl.isEmpty()) ? apiUrl : "https://tracker.technobuzzsystems.com/api/v1")
                     .putString("deviceId", deviceId != null ? deviceId : "")
                     .putString("deviceName", deviceName != null ? deviceName : "Android Mobile")
                     .apply();
+                reminders.begin(sessionId, lastUpdate);
 
                 if (hasLocationPermission()) {
                     launchLocationServiceFromPrefs();

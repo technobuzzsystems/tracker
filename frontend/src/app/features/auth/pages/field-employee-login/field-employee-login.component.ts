@@ -1,5 +1,3 @@
-import { LiveCamera } from '../../../../core/services/live-camera.component';
-import { firstValueFrom } from 'rxjs';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -8,8 +6,6 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 
 import { AuthService } from '../../../../core/services/auth.service';
-import { FaceRecognitionService } from '../../../../core/services/face-recognition.service';
-import { MatSnackBar } from '@angular/material/snack-bar';
 
 @Component({
   selector: 'app-field-employee-login',
@@ -28,8 +24,8 @@ import { MatSnackBar } from '@angular/material/snack-bar';
           </div>
 
           <div class="fl-hero">
-            <h1>One-Tap Punch In.<br /><span class="hl">Auto Live Tracking.</span></h1>
-            <p>Dedicated lightweight login for field employees. Punch in to start live route tracking automatically, log rides, submit reasons, and mention route shortcuts.</p>
+            <h1>Sign in.<br /><span class="hl">Then punch in.</span></h1>
+            <p>Use your password or OTP to sign in. Punch in to start tracking your assigned route.</p>
           </div>
 
           <div class="fl-features">
@@ -65,20 +61,17 @@ import { MatSnackBar } from '@angular/material/snack-bar';
             <span>FIELD EMPLOYEE LOGIN</span>
           </div>
 
-          <h2>हजेरी लावा • Attendance</h2>
-          <p class="sub">एकदा डोळे मिचकावा • Blink once on your approved phone</p>
+          <h2>लॉग इन करा • Sign in</h2>
+          <p class="sub">पासवर्ड किंवा ओटीपी वापरा</p>
 
-          <button type="button" class="btn-submit" (click)="startFaceLogin()" [disabled]="isLoading() || faceScanning()"
-            style="min-height:64px;background:#047857;font-size:1.05rem;margin-bottom:18px">
-            <mat-icon style="flex-shrink:0;width:36px;height:36px;font-size:36px">face</mat-icon>
-            <span>{{ faceScanning() ? 'तपासत आहोत…' : 'चेहरा दाखवा' }}<br><small>Sign in &amp; start work</small></span>
-          </button>
-          <div class="mode-tabs">
-            <button type="button" class="mode-tab" [class.active]="loginMode() === 'otp'" (click)="switchMode('otp')">
-              <mat-icon>sms</mat-icon> OTP Login
-            </button>
-            <button type="button" class="mode-tab" [class.active]="loginMode() === 'password'" (click)="switchMode('password')">
+          <div class="mode-tabs" role="group" aria-label="Login method">
+            <button type="button" class="mode-tab" [class.active]="loginMode() === 'password'"
+              [attr.aria-pressed]="loginMode() === 'password'" [disabled]="isLoading()" (click)="switchMode('password')">
               <mat-icon>lock</mat-icon> Password Login
+            </button>
+            <button type="button" class="mode-tab" [class.active]="loginMode() === 'otp'"
+              [attr.aria-pressed]="loginMode() === 'otp'" [disabled]="isLoading()" (click)="switchMode('otp')">
+              <mat-icon>sms</mat-icon> OTP Login
             </button>
           </div>
 
@@ -161,18 +154,18 @@ import { MatSnackBar } from '@angular/material/snack-bar';
           } @else {
             <form [formGroup]="form" (ngSubmit)="onSubmit()" class="fl-form" novalidate>
               <div class="fg">
-                <label>Field Tracking Username (or Employee Email)</label>
+                <label for="field-username">Username or email</label>
                 <div class="inp-box">
                   <mat-icon>person_outline</mat-icon>
-                  <input type="text" formControlName="username" placeholder="e.g. emp001 or rahul.field" autocomplete="username" />
+                  <input id="field-username" type="text" formControlName="username" placeholder="e.g. emp001" autocomplete="username" autocapitalize="none" />
                 </div>
               </div>
 
               <div class="fg">
-                <label>Password</label>
+                <label for="field-password">Password</label>
                 <div class="inp-box">
                   <mat-icon>lock_outline</mat-icon>
-                  <input [type]="hidePwd() ? 'password' : 'text'" formControlName="password" placeholder="Enter password" autocomplete="current-password" />
+                  <input id="field-password" [type]="hidePwd() ? 'password' : 'text'" formControlName="password" placeholder="Enter password" autocomplete="current-password" />
                   <button type="button" class="eye-btn" [attr.aria-label]="hidePwd() ? 'Show password' : 'Hide password'" (click)="hidePwd.set(!hidePwd())">
                     <mat-icon>{{ hidePwd() ? 'visibility_off' : 'visibility' }}</mat-icon>
                   </button>
@@ -184,7 +177,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
                   <mat-spinner diameter="20"></mat-spinner>
                   <span>Signing In...</span>
                 } @else {
-                  <span>Open Field Tracker</span>
+                  <span>लॉग इन करा • Sign in</span>
                   <mat-icon>arrow_forward</mat-icon>
                 }
               </button>
@@ -340,8 +333,6 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 export class FieldEmployeeLoginComponent implements OnInit {
   private fb = inject(FormBuilder);
   private authService = inject(AuthService);
-  private cameraDialog = inject(LiveCamera);
-  private faceService = inject(FaceRecognitionService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
 
@@ -354,7 +345,7 @@ export class FieldEmployeeLoginComponent implements OnInit {
 
   isLoading = signal(false);
   hidePwd = signal(true);
-  loginMode = signal<'otp' | 'password'>('otp');
+  loginMode = signal<'password' | 'otp'>('password');
   otpSent = signal(false);
   resendCooldown = signal(0);
   errorMessage = signal<string | null>(null);
@@ -452,33 +443,10 @@ export class FieldEmployeeLoginComponent implements OnInit {
     });
   }
 
-  faceScanning = signal(false);
-  private snack = inject(MatSnackBar);
-  async startFaceLogin(): Promise<void> {
-    this.errorMessage.set(null);
-    this.faceScanning.set(true);
-    let note = '';
-    const gps = this.faceService.getCurrentPosition(true, false).catch(() => undefined);
-    try {
-      const ok = await this.cameraDialog.open({
-        purpose: 'login', submit: async ({ proof, photoDataUrl }) => {
-          const response = await firstValueFrom(this.authService.fieldEmployeeFaceLogin({
-            proof, photoData: photoDataUrl, ...await gps
-          }));
-          note = (response.data as any)?.punchNote || '';
-        }
-      });
-      if (ok) {
-        if (note) this.snack.open(note, 'OK', { duration: 7000 });
-        await this.router.navigateByUrl('/field-tracker');
-      }
-    } finally { this.faceScanning.set(false); }
-  }
-
   onSubmit(): void {
     if (this.form.invalid) {
       this.form.markAllAsTouched();
-      this.errorMessage.set('Please enter your Field Tracking Username and Password.');
+      this.errorMessage.set('Enter your username or email and your password.');
       return;
     }
 

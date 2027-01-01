@@ -1,4 +1,4 @@
-export type ScanPurpose = 'login' | 'in' | 'out' | 'supervisor' | 'enroll' | 'ess-in' | 'ess-out' | 'kiosk' | 'bulk';
+export type ScanPurpose = 'in' | 'out' | 'supervisor' | 'enroll' | 'ess-in' | 'ess-out' | 'kiosk' | 'bulk';
 export interface LiveProof { id: string; frames: string[] }
 export interface LiveCapture { descriptor: number[]; photoDataUrl: string; proof: LiveProof }
 export const scanPrompts = {

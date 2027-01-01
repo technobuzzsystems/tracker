@@ -41,12 +41,14 @@ const getCalendarDays = (year, month) => {
  * Core business logic extracted for Payroll Processing reuse.
  * Processes attendance purely mathematically without UI pagination.
  */
-exports.getRawAttendanceData = async (month, year, employees) => {
+const integrity = require('../fieldOperations/integrity');
+exports.getRawAttendanceData = async (month, year, employees,companyId) => {
+  await integrity.ensure();
   const monthInt  = parseInt(month, 10);
   const yearInt   = parseInt(year, 10);
   
   // 1. Load policy (weekly off days)
-  const policy = await attendancePolicyService.getCurrentPolicy();
+  const policy = await attendancePolicyService.getCurrentPolicy(companyId);
   const weeklyOffDays = policy.weekly_off_days || [0, 6];
 
   // 2. Build calendar info
@@ -67,7 +69,7 @@ exports.getRawAttendanceData = async (month, year, employees) => {
        )`,
     [startDate, endDate, monthInt, new Date(yearInt, monthInt, 0).getDate()]
   );
-  const holidaySet = new Set(holidaysRes.rows.map(r => r.holiday_date.substring(0, 10)));
+  const holidaySet = new Set(holidaysRes.rows.map(r => yearInt + r.holiday_date.substring(4,10)));
 
   // 4. Precompute dates by type
   const weeklyOffDates = new Set(
@@ -89,6 +91,8 @@ exports.getRawAttendanceData = async (month, year, employees) => {
   }
 
   const employeeIds = employees.map(e => e.id);
+  const {rows:starts}=await db.query('SELECT id,coalesce(joining_date,hire_date)::date::text AS day FROM employees WHERE id=ANY($1)',[employeeIds]);
+  const joined=new Map(starts.map(s=>[s.id,s.day]));
 
   // Fetch last processing time
   const lastProcessingRes = await db.query(
@@ -101,7 +105,7 @@ exports.getRawAttendanceData = async (month, year, employees) => {
 
   // 5. Fetch attendance records
   const attRes = await db.query(
-    `SELECT employee_id, date::text AS date, status, work_hours, COALESCE(ot_approved_hours, 0) as overtime_hours, remarks, is_reviewed
+    `SELECT employee_id, date::text AS date, status, check_in, check_out, field_state, work_hours, COALESCE(ot_approved_hours, 0) as overtime_hours, remarks, is_reviewed
      FROM attendance
      WHERE deleted_at IS NULL
        AND date >= $1 AND date <= $2
@@ -146,7 +150,9 @@ exports.getRawAttendanceData = async (month, year, employees) => {
 
   // 7. Compute summary per employee
   const summary = employees.map(emp => {
-    const records        = attByEmp[emp.id] || [];
+    const firstDay=joined.get(emp.id)||startDate;
+    const beforeJoining=calendarDays.filter(d=>d<firstDay && !nonWorkingDates.has(d)).length;
+    const records=(attByEmp[emp.id]||[]).filter(r=>r.date>=firstDay);
     const paidLeaveDates = paidLeaveDatesByEmp[emp.id]   || new Set();
     const lopLeaveDates  = unpaidLeaveDatesByEmp[emp.id] || new Set();
 
@@ -168,7 +174,7 @@ exports.getRawAttendanceData = async (month, year, employees) => {
 
     // 1. Account for approved leaves first
     calendarDays.forEach(d => {
-      if (!nonWorkingDates.has(d)) {
+      if (d>=firstDay && !nonWorkingDates.has(d)) {
         if (paidLeaveDates.has(d)) {
           paidLeaveDays++;
           recordedDates.add(d); // mark as accounted
@@ -179,11 +185,15 @@ exports.getRawAttendanceData = async (month, year, employees) => {
       }
     });
 
-    const moment = require('moment-timezone');
-    const todayStr = moment().tz(process.env.TZ || 'Asia/Kolkata').format('YYYY-MM-DD');
 
     // 2. Process attendance records
+    let unresolved=0;
     records.forEach(r => {
+      if ((r.field_state && !integrity.finalStates.includes(r.field_state)) ||
+          (!r.field_state && r.check_in && !r.check_out && !r.is_reviewed)) {
+        unresolved++;
+        return;
+      }
       totalWorkHrs += parseFloat(r.work_hours) || 0;
       totalOtHrs   += parseFloat(r.overtime_hours) || 0;
       
@@ -196,18 +206,12 @@ exports.getRawAttendanceData = async (month, year, employees) => {
         // If it's already an approved leave day, we skip counting it as present/absent
         if (!paidLeaveDates.has(ds) && !lopLeaveDates.has(ds)) {
           
-          // Check for missed punch out (has check-in, no check-out, and it's not today), excluding explicit half days
-          if (r.check_in && !r.check_out && ds !== todayStr && r.status !== 'half_day') {
-            absentDays++;
-            return;
-          }
-
           switch (r.status) {
             case 'present':  presentDays++; break;
             case 'absent':   absentDays++;  break;
             case 'half_day': 
               const actualWorkHrs = parseFloat(r.work_hours) || 0;
-              if (actualWorkHrs < (stdHrs / 2)) {
+              if (r.field_state !== 'half_day' && actualWorkHrs < (stdHrs / 2)) {
                 absentDays++; // Considered fully absent if worked less than half day
               } else {
                 halfDays++;
@@ -229,19 +233,21 @@ exports.getRawAttendanceData = async (month, year, employees) => {
 
     // Unaccounted working days (no attendance record and not a non-working day)
     const unaccountedDays = calendarDays.filter(d =>
-      !recordedDates.has(d) && !nonWorkingDates.has(d)
+      d>=firstDay && !recordedDates.has(d) && !nonWorkingDates.has(d)
     ).length;
 
     const accountedWorkingDays = presentDays + halfDays + paidLeaveDays + unpaidLeaveDays + absentDays;
-    const missingDays = totalWorkingDays - accountedWorkingDays;
+    const missingDays = totalWorkingDays - beforeJoining - accountedWorkingDays;
 
     // Reconciliation: all calendar days must sum to total
-    const accountedTotal = accountedWorkingDays + totalWeeklyOffDays + totalHolidayDays;
+    const accountedTotal = beforeJoining + accountedWorkingDays + totalWeeklyOffDays + totalHolidayDays;
     const isReconciled = accountedTotal === totalCalendarDays;
 
     // Attendance Status
     let attendanceStatus;
-    if (missingDays > 0) {
+    if (unresolved>0) {
+      attendanceStatus = 'Attendance Needs Review';
+    } else if (missingDays !== 0 || unaccountedDays > 0) {
       attendanceStatus = 'Missing Attendance';
     } else if (lateCount > 0 || earlyExitCount > 0) {
       attendanceStatus = 'Attendance Needs Review';
@@ -260,7 +266,7 @@ exports.getRawAttendanceData = async (month, year, employees) => {
     }
     
     const lop_days = totalAbsencesAndLeaves - allocatedPaid;
-    const payable_days = totalWorkingDays - lop_days;
+    const payable_days = Math.max(0,totalWorkingDays - beforeJoining - lop_days);
     
     const finalPaidLeaveDays = allocatedPaid;
     const finalUnpaidLeaveDays = lop_days;
@@ -289,6 +295,7 @@ exports.getRawAttendanceData = async (month, year, employees) => {
       late_count:        lateCount,
       early_exit_count:  earlyExitCount,
       attendance_status: attendanceStatus,
+      pending_reviews: unresolved,
       is_reconciled:     isReconciled,
       unaccounted_days:  unaccountedDays,
       accounted_working_days: accountedWorkingDays,
@@ -299,7 +306,7 @@ exports.getRawAttendanceData = async (month, year, employees) => {
   return { summary, meta: { totalWorkingDays, totalWeeklyOffDays, totalHolidayDays, totalCalendarDays, otRateMultiplier: policy.ot_rate_multiplier || 1, standardHoursPerDay: policy.standard_hours_per_day || 8 } };
 };
 
-exports.getMonthlySummary = async (query) => {
+exports.getMonthlySummary = async (query,{company,supervisor}) => {
   const {
     month,
     year,
@@ -328,18 +335,10 @@ exports.getMonthlySummary = async (query) => {
   const empValues = ['active', startDate, endDate];
   let p = 4; // since $1=active, $2=startDate, $3=endDate
 
-  // Add EXISTS clause for attendance or approved leaves in this date range
-  empConditions.push(`(
-    EXISTS (
-      SELECT 1 FROM attendance a 
-      WHERE a.employee_id = e.id AND a.deleted_at IS NULL
-        AND a.date >= $2 AND a.date <= $3
-    ) OR EXISTS (
-      SELECT 1 FROM leave_requests lr 
-      WHERE lr.employee_id = e.id AND lr.status = 'approved' AND lr.deleted_at IS NULL
-        AND lr.from_date <= $3 AND lr.to_date >= $2
-    )
-  )`);
+  if (company) { empConditions.push('e.company_id=$'+p++); empValues.push(company); }
+  if (supervisor) { empConditions.push('e.created_by=$'+p++); empValues.push(supervisor); }
+  // Include employees with no records so payroll exceptions can be located.
+  empConditions.push('COALESCE(e.joining_date,e.hire_date) <= $3::date AND $2::date <= $3::date');
 
   if (employeeId) { empConditions.push(`e.id = $${p++}`); empValues.push(employeeId); }
   if (departmentId) { empConditions.push(`e.department_id = $${p++}`); empValues.push(departmentId); }
@@ -365,7 +364,7 @@ exports.getMonthlySummary = async (query) => {
   const employees = empRes.rows;
 
   // Delegate to the shared core logic
-  const rawData = await exports.getRawAttendanceData(month, year, employees);
+  const rawData = await exports.getRawAttendanceData(month, year, employees,company);
 
   return {
     summary: rawData.summary,
@@ -375,7 +374,7 @@ exports.getMonthlySummary = async (query) => {
 };
 
 // ─── Daily Detail for View Details dialog ────────────────────────────────────
-exports.getEmployeeDailyDetail = async (employeeId, month, year) => {
+exports.getEmployeeDailyDetail = async (employeeId, month, year,{company,supervisor}) => {
   const monthInt = parseInt(month, 10);
   const yearInt  = parseInt(year, 10);
   const monthStr = String(monthInt).padStart(2, '0');
@@ -385,22 +384,22 @@ exports.getEmployeeDailyDetail = async (employeeId, month, year) => {
 
   // Fetch employee info
   const empRes = await db.query(
-    `SELECT e.id, e.employee_code, e.first_name, e.last_name,
+    `SELECT e.id, e.employee_code, e.first_name, e.last_name,e.company_id,
             d.name AS department_name
      FROM employees e
      LEFT JOIN departments d ON e.department_id = d.id
-     WHERE e.id = $1 AND e.deleted_at IS NULL`,
-    [employeeId]
+     WHERE e.id = $1 AND e.deleted_at IS NULL AND ($2::uuid IS NULL OR e.company_id=$2) AND ($3::uuid IS NULL OR e.created_by=$3)`,
+    [employeeId,company,supervisor]
   );
   if (empRes.rows.length === 0) throw new Error('Employee not found');
   const emp = empRes.rows[0];
 
   // Delegate summary computation to unified engine
-  const rawData = await exports.getRawAttendanceData(monthInt, yearInt, [emp]);
+  const rawData = await exports.getRawAttendanceData(monthInt, yearInt, [emp],emp.company_id);
   const empSummary = rawData.summary[0] || {};
 
   // Fetch policy for weekly off
-  const policy = await attendancePolicyService.getCurrentPolicy();
+  const policy = await attendancePolicyService.getCurrentPolicy(emp.company_id);
   const weeklyOffDays = policy.weekly_off_days || [0, 6];
 
   // Fetch holidays
@@ -440,7 +439,7 @@ exports.getEmployeeDailyDetail = async (employeeId, month, year) => {
 
   // Fetch raw attendance records
   const attRes = await db.query(
-    `SELECT date::text AS date, status, check_in, check_out,
+    `SELECT date::text AS date, status, field_state, check_in, check_out,
             work_hours, COALESCE(ot_approved_hours, 0) as overtime_hours, remarks, is_reviewed
      FROM attendance
      WHERE employee_id = $1
@@ -466,7 +465,7 @@ exports.getEmployeeDailyDetail = async (employeeId, month, year) => {
     const raw = attMap.get(ds);
 
     if (raw) {
-      let status  = raw.status;
+      let status = raw.field_state && (!integrity.finalStates.includes(raw.field_state) || raw.field_state==='on_duty') ? raw.field_state : raw.status;
       let remarks = raw.remarks;
 
       if (isApprovedLeave && (status === 'absent' || status === 'on_leave' || !status)) {

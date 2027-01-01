@@ -1,13 +1,16 @@
-<main class="routes" [attr.inert]="draft() || assigning().length ? '' : null">
+<main class="routes" [attr.inert]="draft() || assigning().length || upload() || deleting() ? '' : null">
   <header class="top">
     <div>
       <h1>Assign routes</h1>
-      <p>Map each route once, then assign it to sweepers.</p>
+      <p>Assign or remove routes during a shift. Tracking stays on.</p>
     </div>
     <div class="actions">
       <button type="button" class="icon" aria-label="Refresh routes" title="Refresh routes"
               [disabled]="loading() || saving()" (click)="load()"><mat-icon>refresh</mat-icon></button>
       @if (catalog()?.admin) {
+        <button type="button" class="upload-trigger" [disabled]="loading() || saving() || !!loadError()" (click)="openUpload()">
+          <mat-icon>upload_file</mat-icon> Bulk upload KML
+        </button>
         <button type="button" class="primary" [disabled]="loading() || saving() || !!loadError()" (click)="openEditor()">
           <mat-icon>add</mat-icon> Add route
         </button>
@@ -20,6 +23,32 @@
   } @else if (loading() && !catalog()) {
     <div class="blank" role="status">Loading routes…</div>
   } @else if (catalog(); as data) {
+    @if (worker(); as person) {
+      <section class="shift-routes" aria-label="Manage this sweeper's routes" [attr.inert]="loading() || saving() ? '' : null">
+        <div class="shift-name">
+          <strong>{{ person.full_name }} · {{ person.employee_code }}</strong>
+          @if (person.working) { <span class="on-shift">Working now</span> }
+          <a routerLink="/tracker/live-map">Back to live map</a>
+        </div>
+        <div class="shift-list">
+          @for (link of workerRoutes(); track link.a.id) {
+            <button type="button" class="plain" (click)="unassign(link.row,link.a)" [attr.aria-label]="'Remove '+link.row.route_name+' from '+person.full_name">
+              <i class="dot" [style.background]="link.row.color"></i>{{ link.row.route_name }} <mat-icon>close</mat-icon>
+            </button>
+          } @empty { <span>No routes assigned</span> }
+          <select aria-label="Route to assign" [ngModel]="newRouteId()" (ngModelChange)="newRouteId.set($event)" [disabled]="!workerOptions().length">
+            <option value="">{{ workerOptions().length ? 'Choose a route' : 'No more routes' }}</option>
+            @for (choice of workerOptions(); track choice.id) {
+              <option [value]="choice.id">{{ choice.route_name }} {{ choice.description || '' }}</option>
+            }
+          </select>
+          <button type="button" class="primary" (click)="assignToWorker(newRouteId())" [disabled]="!newRouteId()">
+            <mat-icon>add</mat-icon> Assign
+          </button>
+        </div>
+        <p>To switch routes, assign the new one first. Select × to remove the old one.</p>
+      </section>
+    }
     <div class="board" [attr.aria-busy]="loading()" [attr.inert]="loading() || saving() ? '' : null">
       <section class="directory" aria-label="Route directory">
         <div class="tools">
@@ -75,7 +104,9 @@
                   @if (row.description) { <p>{{ row.description }}</p> }
                   @for (a of row.assigned; track a.id) {
                     <div class="member">
-                      <span>{{ a.employee_name }} <small>{{ a.employee_code }}</small></span>
+                      <span>{{ a.employee_name }} <small>{{ a.employee_code }}</small>
+                        @if (a.working) { <b class="on-shift">Working now</b> }
+                      </span>
                       @if (data.admin) {
                         @if (a.registered_device_name) {
                           <button type="button" class="icon" [title]="'Reset phone · ' + a.registered_device_name"
@@ -94,10 +125,16 @@
                     @if (data.admin) {
                       <button type="button" (click)="openEditor(row, true)"><mat-icon>content_copy</mat-icon> Copy</button>
                     }
-                    @if (row.editable && !row.assigned.length) {
-                      <button type="button" class="plain danger" (click)="remove(row)">Delete</button>
+                    @if (row.editable) {
+                      <button type="button" class="plain danger" [disabled]="!!row.assigned.length"
+                              [attr.aria-label]="'Delete route ' + row.route_name" (click)="openDelete(row)">
+                        <mat-icon>delete_outline</mat-icon> Delete route
+                      </button>
                     }
                   </div>
+                  @if (row.editable && row.assigned.length) {
+                    <small>Unassign all sweepers before deleting this route.</small>
+                  }
                 </div>
               }
             </article>
@@ -134,6 +171,12 @@
         <div class="map-foot">
           @if (active(); as row) {
             <span>{{ row.assigned.length ? (row.assigned.length + ' assigned') : 'Unassigned' }}</span>
+            @if (row.editable && !row.assigned.length) {
+              <button type="button" class="icon danger" title="Delete route"
+                      [attr.aria-label]="'Delete route ' + row.route_name" (click)="openDelete(row)">
+                <mat-icon>delete_outline</mat-icon>
+              </button>
+            }
             @if (row.editable) { <button type="button" (click)="openEditor(row)">Edit route</button> }
             @if (data.admin) { <button type="button" class="primary" (click)="startAssignment([row])">Assign</button> }
           } @else {
@@ -144,6 +187,111 @@
     </div>
   }
 </main>
+
+@if (upload(); as u) {
+  <div class="backdrop import-backdrop">
+    <section class="dialog import-dialog" [class.has-map]="u.rows().length > 0"
+             role="dialog" aria-modal="true" aria-labelledby="import-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+      <header>
+        <h2 id="import-title">Bulk upload routes</h2>
+        <button type="button" class="icon" aria-label="Close upload" [disabled]="saving()" (click)="close()"><mat-icon>close</mat-icon></button>
+      </header>
+      <div class="dialog-body" [attr.inert]="saving() ? '' : null">
+        <input hidden #kmlFile type="file" accept=".kml,application/vnd.google-earth.kml+xml"
+               (change)="error.set(''); u.choose(kmlFile)" />
+        @if (!u.fileName()) {
+          <button type="button" class="file-pick" cdkFocusInitial (click)="kmlFile.click()">
+            <mat-icon>upload_file</mat-icon>
+            <strong>Choose a KML file</strong>
+            <small>Up to 5 MB · 500 routes · 100,000 coordinates</small>
+          </button>
+          <p>In Google Earth, name each path with its route code, such as L2 or L84. Use one placemark per route. Separate lines in the same placemark stay separate streets.</p>
+          <p>Export as <strong>.kml</strong>. Pins and polygons alone are skipped. You can review the streets before saving.</p>
+          <a class="sample" href="sample-routes.kml" download="sample-routes.kml"><mat-icon>download</mat-icon> Download sample KML</a>
+        } @else {
+          <div class="file-row">
+            <mat-icon>description</mat-icon><strong>{{ u.fileName() }}</strong>
+            <button type="button" [disabled]="u.reading()" (click)="kmlFile.click()">Change file</button>
+          </div>
+        }
+        @if (u.reading()) { <p role="status">Reading street paths…</p> }
+        @if (u.fileError()) { <div role="alert" class="error">{{ u.fileError() }}</div> }
+        @if (u.result(); as data) {
+          @if (u.rows().length) {
+            <div class="import-fields">
+              <label class="field">Company
+                <select [ngModel]="u.company()" (ngModelChange)="u.company.set($event); u.active.set(''); error.set('')">
+                  <option value="">Choose company</option>
+                  @for (c of catalog()?.companies; track c.id) { <option [value]="c.id">{{ c.name }}</option> }
+                </select>
+              </label>
+              <label class="field">GPS tolerance (m)
+                <input type="number" min="20" max="20000" step="1" [ngModel]="u.radius()" (ngModelChange)="u.radius.set($event)" />
+              </label>
+            </div>
+            @if (!u.validDistance()) { <p class="error">Enter a whole number from 20 to 20,000 meters.</p> }
+            <div class="import-review">
+              <div class="import-choices">
+                <div class="import-heading">
+                  <input type="checkbox" aria-label="Select all valid routes" [disabled]="!u.available().length"
+                         [checked]="u.available().length > 0 && u.selected().length === u.available().length"
+                         [indeterminate]="u.selected().length > 0 && u.selected().length < u.available().length"
+                         (change)="u.selectAll($any($event.target).checked)" />
+                  <strong aria-live="polite">{{ u.selected().length }} of {{ u.rows().length }} selected</strong>
+                  @if (u.available().length < u.rows().length) { <span>{{ u.rows().length - u.available().length }} to fix</span> }
+                </div>
+                <div class="import-list">
+                  @for (row of u.rows(); track row.id) {
+                    <div class="import-row" [class.highlight]="row.id === u.active()" [class.invalid]="!!row.issue">
+                      <input type="checkbox" [attr.aria-label]="'Import ' + (row.code || 'route ' + ($index + 1))"
+                        [checked]="!row.issue && row.selected" [disabled]="!!row.issue"
+                        (change)="u.update(row.id, {selected: !row.selected}); error.set('')" />
+                      <i class="dot" [style.background]="row.displayColor"></i>
+                      <div>
+                        <input type="text" [value]="row.name" maxlength="255" placeholder="Enter route code"
+                               [attr.aria-label]="'Route code ' + ($index + 1)" [attr.aria-invalid]="!!row.issue"
+                               (change)="u.update(row.id, {name: $any($event.target).value}); error.set('')" />
+                        <small>{{ row.issue || (row.streets + (row.streets === 1 ? ' street' : ' streets') + ' · ' + row.points.length + ' points') }}</small>
+                      </div>
+                      <button type="button" class="icon" [attr.aria-label]="'Show ' + row.code + ' on map'"
+                              [disabled]="!!row.issue || !row.selected" (click)="u.active.set(row.id)">
+                        <mat-icon>center_focus_strong</mat-icon>
+                      </button>
+                    </div>
+                  }
+                </div>
+              </div>
+              <div class="import-map">
+                @if (u.selected().length) {
+                  <app-route-overview [routes]="u.preview()" [activeId]="u.active()" (picked)="u.active.set($event)" />
+                  @if (u.active()) { <button type="button" (click)="u.active.set('')">Show all</button> }
+                } @else {
+                  <p>Select a valid route to see its streets.</p>
+                }
+              </div>
+            </div>
+            <p>Only selected routes will be added. Existing routes and sweeper assignments stay unchanged.</p>
+          } @else {
+            <p class="notice">No usable streets. Choose a KML file with paths (LineString).</p>
+          }
+          @if (data.skipped.length) {
+            <details class="notice">
+              <summary>{{ data.skipped.length }} skipped · View reasons</summary>
+              <ul>@for (reason of data.skipped; track $index) { <li>{{ reason }}</li> }</ul>
+            </details>
+          }
+        }
+      </div>
+      @if (error()) { <div class="error" role="alert">{{ error() }}</div> }
+      <footer>
+        <button type="button" class="plain" [disabled]="saving()" (click)="close()">Cancel</button>
+        <button type="button" class="primary" [disabled]="saving() || !u.ready()" (click)="importRoutes(u)">
+          {{ saving() ? 'Importing…' : 'Import ' + u.selected().length + (u.selected().length === 1 ? ' route' : ' routes') }}
+        </button>
+      </footer>
+    </section>
+  </div>
+}
 
 @if (draft(); as d) {
   @if (picker(); as p) {
@@ -250,6 +398,40 @@
   }
 }
 
+@if (deleting(); as route) {
+  <div class="backdrop">
+    <form class="dialog delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title"
+          aria-describedby="delete-note" cdkTrapFocus [cdkTrapFocusAutoCapture]="true"
+          (ngSubmit)="confirmDelete(adminPassword)">
+      <header>
+        <h2 id="delete-title">Delete route {{ route.route_name }}?</h2>
+        <button type="button" class="icon" aria-label="Close" [disabled]="saving()" (click)="close()">
+          <mat-icon>close</mat-icon>
+        </button>
+      </header>
+      <div class="dialog-body">
+        @if (route.company || route.branch_name) {
+          <strong>{{ route.company }}{{ route.company && route.branch_name ? ' · ' : '' }}{{ route.branch_name }}</strong>
+        }
+        <p id="delete-note">This permanently removes the route from the map and route list. Past attendance and GPS records stay available.</p>
+        <label class="field">
+          Your admin password
+          <input #adminPassword cdkFocusInitial type="password" autocomplete="current-password"
+                 required maxlength="1024" [readOnly]="saving()" [attr.aria-invalid]="error() ? 'true' : null"
+                 [attr.aria-describedby]="error() ? 'delete-error' : null" (input)="error.set('')" />
+        </label>
+        @if (error()) { <div id="delete-error" class="error" role="alert">{{ error() }}</div> }
+      </div>
+      <footer>
+        <button type="button" class="plain" [disabled]="saving()" (click)="close()">Cancel</button>
+        <button type="submit" class="confirm-delete" [disabled]="saving()">
+          <mat-icon>delete_outline</mat-icon> {{ saving() ? 'Deleting…' : 'Delete route' }}
+        </button>
+      </footer>
+    </form>
+  </div>
+}
+
 @if (assigning().length) {
   <div class="backdrop">
     <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="assign-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
@@ -261,7 +443,8 @@
         <div class="chips">
           @for (row of assigning(); track row.id) { <span><i class="dot" [style.background]="row.color"></i>{{ row.route_name }}</span> }
         </div>
-        <p>Each selected employee gets all the routes above. Existing assignments stay in place.</p>
+        <p>Existing routes stay assigned. Working sweepers receive changes on their next GPS update.</p>
+        <label class="shift-toggle"><input type="checkbox" [ngModel]="workingOnly()" (ngModelChange)="workingOnly.set($event)" /> Working now only</label>
         <label class="search">
           <mat-icon>search</mat-icon>
           <input type="search" cdkFocusInitial aria-label="Find employees" placeholder="Employee name, code, branch or department"
@@ -274,6 +457,7 @@
             <input type="checkbox" [disabled]="saving() || alreadyAssigned().has(e.id)"
                    [checked]="employeeIds().includes(e.id) || alreadyAssigned().has(e.id)" (change)="toggle(e.id,true)" />
             <span>{{ e.full_name }}
+              @if (e.working) { <b class="on-shift">Working now</b> }
               <small>{{ e.employee_code }} {{ e.department_name }} {{ e.branch_name }}</small>
             </span>
             @if (alreadyAssigned().has(e.id)) { <small>Already assigned</small> }

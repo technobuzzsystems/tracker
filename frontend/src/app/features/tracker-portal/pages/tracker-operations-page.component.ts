@@ -1,3 +1,4 @@
+import { MovementHistoryComponent } from '../../attendance/pages/work-area-tracking/movement-history.component';
 import { drawRoute } from '../../attendance/pages/work-area-tracking/route-map';
 import { LiveCamera } from '../../../core/services/live-camera.component';
 import { firstValueFrom } from 'rxjs';
@@ -17,7 +18,7 @@ import * as L from 'leaflet';
 @Component({
   selector: 'app-tracker-operations-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, DatePipe, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent],
+  imports: [MovementHistoryComponent, CommonModule, FormsModule, RouterLink, DatePipe, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent],
   template: `
     <div class="ops-page">
       <div class="ops-head">
@@ -31,13 +32,12 @@ import * as L from 'leaflet';
         </button>
       </div>
 
-      <!-- Exact PDF GPS Rules Strip -->
       <div class="rules-strip">
-        <div class="rule-item"><strong>~30 sec</strong><span>Target GPS interval</span></div>
-        <div class="rule-item"><strong>120 sec</strong><span>Min exit span (≥3 fixes)</span></div>
-        <div class="rule-item"><strong>180 sec</strong><span>Signal-loss check</span></div>
-        <div class="rule-item"><strong>2 fixes</strong><span>To confirm return</span></div>
-        <div class="rule-item"><strong>8 hours</strong><span>480 min daily target</span></div>
+        <a routerLink="/tracker/attendance-review" class="rule-item">
+          <strong>Attendance review</strong><span>Check GPS gaps and missed punches</span>
+        </a>
+        <div class="rule-item"><strong>3 GPS readings</strong><span>Minimum to confirm an exit</span></div>
+        <div class="rule-item"><strong>2 GPS readings</strong><span>To confirm return</span></div>
       </div>
 
       <!-- Navigation Tabs -->
@@ -211,13 +211,19 @@ import * as L from 'leaflet';
                       <button type="button" class="btn-sm btn-blue" (click)="openEmpFaceModal(row, 'scan_verify')">Scan Face</button>
                       <button type="button" class="btn-sm btn-amber" (click)="openEmpFaceModal(row, 'direct_enroll')">{{ row.has_face_descriptor ? 'Re-Register Face' : 'Register Face' }}</button>
                       <button type="button" class="btn-sm" style="background:#e0e7ff;color:#3730a3;font-weight:700;" (click)="openHistoryTrail(row)">🗺 Full Path</button>
-                      <button type="button" class="btn-sm btn-green" (click)="markAtt(row, 'mark_present')">Present</button>
-                      <button type="button" class="btn-sm btn-blue" (click)="markAtt(row, 'check_out')">Out</button>
                       @if (row.has_active_session) {
                         <button type="button" class="btn-sm" style="background:#fee2e2;color:#b91c1c;" (click)="clearEmpSession(row)">Logout Device</button>
                       }
+                      @if (row.field_state) {
+                        <a class="btn-sm btn-blue" routerLink="/tracker/attendance-review" [queryParams]="{date:attendanceDate, search:row.employee_code, company:row.company_id}">Review shift</a>
+                      } @else {
+                      <button type="button" class="btn-sm btn-green" (click)="markAtt(row, 'mark_present')">Present</button>
+                      @if (row.check_in && !row.check_out) {
+                        <button type="button" class="btn-sm btn-blue" (click)="markAtt(row, 'check_out')">Close for review</button>
+                      }
                       <button type="button" class="btn-sm btn-amber" (click)="markAtt(row, 'mark_leave')">Leave</button>
                       <button type="button" class="btn-sm btn-red" (click)="markAtt(row, 'mark_absent')">Absent</button>
+                      }
                     </td>
                   </tr>
                 }
@@ -256,7 +262,7 @@ import * as L from 'leaflet';
           <div class="panel-head-row">
             <div>
               <h3>Face Scan Attempt Logs (Success &amp; Failed)</h3>
-              <span class="sub-hint">Every face punch-in, login, eye-blink failure, mismatch &amp; supervisor scan is stored with photo, time, GPS location &amp; reason.</span>
+              <span class="sub-hint">Every face punch-in, eye-blink failure, mismatch &amp; supervisor scan is stored with photo, time, GPS location &amp; reason.</span>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <input type="text" class="fc" [(ngModel)]="faceLogSearch" (keyup.enter)="faceLogPage = 1; loadFaceLogs()" placeholder="Search name / code / reason..." style="max-width:200px;" />
@@ -342,7 +348,7 @@ import * as L from 'leaflet';
       @if (tab() === 'staff') {
         <div class="panel-card">
           <h3>+ Add New Employee / Staff Account (Admin Approval Required)</h3>
-          <p class="sub-hint">Admin has full control over every approval: new Employees start as <b>PENDING_APPROVAL</b> and cannot check in or track until Admin clicks <b>Approve</b>. Phone &amp; 5-pose Face Enrollment are also approved by Admin.</p>
+          <p class="sub-hint">Admin has full control over every approval: new Employees start as <b>PENDING_APPROVAL</b> and cannot check in or track until Admin clicks <b>Approve</b>. Phone &amp; face enrollment are also approved by Admin.</p>
           <div class="form-grid">
             <select class="fc" [(ngModel)]="staffForm.role">
               <option value="Employee">Employee (Field Worker)</option>
@@ -808,7 +814,7 @@ import * as L from 'leaflet';
                     <td>
                       <strong>{{ m.check_in || 'Not started' }}</strong>
                       @if (m.handoff_status === 'tracking_pending') {
-                        <span class="badge b-acknowledged d-block mt-4">Present / Tracking pending ({{ m.unverified_minutes || 0 }}m gap)</span>
+                        <span class="badge b-acknowledged d-block mt-4">Check-in received / Tracking pending ({{ m.unverified_minutes || 0 }}m gap)</span>
                       }
                     </td>
                     <td>
@@ -998,7 +1004,7 @@ import * as L from 'leaflet';
             <div style="padding:14px 20px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;border-radius:16px 16px 0 0;">
               <div>
                 <h3 style="margin:0;color:#fff;">🗺 Full Movement History — {{ hd.employee?.employee_name }} ({{ hd.employee?.employee_code }})</h3>
-                <small style="color:#cbd5e1;">Date: <b>{{ hd.date }}</b> • {{ hd.trail?.length || 0 }} GPS points • {{ (hd.total_walked_m || 0) >= 1000 ? ((hd.total_walked_m/1000).toFixed(2) + ' km') : ((hd.total_walked_m || 0) + ' m') }} walked • {{ hd.outside_points_count || 0 }} outside pts</small>
+                <small style="color:#cbd5e1;">{{ hd.date }} · {{ hd.raw_points_count }} GPS readings · Times in IST</small>
               </div>
               <button type="button" (click)="closeHistoryTrail()" style="border:none;background:rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:800;">✕ Close</button>
             </div>
@@ -1026,9 +1032,11 @@ import * as L from 'leaflet';
                 </div>
               </div>
             </div>
-            <div id="histTrailMap" style="height:400px;width:100%;background:#e2e8f0;"></div>
-            @if ((hd.trail || []).length === 0) {
-              <div style="padding:14px;text-align:center;color:#64748b;font-weight:600;">No GPS movement points recorded on {{ hd.date }}.</div>
+            <div id="histTrailMap" style="height:clamp(260px,45vh,450px);flex-shrink:0;width:100%;background:#e2e8f0;"></div>
+            @if (historyMap(); as currentMap) {
+              <div style="padding:0 16px 12px;">
+                <app-movement-history [map]="currentMap" [data]="hd" />
+              </div>
             }
           </div>
         </div>
@@ -1151,7 +1159,7 @@ export class TrackerOperationsPageComponent implements OnInit {
   faceLogsData = signal<any>(null);
   previewPhoto = signal<string | null>(null);
   historyData = signal<any>(null);
-  private histMap: L.Map | null = null;
+  readonly historyMap = signal<L.Map | null>(null);
 
   staffList = signal<any[]>([]);
   supervisors = signal<any[]>([]);
@@ -1248,51 +1256,27 @@ export class TrackerOperationsPageComponent implements OnInit {
   }
 
   closeHistoryTrail(): void {
-    if (this.histMap) {
-      this.histMap.remove();
-      this.histMap = null;
-    }
+    this.historyMap()?.remove();
     this.historyData.set(null);
+    this.historyMap.set(null);
   }
 
   private renderHistoryMap(hd: any): void {
     const el = document.getElementById('histTrailMap');
-    if (!el || !hd) return;
-    if (this.histMap) {
-      this.histMap.remove();
-      this.histMap = null;
-    }
-    this.histMap = L.map(el, { center: [18.5204, 73.8567], zoom: 14 });
-    L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }).addTo(this.histMap);
+    if (!el || !hd || hd !== this.historyData()) return;
+    this.historyMap()?.remove();
+    const map = L.map(el, { center: [18.5204, 73.8567], zoom: 14 });
+    L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }).addTo(map);
     const bounds = L.latLngBounds([]);
 
     // Assigned route(s)
     for (const rt of hd.routes || []) {
-      drawRoute(this.histMap, rt, bounds);
+      drawRoute(map, { ...rt, route_color: '#2563eb' }, bounds);
     }
 
-    const trail: any[] = hd.trail || [];
-    if (trail.length > 0) {
-      for (let i = 1; i < trail.length; i++) {
-        const p = trail[i - 1], c = trail[i];
-        const out = Boolean(c.is_outside || p.is_outside);
-        L.polyline([[p.latitude, p.longitude], [c.latitude, c.longitude]], { color: '#fff', weight: 7, opacity: 0.8 }).addTo(this.histMap);
-        L.polyline([[p.latitude, p.longitude], [c.latitude, c.longitude]], { color: out ? '#dc2626' : '#16a34a', weight: 4, dashArray: out ? '8 5' : undefined }).addTo(this.histMap);
-      }
-      trail.forEach((pt, idx) => {
-        bounds.extend([pt.latitude, pt.longitude]);
-        if (idx === 0 || idx === trail.length - 1 || idx % 5 === 0 || pt.is_outside !== trail[idx - 1]?.is_outside) {
-          const tm = new Date(pt.recorded_at).toLocaleTimeString('en-IN');
-          L.circleMarker([pt.latitude, pt.longitude], {
-            radius: idx === 0 || idx === trail.length - 1 ? 7 : 4,
-            color: '#fff', weight: 2,
-            fillColor: idx === 0 ? '#059669' : (idx === trail.length - 1 ? '#dc2626' : (pt.is_outside ? '#dc2626' : '#16a34a')),
-            fillOpacity: 1
-          }).addTo(this.histMap!).bindPopup(`<b>${idx === 0 ? '▶ START' : (idx === trail.length - 1 ? '🏁 END' : (pt.is_outside ? '🚨 OUTSIDE' : '✅ INSIDE'))}</b><br/>Time: ${tm}<br/>Dist: ${Math.round(pt.distance_from_area_m || 0)}m<br/><a href="https://www.google.com/maps?q=${pt.latitude},${pt.longitude}" target="_blank">Open Map ↗</a>`);
-        }
-      });
-    }
-    if (bounds.isValid()) this.histMap.fitBounds(bounds, { padding: [45, 45], maxZoom: 17 });
+    for (const point of hd.trail || []) bounds.extend([point.latitude,point.longitude]);
+    if (bounds.isValid()) map.fitBounds(bounds, { padding: [45,45], maxZoom:17 });
+    this.historyMap.set(map);
   }
 
   loadFaceLogs(): void {
@@ -1341,7 +1325,9 @@ export class TrackerOperationsPageComponent implements OnInit {
   }
 
   markAtt(row: any, action: 'mark_present' | 'check_out' | 'mark_absent' | 'mark_leave'): void {
-    this.ops.manageAttendance({ employeeId: row.employee_id, date: this.attendanceDate, action }).subscribe({
+    const remarks = window.prompt('Reason for this attendance correction')?.trim();
+    if (!remarks) return;
+    this.ops.manageAttendance({ employeeId: row.employee_id, date: this.attendanceDate, action, remarks }).subscribe({
       next: () => {
         this.snack.open(`${row.employee_code}: ${action.replace('_', ' ')} saved!`, 'OK', { duration: 2500 });
         this.loadAttendance();

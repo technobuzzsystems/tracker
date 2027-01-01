@@ -455,7 +455,11 @@ export class FaceRecognitionService {
         async (pos) => {
           const latitude = Number(pos.coords.latitude.toFixed(6));
           const longitude = Number(pos.coords.longitude.toFixed(6));
-          const accuracy = Math.round(pos.coords.accuracy || 15);
+          if (!Number.isFinite(pos.coords.accuracy) || pos.coords.accuracy < 0) {
+            reject(new Error('Wait for a valid GPS accuracy reading.'));
+            return;
+          }
+          const accuracy = Math.ceil(pos.coords.accuracy);
           const address = includeAddress ? await this.reverseGeocode(latitude, longitude) : undefined;
           resolve({
             latitude,

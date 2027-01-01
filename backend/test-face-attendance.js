@@ -158,13 +158,10 @@ test('assigned area blocks offsite check-in, checkout and supervisor scans', asy
   assert.equal(stops, 0);
 });
 
-test('face login validates identity before creating any session', async () => {
-  const query = db.query;
-  db.query = async (sql, params) => sql.includes('FROM employee_registered_devices d')
-    ? {rows:[{emp_id:'e',user_id:'user'}]} : query(sql, params);
-  client.checkLive = async () => ({...success, matched:false});
-  await assert.rejects(tracker.fieldEmployeeFaceLogin(capture('login')), /match/);
-  assert.equal(writes.length,0);
+test('old clients cannot start a face scan for employee login', async () => {
+  await assert.rejects(live.issue('login'), /Password Login or OTP Login/);
+  assert.equal(checks, 0);
+  assert.equal(writes.length, 0);
 });
 
 test('enrollment requires consent and actual server liveness', async () => {

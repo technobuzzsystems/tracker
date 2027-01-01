@@ -1,4 +1,5 @@
 const db = require('../../config/database');
+const bcrypt = require('bcrypt');
 const AppError = require('../../utils/AppError');
 const { normalizeRole, isSuperAdmin, isBranchAdmin, isTrackerAdmin, isCompanyAdmin } = require('../../utils/roleUtils');
 
@@ -52,6 +53,31 @@ function legacyKey(r) {
 }
 
 module.exports = ({ ensureWorkAreaTrackingSchema, buildTenantFilter, validateRouteItem, listRoutes }) => {
+  // Share a per-account retry budget across both delete endpoints on this server.
+  const attempts = new Map();
+  async function verifyDeletePassword(user, password) {
+    if (!canManage(user)) throw new AppError('Only admins can delete routes.', 403);
+    if (typeof password !== 'string' || !password.length || password.length > 1024) {
+      throw new AppError('Enter your admin password.', 400);
+    }
+    let entry = attempts.get(user.id);
+    if (!entry) {
+      entry = { count: 0 };
+      attempts.set(user.id, entry);
+      setTimeout(() => {
+        if (attempts.get(user.id) === entry) attempts.delete(user.id);
+      }, 5 * 60 * 1000).unref();
+    }
+    if (entry.count >= 5) throw new AppError('Too many attempts. Try again in 5 minutes.', 429);
+    entry.count++;
+    const { rows: [account] } = await db.query(
+      'SELECT password_hash FROM users WHERE id = $1 AND is_active AND deleted_at IS NULL', [user.id]);
+    if (!account?.password_hash || !(await bcrypt.compare(password, account.password_hash))) {
+      throw new AppError('Incorrect admin password. The route was not deleted.', 403);
+    }
+    attempts.delete(user.id);
+  }
+
   async function write(user, action) {
     const scope = scopeFor(user);
     if (!scope.admin) throw new AppError('Only admins can manage routes.', 403);
@@ -59,6 +85,7 @@ module.exports = ({ ensureWorkAreaTrackingSchema, buildTenantFilter, validateRou
     const client = await db.pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query("SELECT set_config('tracker.route_actor',$1,true)",[user.id]);
       const result = await action(client, scope);
       await client.query('COMMIT');
       return result;
@@ -168,6 +195,59 @@ module.exports = ({ ensureWorkAreaTrackingSchema, buildTenantFilter, validateRou
     });
   }
 
+  // The browser reads KML locally. Accept only street data, never a file, URL or employee assignment.
+  async function importDefinitions(user, data) {
+    return write(user, async (client, scope) => {
+      const { companyId, radiusM, routes } = data || {};
+      const company = validId(companyId);
+      if (scope.company && scope.company !== company) throw new AppError('Company unavailable.', 403);
+      if (!Array.isArray(routes) || !routes.length || routes.length > 500) {
+        throw new AppError('Choose between 1 and 500 routes per upload.', 400);
+      }
+      if (!Number.isInteger(radiusM) || radiusM < 20 || radiusM > 20000) {
+        throw new AppError('Use a GPS distance of 20 to 20,000 whole meters.', 400);
+      }
+      const names = new Set();
+      let points = 0;
+      const batch = routes.map((row, index) => {
+        const code = typeof row?.routeName === 'string' ? row.routeName.trim() : '';
+        if (!code || code.length > 255 || /[<>\x00-\x1f]/.test(code) || !Array.isArray(row.pathPoints)) {
+          throw new AppError(`Check the code and streets for route ${index + 1}.`, 400);
+        }
+        const key = code.toUpperCase();
+        if (names.has(key)) throw new AppError(`Duplicate code ${code}. Use each code once.`, 409);
+        names.add(key);
+        points += row.pathPoints.length;
+        if (points > 100000) throw new AppError('Split files above 100,000 coordinates into smaller uploads.', 400);
+        const item = validateRouteItem({
+          routeName: /^l[0-9]+$/i.test(code) ? key : code, routeColor: row.routeColor,
+          routeType: 'path', coverageMode: 'on_route', radiusM, pathPoints: row.pathPoints
+        });
+        return { name: item.routeName, color: item.routeColor, lat: item.lat, lng: item.lng, points: item.pathPoints };
+      });
+      const exists = await client.query('SELECT id FROM companies WHERE id = $1 AND deleted_at IS NULL', [company]);
+      if (!exists.rowCount) throw new AppError('Choose an active company.', 400);
+      const conflict = await client.query(
+        `SELECT route_name FROM (
+           SELECT route_name FROM work_route_definitions
+             WHERE company_id = $1 AND branch_id IS NOT DISTINCT FROM $2::uuid
+           UNION ALL
+           SELECT route_name FROM employee_work_areas
+             WHERE company_id = $1 AND branch_id IS NOT DISTINCT FROM $2::uuid
+               AND is_active AND route_definition_id IS NULL
+         ) existing WHERE upper(btrim(route_name)) = ANY($3::text[]) LIMIT 1`,
+        [company, scope.branch, [...names]]);
+      if (conflict.rowCount) throw new AppError(`Route ${conflict.rows[0].route_name} already exists. Rename or deselect it.`, 409);
+
+      const result = await client.query(
+        `INSERT INTO work_route_definitions (company_id, branch_id, created_by, ${columns})
+         SELECT $1, $2, $3, name, color, NULL, lat, lng, $4, 'path', 'on_route', points, '[]'::jsonb
+         FROM jsonb_to_recordset($5::jsonb) AS r(name text, color text, lat numeric, lng numeric, points jsonb)
+         RETURNING id`, [company, scope.branch, user.id, radiusM, JSON.stringify(batch)]);
+      return { routeIds: result.rows.map(r => r.id) };
+    });
+  }
+
   async function assign(user, data) {
     const ids = selectedIds(data.routeIds);
     const employeeIds = selectedIds(data.employeeIds);
@@ -224,14 +304,14 @@ module.exports = ({ ensureWorkAreaTrackingSchema, buildTenantFilter, validateRou
          FROM employees e WHERE w.id = $1 AND w.route_definition_id = $2 AND w.is_active AND e.id = w.employee_id
          AND ($3::uuid IS NULL OR w.branch_id = $3)
          AND ${conditions.join(' AND ')}
-         AND NOT EXISTS (SELECT 1 FROM work_area_tracking_sessions s WHERE s.employee_id = w.employee_id AND s.status = 'active')
          RETURNING w.id`, args);
-      if (!result.rowCount) throw new AppError('Assignment unavailable or tracking in progress. End tracking and refresh first.', 409);
+      if (!result.rowCount) throw new AppError('Assignment unavailable. Refresh the route list and try again.', 409);
       return { id: route.id };
     });
   }
 
-  async function remove(user, id) {
+  async function remove(user, id, password) {
+    await verifyDeletePassword(user, password);
     return write(user, async (client, scope) => {
       const route = await resolve(client, user, scope, id);
       if (!canEdit(scope, route)) throw new AppError('Only the owning admin can delete this route.', 403);
@@ -242,5 +322,24 @@ module.exports = ({ ensureWorkAreaTrackingSchema, buildTenantFilter, validateRou
     });
   }
 
-  return { list, save, assign, unassign, remove };
+  // Pre-catalog routes are employee records. Retire them without erasing tracking history.
+  async function removeLegacy(user, id, password) {
+    await verifyDeletePassword(user, password);
+    return write(user, async (client, scope) => {
+      const args = [validId(id), scope.company, scope.branch];
+      const conditions = buildTenantFilter(user, 'e', args);
+      const result = await client.query(
+        `UPDATE employee_work_areas w SET is_active = false, updated_at = NOW()
+         FROM employees e WHERE w.id = $1 AND w.route_definition_id IS NULL AND w.is_active
+           AND ($2::uuid IS NULL OR w.company_id = $2) AND ($3::uuid IS NULL OR w.branch_id = $3)
+           AND e.id = w.employee_id AND ${conditions.join(' AND ')}`, args);
+      if (!result.rowCount) throw new AppError('Route not found.', 404);
+      return { id };
+    });
+  }
+
+  function canManage(user) {
+    try { return scopeFor(user).admin; } catch { return false; }
+  }
+  return { list, save, importDefinitions, assign, unassign, remove, removeLegacy, canManage };
 };

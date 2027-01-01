@@ -16,7 +16,7 @@ router.use(authMiddleware.protect);
 // Accessible by all authenticated users (ESS Employees, Branch Admin, Company Admin, Super Admin)
 router.get('/my-status', controller.getMyStatus);
 router.post('/enrol-self', controller.enrolSelf);
-router.post('/ess-punch', controller.essPunch);
+router.post('/ess-punch', require('../fieldOperations/integrity').regularPunchOnly, controller.essPunch);
 
 // Accessible by Admin / HR / Branch Admin / Company Admin / Super Admin
 router.get('/employees', authMiddleware.restrictTo('Admin', 'HR', 'Supervisor', 'Branch Admin', 'Branch Supervisor'), controller.getBranchEmployees);

@@ -46,6 +46,10 @@ import { RealTimeService } from '../../../core/services/real-time';
             <mat-icon>photo_camera</mat-icon>
             <span>Attendance &amp; Faces</span>
           </a>
+          <a routerLink="/tracker/attendance-review" routerLinkActive="active" (click)="mobileMenuOpen.set(false)">
+            <mat-icon>fact_check</mat-icon>
+            <span>Attendance Review</span>
+          </a>
           <a routerLink="/tracker/operations" [queryParams]="{ tab: 'face-logs' }" (click)="mobileMenuOpen.set(false)">
             <mat-icon>face_retouching_natural</mat-icon>
             <span>Face Scan Logs</span>

@@ -1,5 +1,6 @@
 import { Component, OnInit, computed, inject, output, signal, ViewChild, ElementRef, HostListener } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { A11yModule } from '@angular/cdk/a11y';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
@@ -11,9 +12,11 @@ import { FaceRecognitionService } from '../../../core/services/face-recognition.
 import { RouteMapPickerModalComponent, MapPickedLocation } from '../../attendance/pages/work-area-tracking/route-map-picker-modal.component';
 import { RouteOverviewComponent } from '../../attendance/pages/work-area-tracking/route-overview.component';
 import { routeColor, ROUTE_COLORS } from '../../attendance/pages/work-area-tracking/route-map';
+import { KmlImport } from './kml-import';
 
 interface Employee {
   id: string;
+  working?: boolean;
   company_id: string;
   branch_id?: string;
   employee_code: string;
@@ -33,7 +36,7 @@ type Row = RouteDefinition & {
 @Component({
   selector: 'app-tracker-routes-page',
   standalone: true,
-  imports: [FormsModule, A11yModule, MatIconModule, MatSnackBarModule, RouteMapPickerModalComponent, RouteOverviewComponent],
+  imports: [FormsModule, RouterLink, A11yModule, MatIconModule, MatSnackBarModule, RouteMapPickerModalComponent, RouteOverviewComponent],
   templateUrl: './tracker-routes-page.component.html',
   styleUrl: './tracker-routes-page.component.scss'
 })
@@ -58,9 +61,25 @@ export class TrackerRoutesPageComponent implements OnInit {
   readonly activeId = signal('');
   readonly checked = signal<string[]>([]);
   readonly assigning = signal<Row[]>([]);
+  readonly deleting = signal<Row | null>(null);
   readonly employeeSearch = signal('');
+  readonly workingOnly = signal(false);
+  readonly newRouteId = signal('');
+  private readonly workerId = inject(ActivatedRoute).snapshot.queryParamMap.get('worker');
+  readonly worker = computed(() => this.catalog()?.admin ? this.employees().find(e => e.id === this.workerId) : undefined);
+  readonly workerRoutes = computed(() => {
+    const person = this.worker();
+    return person ? this.rows().flatMap(row => row.assigned.filter(a => a.employee_id === person.id).map(a => ({row,a}))) : [];
+  });
+  readonly workerOptions = computed(() => {
+    const person = this.worker();
+    const assigned = new Set(this.workerRoutes().map(x => x.row.id));
+    return person ? this.rows().filter(row => row.company_id === person.company_id &&
+      (!row.branch_id || person.branch_id === row.branch_id) && !assigned.has(row.id)) : [];
+  });
   readonly employeeIds = signal<string[]>([]);
   readonly draft = signal<RouteInput | null>(null);
+  readonly upload = signal<KmlImport | null>(null);
   readonly picker = signal<{ index: number; initial: RouteInput } | null>(null);
   editing?: Row;
   locating = signal(false);
@@ -101,7 +120,7 @@ export class TrackerRoutesPageComponent implements OnInit {
   readonly candidates = computed(() => {
     const routes = this.assigning();
     const text = this.employeeSearch().trim().toLowerCase();
-    return this.employees().filter(e => routes.every(r => r.company_id === e.company_id && (!r.branch_id || r.branch_id === e.branch_id)) &&
+    return this.employees().filter(e => (!this.workingOnly() || e.working) && routes.every(r => r.company_id === e.company_id && (!r.branch_id || r.branch_id === e.branch_id)) &&
       [e.full_name, e.employee_code, e.branch_name, e.department_name].join(' ').toLowerCase().includes(text));
   });
   readonly alreadyAssigned = computed(() => {
@@ -120,6 +139,7 @@ export class TrackerRoutesPageComponent implements OnInit {
         catalog: this.api.routeCatalog(), people: this.api.listTrackingEmployees()
       }));
       this.catalog.set(catalog.data);
+      this.newRouteId.set('');
       this.employees.set(people.data.employees);
       this.routesLoaded.emit(catalog.data.assignments);
       this.checked.set([]);
@@ -166,6 +186,25 @@ export class TrackerRoutesPageComponent implements OnInit {
     ids.update(values => values.includes(id) ? values.filter(v => v !== id) : [...values, id]);
   }
 
+  openUpload(): void {
+    const catalog = this.catalog();
+    if (!catalog?.admin || this.saving() || this.loading()) return;
+    this.error.set('');
+    this.upload.set(new KmlImport(catalog));
+  }
+
+  importRoutes(upload: KmlImport): void {
+    if (!upload.ready() || this.upload() !== upload) return;
+    const routes = upload.selected().map(r => ({
+      routeName: r.code, routeColor: r.displayColor, pathPoints: r.points
+    }));
+    void this.change(async () => {
+      const result = await firstValueFrom(this.api.importDefinitions(upload.company(), upload.radius(), routes));
+      const n = result.data.routeIds.length;
+      return { id: '', message: n + (n === 1 ? ' route imported' : ' routes imported') + ' · Ready to assign' };
+    });
+  }
+
   openEditor(row?: Row, copy = false): void {
     this.editing = copy ? undefined : row;
     this.viewCenter.set(null);
@@ -186,7 +225,9 @@ export class TrackerRoutesPageComponent implements OnInit {
   close(): void {
     if (this.saving()) return;
     if (this.picker()) { this.picker.set(null); return; }
+    this.upload.set(null);
     this.draft.set(null);
+    this.deleting.set(null);
     this.assigning.set([]);
     this.error.set('');
   }
@@ -262,7 +303,18 @@ export class TrackerRoutesPageComponent implements OnInit {
     }
   }
 
+  assignToWorker(routeId: string): void {
+    const person = this.worker();
+    const row = this.workerOptions().find(r => r.id === routeId);
+    if (!person || !row) return;
+    void this.change(async () => {
+      const result = await firstValueFrom(this.api.assignDefinitions([row.id], [person.id]));
+      return {id:result.data.routeIds[0],message:row.route_name+' assigned to '+person.full_name};
+    });
+  }
+
   startAssignment(rows: Row[]): void {
+    this.workingOnly.set(false);
     this.error.set('');
     this.employeeIds.set([]);
     this.employeeSearch.set('');
@@ -281,19 +333,38 @@ export class TrackerRoutesPageComponent implements OnInit {
   }
 
   unassign(row: Row, a: AssignedWorkAreaRoute): void {
-    if (!confirm('Remove ' + row.route_name + ' from ' + a.employee_name + '? The route stays on the map.')) return;
+    const isLast = !this.catalog()?.assignments.some(x=>x.employee_id===a.employee_id && x.id!==a.id);
+    const note = a.working && isLast
+      ? 'This is the last route. The shift will stay open. Time without a route requires review.'
+      : 'The route stays on the map. Any current shift will continue.';
+    if (!confirm('Remove ' + row.route_name + ' from ' + a.employee_name + '? ' + note)) return;
     void this.change(async () => {
       const res = await firstValueFrom(this.api.unassignRoute(row.id, a.id));
       return { id: res.data.id, message: 'Assignment removed' };
     });
   }
 
-  remove(row: Row): void {
-    if (!confirm('Delete the unassigned route ' + row.route_name + ' from the map?')) return;
-    void this.change(async () => {
-      await firstValueFrom(this.api.deleteDefinition(row.id));
-      return { id: '', message: 'Route deleted' };
+  openDelete(row: Row): void {
+    if (!row.editable || row.assigned.length || this.saving() || this.loading()) return;
+    this.error.set('');
+    this.deleting.set(row);
+  }
+
+  async confirmDelete(input: HTMLInputElement): Promise<void> {
+    const row = this.deleting();
+    if (!row || this.saving() || this.loading()) return;
+    if (!input.value) {
+      this.error.set('Enter your admin password.');
+      input.focus();
+      return;
+    }
+    const request = this.api.deleteDefinition(row.id, input.value);
+    input.value = '';
+    await this.change(async () => {
+      await firstValueFrom(request);
+      return { id: '', message: 'Route ' + row.route_name + ' deleted' };
     });
+    if (this.deleting()) input.focus();
   }
 
   resetPhone(a: AssignedWorkAreaRoute): void {
@@ -310,6 +381,8 @@ export class TrackerRoutesPageComponent implements OnInit {
     this.saving.set(true);
     try {
       const result = await action();
+      this.deleting.set(null);
+      this.upload.set(null);
       this.assigning.set([]);
       this.draft.set(null);
       this.search.set('');
@@ -317,8 +390,10 @@ export class TrackerRoutesPageComponent implements OnInit {
       this.snack.open(result.message, 'OK', { duration: 3000 });
       await this.load(result.id);
     } catch (e: any) {
-      const message = e.error?.message || 'Could not save. Please try again.';
-      if (this.draft() || this.assigning().length) this.error.set(message);
+      const message = e.error?.message || (this.deleting()
+        ? 'Could not confirm deletion. Refresh the route list before trying again.'
+        : 'Could not save. Please try again.');
+      if (this.deleting() || this.draft() || this.assigning().length || this.upload()) this.error.set(message);
       else this.snack.open(message, 'OK', { duration: 5000 });
     } finally {
       this.saving.set(false);

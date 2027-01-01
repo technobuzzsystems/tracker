@@ -443,8 +443,8 @@ export class FieldWorkflowPanelComponent implements OnInit {
   startHandoffTracking(): void {
     const h = this.handoff();
     if (!h) return;
-    const go = (lat?: number, lng?: number) => {
-      this.ops.startTrackingFromHandoff(h.id, { latitude: lat, longitude: lng, deviceName: 'Employee Approved Phone' }).subscribe({
+    const go = (lat?: number, lng?: number, accuracy?: number) => {
+      this.ops.startTrackingFromHandoff(h.id, { ...this.tracking.getDeviceIdentity(), latitude: lat, longitude: lng, accuracy }).subscribe({
         next: (r: any) => {
           this.snack.open(r?.data?.message || 'Tracking started!', 'OK', { duration: 4500 });
           this.trackingStarted.emit();
@@ -454,7 +454,7 @@ export class FieldWorkflowPanelComponent implements OnInit {
       });
     };
     if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition((p) => go(p.coords.latitude, p.coords.longitude), () => go(), { timeout: 4000 });
+      navigator.geolocation.getCurrentPosition((p) => go(p.coords.latitude,p.coords.longitude,p.coords.accuracy), () => go(), {enableHighAccuracy:true, timeout:12000});
     } else go();
   }
   disputeReceipt(): void {

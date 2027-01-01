@@ -16,7 +16,6 @@ router.post('/field-login', controller.fieldEmployeeLogin);
 router.post('/field-login/request-otp', controller.requestFieldLoginOtp);
 router.post('/field-login/verify-otp', controller.verifyFieldLoginOtp);
 router.post('/field-login/firebase-verify', controller.verifyFirebaseFieldLogin);
-router.post('/field-login/face', controller.fieldEmployeeFaceLogin);
 router.post('/field-login/face-log', controller.recordClientFaceLog);
 
 router.use(authMiddleware.protect);
@@ -63,6 +62,7 @@ router.get('/employees', managementOrTrackerAdmin, controller.listTrackingEmploy
 
 router.get('/route-catalog', managementOrTrackerAdmin, controller.routeCatalog);
 router.post('/route-catalog', managementOrTrackerAdmin, controller.saveDefinition);
+router.post('/route-catalog/import', managementOrTrackerAdmin, controller.importDefinitions);
 router.patch('/route-catalog/:id', managementOrTrackerAdmin, controller.saveDefinition);
 router.delete('/route-catalog/:id', managementOrTrackerAdmin, controller.deleteDefinition);
 router.post('/route-catalog/assign', managementOrTrackerAdmin, controller.assignDefinitions);

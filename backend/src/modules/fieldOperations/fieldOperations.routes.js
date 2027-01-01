@@ -14,6 +14,8 @@ const managementOnly = (req, res, next) => {
   return next(new AppError('Management / Supervisor / Reviewer access required.', 403));
 };
 
+router.use('/integrity', managementOnly, require('./integrity.routes'));
+
 // Before / After Work Photos (with Live GPS) & Daily Attendance Register
 router.post('/work-photos', controller.uploadWorkPhoto);
 router.get('/work-photos/my', controller.listMyWorkPhotos);

@@ -34,7 +34,10 @@ const taxRoutes = require('./modules/tax/tax.routes');
 const dmsRoutes = require('./modules/dms/dms.routes');
 const performanceRoutes = require('./modules/performance/performance.routes');
 const notificationRoutes = require('./modules/notification/notification.routes');
-const reportsRoutes = require('./modules/reports/reports.routes');
+// Some field-only distributions omit the general reporting module.
+const reportsRoutes = require('node:fs').existsSync(require('node:path').join(__dirname,'modules/reports/reports.routes.js'))
+  ? require('./modules/reports/reports.routes')
+  : (_req,res) => res.status(503).json({success:false,message:'General reports module unavailable.'});
 const auditRoutes = require('./modules/audit/audit.routes');
 const reimbursementRoutes = require('./modules/reimbursement/reimbursement.routes');
 const complianceRoutes = require('./modules/compliance/compliance.routes');

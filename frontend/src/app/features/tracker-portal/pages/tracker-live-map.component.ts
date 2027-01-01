@@ -4,6 +4,7 @@ import { ALL_TEAMS, matchesTeam, SupervisorFilterComponent } from '../../attenda
 import { CommonModule, DatePipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatIconModule } from '@angular/material/icon';
+import { RouterLink } from '@angular/router';
 
 import { WorkAreaTrackingService, AssignedWorkAreaRoute } from '../../attendance/services/work-area-tracking.service';
 import { RealTimeService } from '../../../core/services/real-time';
@@ -12,7 +13,7 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
 @Component({
   selector: 'app-tracker-live-map-page',
   standalone: true,
-  imports: [CommonModule, DatePipe, MatIconModule, LiveRouteMapModalComponent, SupervisorFilterComponent],
+  imports: [CommonModule, RouterLink, DatePipe, MatIconModule, LiveRouteMapModalComponent, SupervisorFilterComponent],
   template: `
     <div class="tl-page">
       <div class="tl-head">
@@ -79,15 +80,15 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
                     </td>
                     <td>
                       <span class="route-pill">
-                        {{ s.route_mode === 'all' ? 'All Assigned Routes' : (s.route_name || 'Assigned Route') }}
+                        {{ !s.assigned_routes?.length ? 'No route' : s.route_mode === 'all' ? 'All assigned (' + s.assigned_routes.length + ')' : (s.route_name || 'Assigned route') }}
                       </span>
                     </td>
                     <td>
                       <span class="zone-chip" [class.chip-out]="s.current_zone_status === 'outside' || s.gps_state === 'outside'" [class.chip-warn]="s.current_zone_status !== 'outside' && s.gps_state !== 'outside' && (s.current_zone_status === 'checking' || s.gps_state === 'checking_location')" [class.chip-in]="s.current_zone_status !== 'outside' && s.gps_state !== 'outside' && s.current_zone_status !== 'checking' && s.gps_state !== 'checking_location'">
-                        {{ (s.current_zone_status === 'outside' || s.gps_state === 'outside') ? '🚨 OUTSIDE' : ((s.current_zone_status === 'checking' || s.gps_state === 'checking_location') ? '⚠️ CHECKING' : '✅ INSIDE') }}
+                        {{ !s.assigned_routes?.length ? 'WAITING FOR ROUTE' : (s.current_zone_status === 'outside' || s.gps_state === 'outside') ? '🚨 OUTSIDE' : ((s.current_zone_status === 'checking' || s.gps_state === 'checking_location') ? '⚠️ CHECKING' : '✅ INSIDE') }}
                       </span>
                     </td>
-                    <td><strong>{{ s.last_distance_m ?? 0 }} m</strong></td>
+                    <td><strong>{{ s.last_distance_m == null || !s.assigned_routes?.length ? '—' : s.last_distance_m + ' m' }}</strong></td>
                     <td>
                       @if (s.last_lat && s.last_lng) {
                         <a [href]="'https://www.google.com/maps?q=' + s.last_lat + ',' + s.last_lng" target="_blank" class="map-link">
@@ -104,7 +105,9 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
                       }
                     </td>
                     <td>
-                      @if (s.current_zone_status === 'outside' || s.gps_state === 'outside' || s.current_zone_status === 'checking' || s.gps_state === 'checking_location') {
+                      @if (!s.assigned_routes?.length) {
+                        <span class="pending-pill">Assignment needed</span>
+                      } @else if (s.current_zone_status === 'outside' || s.gps_state === 'outside' || s.current_zone_status === 'checking' || s.gps_state === 'checking_location') {
                         @if (s.active_exit_reason) {
                           <span class="reason-pill">{{ s.active_exit_reason }}</span>
                         } @else {
@@ -116,6 +119,11 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
                     </td>
                     <td>{{ s.last_ping_at | date:'hh:mm:ss a' }}</td>
                     <td style="text-align:right;">
+                      @if (canManageRoutes()) {
+                        <a class="btn-row-live edit-routes" routerLink="/tracker/routes" [queryParams]="{worker:s.employee_id}">
+                          <mat-icon>alt_route</mat-icon> Manage routes
+                        </a>
+                      }
                       <button
                         type="button"
                         class="btn-row-live"
@@ -190,6 +198,7 @@ import { LiveRouteMapModalComponent } from '../../attendance/pages/work-area-tra
       border: 1px solid #16a34a; background: #f0fdf4; color: #15803d; padding: 5px 10px; border-radius: 8px;
       font-weight: 700; font-size: 0.76rem; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
     }
+    .edit-routes { text-decoration:none; margin:3px; white-space:nowrap; }
     .btn-row-live.btn-red { border-color: #dc2626; background: #fef2f2; color: #b91c1c; }
     .btn-row-live mat-icon { font-size: 15px; width: 15px; height: 15px; }
   `]
@@ -203,6 +212,7 @@ export class TrackerLiveMapPageComponent implements OnInit, OnDestroy {
   supervisors = signal<SupervisorTeam[]>([]);
   readonly supervisorId = signal<string>(ALL_TEAMS);
   readonly teamSessions = computed(() => this.sessions().filter(s => matchesTeam(s, this.supervisorId())));
+  canManageRoutes = signal(false);
   routes = signal<AssignedWorkAreaRoute[]>([]);
   showMap = signal(false);
   mapEmpId = signal('ALL');
@@ -249,6 +259,7 @@ export class TrackerLiveMapPageComponent implements OnInit, OnDestroy {
     this.trackingService.getLiveMonitor().subscribe({
       next: (res) => {
         if (res?.success && res.data) {
+          this.canManageRoutes.set(!!res.data.canManageRoutes);
           this.sessions.set(res.data.activeSessions || []);
           this.supervisors.set(res.data.supervisors || []);
         }

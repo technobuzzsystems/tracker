@@ -84,6 +84,18 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
 
       <main class="ft-main">
 
+        @if (offlineQueue.storageError()) {
+          <section class="offline-alert" role="alert">GPS storage full. Reconnect and notify your supervisor.</section>
+        }
+        @if (attendance()?.integrityState === 'tracking_pending') {
+          <section class="offline-alert" role="alert">GPS सुरू करा • Tracking pending. Turn on GPS.
+            <button (click)="loadStatus()">Retry</button></section>
+        } @else if (['pending_review','incomplete','escalated'].includes(attendance()?.integrityState)) {
+          <section class="offline-alert">हजेरी तपासणी सुरू आहे • Supervisor review pending</section>
+        }
+        @if (reasonDue() && isTrackingActive()) {
+          <section class="offline-alert" role="alert">मार्गाबाहेर जाण्याचे कारण द्या • Please submit your reason below.</section>
+        }
         @if (reminders.offline()) {
           <section class="offline-alert" role="alert">
             <mat-icon>location_off</mat-icon>
@@ -98,7 +110,11 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
         }
         @if (reminders.muted()) {
           <button type="button" class="reminder-settings" (click)="reminders.native?.openReminderSettings()">
-            <mat-icon>notifications_off</mat-icon> सूचना सुरू करा • Enable notification sound
+            <mat-icon>notifications_off</mat-icon> सूचना सुरू करा • Allow sound and vibration
+          </button>
+        } @else if (reminders.timingRestricted()) {
+          <button type="button" class="reminder-settings" (click)="reminders.native?.openReminderTimingSettings?.()">
+            <mat-icon>alarm</mat-icon> वेळेवर सूचना • Allow tracking reminders
           </button>
         }
         @if (isLoading()) {
@@ -153,6 +169,8 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                     ☕ विश्रांती • On break
                   } @else if (reminders.offline()) {
                     लोकेशन बंद • Offline
+                  } @else if (isTrackingActive() && !assignedRoutes().length) {
+                    मार्गाची प्रतीक्षा • Waiting for route
                   } @else if (isTrackingActive() && (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside')) {
                     🚨 एरियाच्या बाहेर (Outside Area)
                   } @else if (isTrackingActive() && (activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location')) {
@@ -252,7 +270,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
                   <strong [class.txt-red]="activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside'"
                           [class.txt-amber]="activeSession()?.current_zone_status !== 'outside' && activeSession()?.gps_state !== 'outside' && (activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location')"
                           [class.txt-green]="activeSession()?.current_zone_status !== 'outside' && activeSession()?.gps_state !== 'outside' && activeSession()?.current_zone_status !== 'checking' && activeSession()?.gps_state !== 'checking_location'">
-                    {{ (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside') ? 'OUTSIDE ROUTE' : ((activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location') ? 'CHECKING EXIT' : 'INSIDE ROUTE') }}
+                    {{ !assignedRoutes().length ? 'WAITING FOR ROUTE' : (activeSession()?.current_zone_status === 'outside' || activeSession()?.gps_state === 'outside') ? 'OUTSIDE ROUTE' : ((activeSession()?.current_zone_status === 'checking' || activeSession()?.gps_state === 'checking_location') ? 'CHECKING LOCATION' : 'INSIDE ROUTE') }}
                   </strong>
                 </div>
                 <div class="tele-box">
@@ -278,7 +296,7 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
           <app-field-workflow-panel #workflowPanel (breakChanged)="onBreakChanged($event)"
             (trackingStarted)="loadStatus()"></app-field-workflow-panel>
           <!-- 2. OUTSIDE-ROUTE REASON ALERT (SHOWN PROMINENTLY WHEN OUTSIDE OR PRE-DECLARING) -->
-          @if (isTrackingActive()) {
+          @if (isTrackingActive() && assignedRoutes().length) {
             <section class="ft-card reason-card" [class.reason-urgent]="activeSession()?.current_zone_status === 'outside'">
               <div class="card-head">
                 <div>
@@ -333,7 +351,11 @@ import { OfflineGpsQueueService } from '../../core/services/offline-gps-queue.se
 
               @if (assignedRoutes().length === 0) {
                 <div class="empty-note">
-                  No route assigned yet. Contact your Tracker Admin to assign a route on the map.
+                  @if (isTrackingActive()) {
+                    GPS सुरू ठेवा • Keep GPS on. Your shift is still open. Contact your supervisor for a route.
+                  } @else {
+                    No route assigned yet. Contact your supervisor.
+                  }
                 </div>
               } @else {
                 <div class="route-chips">
@@ -709,8 +731,11 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
 
   empProfile = signal<any>(null);
   attendance = signal<any>(null);
+  private intervalMs = 25000;
+  reasonDue = signal(false);
   readonly routeColor = routeColor;
   assignedRoutes = signal<AssignedWorkAreaRoute[]>([]);
+  private displayedRevision = 0;
   activeSession = signal<any>(null);
   openExit = signal<any>(null);
   todayRideSchedules = signal<any[]>([]);
@@ -793,7 +818,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
         workAreaId: this.selectedRouteId() || 'ALL',
         latitude: coords.latitude,
         longitude: coords.longitude,
-        accuracy: coords.accuracy || 50,
+        accuracy: coords.accuracy,
         address: coords.address,
         deviceId: this.currentDevice.deviceId,
         deviceName: this.currentDevice.deviceName,
@@ -804,6 +829,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
           this.autoResuming = false;
           if (r?.success && r.data?.session && !this.isOnBreak()) {
             this.activeSession.set(r.data.session);
+            if (this.attendance()?.integrityState==='tracking_pending') this.attendance.update(a=>({...a,integrityState:'active'}));
             this.startPingLoop();
             this.syncNativeLocationService(true);
             this.renderEmpMap(false);
@@ -840,7 +866,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
         this.startPingLoop();
         this.syncNativeLocationService(true);
         this.sendLivePing(false);
-      } else if (this.attendance()?.hasPunchedIn && !this.attendance()?.hasPunchedOut && !this.isOnBreak()) {
+      } else if (this.attendance()?.hasPunchedIn && !this.attendance()?.hasPunchedOut) {
         this.loadStatus();
       }
     }
@@ -876,9 +902,24 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
       next: (res) => {
         this.isLoading.set(false);
         if (res?.success && res.data) {
+          const policy = res.data.integrityPolicy;
+          if (policy) {
+            this.intervalMs = policy.pingSeconds*1000;
+            this.reminders.configure(policy);
+          }
           this.empProfile.set(res.data.employee || null);
+          this.reasonDue.set(!!res.data.openExit && !res.data.openExit.reason_category &&
+            Date.now()-Date.parse(res.data.openExit.exit_time)>=(policy?.reason || 15)*60000);
+          this.flushOfflinePings();
           this.attendance.set(res.data.attendance || null);
           const routes = res.data.assignedRoutes || [];
+          const revision = Number(res.data.activeSession?.route_revision || 0);
+          if (this.activeSession()?.id && this.activeSession().id === res.data.activeSession?.id && revision !== this.displayedRevision) {
+            const codes = routes.map((r: AssignedWorkAreaRoute) => r.route_name).join(', ');
+            this.snackBar.open(codes ? 'मार्ग बदलला • Routes updated: ' + codes : 'मार्गाची प्रतीक्षा • Waiting for route', 'OK', {duration:6500});
+            navigator.vibrate?.(150);
+          }
+          this.displayedRevision = revision;
           this.assignedRoutes.set(routes);
           if (routes.length === 1) {
             this.selectedRouteId.set(routes[0].id);
@@ -886,7 +927,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
             this.selectedRouteId.set('ALL');
           }
           this.activeSession.set(res.data.activeSession || null);
-          if (res.data.activeSession?.gps_state === 'authorized_break') this.isOnBreak.set(true);
+          this.isOnBreak.set(res.data.activeSession?.gps_state === 'authorized_break');
           this.openExit.set(res.data.openExit || null);
           this.todayRideSchedules.set(res.data.todayRideSchedules || []);
           this.myShortcuts.set(res.data.myShortcuts || []);
@@ -1015,6 +1056,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
               throw new Error(res?.message || 'Go to your work location.');
             }
           } else {
+            await this.offlineQueue.flush();
             const res = await firstValueFrom(this.trackingService.stopTrackingAndPunchOut(payload)).catch(error => {
               position = gps();
               throw error;
@@ -1028,7 +1070,7 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
       if (saved) {
         this.faceService.playSuccessBeep();
         navigator.vibrate?.(100);
-        this.snackBar.open(purpose === 'in' ? '✓ हजेरी लागली • Checked in' : '✓ काम संपले • Checked out', 'OK', { duration: 4500 });
+        this.snackBar.open(purpose === 'in' ? '✓ हजेरी नोंदवली • Check-in recorded' : '✓ काम संपले • Checked out', 'OK', { duration: 4500 });
         this.loadStatus();
       }
     } finally {
@@ -1064,12 +1106,12 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
     this.reminders.start(String(session.id), resumed ? new Date().toISOString() : session.last_ping_at || session.started_at);
     if (!this.reminders.native) void this.acquireWakeLock();
     if (this.pingTimer) return;
-    if (!resumed && Date.now() - (Date.parse(session.last_ping_at) || 0) > 20000) void this.sendLivePing();
+    if (!resumed && Date.now() - (Date.parse(session.last_ping_at) || 0) > this.intervalMs) void this.sendLivePing();
     // One GPS request per tick. Android takes over when the screen sleeps.
     this.pingTimer = window.setInterval(() => {
       if (document.hidden && this.reminders.native) return;
       void this.sendLivePing();
-    }, 20000);
+    }, this.intervalMs);
   }
 
   private stopPingLoop(): void {
@@ -1090,14 +1132,18 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
         }
         navigator.geolocation.getCurrentPosition(
           (pos) => {
+            if (!Number.isFinite(pos.coords.accuracy) || pos.coords.accuracy < 0) {
+              reject(new Error('Wait for a valid GPS accuracy reading.'));
+              return;
+            }
             resolve({
               latitude: Number(pos.coords.latitude.toFixed(6)),
               longitude: Number(pos.coords.longitude.toFixed(6)),
-              accuracy: Math.round(pos.coords.accuracy || 50)
+              accuracy: Math.ceil(pos.coords.accuracy)
             });
           },
           (err) => reject(err),
-          { enableHighAccuracy: false, timeout: 8000, maximumAge: 10000 }
+          { enableHighAccuracy: true, timeout: 8000, maximumAge: forceRefresh ? 0 : 5000 }
         );
       });
     });
@@ -1113,9 +1159,9 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
     try {
       const pos = await this.getGpsWithFallback(true);
       if (!current()) return;
-      const ping = { ...pos, deviceId: this.currentDevice.deviceId, deviceName: this.currentDevice.deviceName };
+      const ping = { ...pos, sessionId, recordedAt:new Date().toISOString(), deviceId: this.currentDevice.deviceId, deviceName: this.currentDevice.deviceName };
       const res = await firstValueFrom(this.trackingService.recordPing(ping)).catch(err => {
-        if (current() && !err.status) this.queueOfflinePing(ping);
+        if (current() && (!err.status || err.status>=500 || err.status===429)) this.queueOfflinePing(ping);
         throw err;
       });
       if (!current()) return;
@@ -1127,10 +1173,16 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
         return;
       }
       if (res?.success && res.data?.trackingActive && res.data.session?.id === sessionId) {
+        if (Number(res.data.session.route_revision || 0) !== this.displayedRevision || res.data.routesChanged) {
+          // Refresh geometry only after a change. Keep the old revision until the fetch succeeds.
+          this.loadStatus();
+          if (res.data.routesChanged) return;
+        }
         this.reminders.confirmed(String(sessionId));
         this.lastGpsLat.set(pos.latitude);
         this.lastGpsLng.set(pos.longitude);
         this.activeSession.set(res.data.session);
+        this.reasonDue.set(!!res.data.promptReason);
         if (res.data.openExit !== undefined) this.openExit.set(res.data.openExit);
         this.flushOfflinePings();
         this.renderEmpMap(false);
@@ -1143,10 +1195,10 @@ export class FieldEmployeeTrackerComponent implements OnInit, OnDestroy {
     }
   }
 
-  private offlineQueue = inject(OfflineGpsQueueService);
+  readonly offlineQueue = inject(OfflineGpsQueueService);
 
   private queueOfflinePing(ping: any): void {
-    this.offlineQueue.enqueue({ ...ping, recordedAt: new Date().toISOString() });
+    this.offlineQueue.enqueue(ping);
   }
 
   private flushOfflinePings(): void {

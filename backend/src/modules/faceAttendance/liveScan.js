@@ -4,8 +4,8 @@ const AppError = require('../../utils/AppError');
 const sface = require('./sface.service');
 
 const MAX_DISTANCE = 0.50;
-const purposes = new Set(['login', 'in', 'out', 'supervisor', 'enroll', 'ess-in', 'ess-out', 'kiosk', 'bulk']);
-const fieldAttendance = new Set(['login', 'in', 'out', 'supervisor']);
+const purposes = new Set(['in', 'out', 'supervisor', 'enroll', 'ess-in', 'ess-out', 'kiosk', 'bulk']);
+const fieldAttendance = new Set(['in', 'out', 'supervisor']);
 
 // PostgreSQL-backed challenge & replay store (safe across PM2 restarts & multi-worker cluster mode for 3k+ users).
 let schemaReadyPromise = null;
@@ -64,6 +64,7 @@ function challengeSteps(purpose, supportsBlinkOnly) {
 }
 
 async function issue(purpose, supportsBlinkOnly = false) {
+  if (purpose === 'login') throw new AppError('Use Password Login or OTP Login to sign in.', 410);
   if (!purposes.has(purpose)) throw new AppError('Choose a valid scan.', 400);
   if (!sface.isConfigured()) throw new AppError('Face scanner unavailable. Contact your supervisor.', 503);
   await ensureSchema();

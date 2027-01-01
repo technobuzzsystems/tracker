@@ -64,6 +64,11 @@ exports.saveDefinition = catchAsync(async (req, res) => {
   res.status(req.params.id ? 200 : 201).json({ success: true, data });
 });
 
+exports.importDefinitions = catchAsync(async (req, res) => {
+  const data = await service.routeCatalog.importDefinitions(req.user, req.body);
+  res.status(201).json({ success: true, data });
+});
+
 exports.assignDefinitions = catchAsync(async (req, res) => {
   const data = await service.routeCatalog.assign(req.user, req.body);
   res.json({ success: true, data });
@@ -75,7 +80,7 @@ exports.removeAssignment = catchAsync(async (req, res) => {
 });
 
 exports.deleteDefinition = catchAsync(async (req, res) => {
-  await service.routeCatalog.remove(req.user, req.params.id);
+  await service.routeCatalog.remove(req.user, req.params.id, req.body?.password);
   res.json({ success: true });
 });
 
@@ -106,7 +111,7 @@ exports.updateRoute = catchAsync(async (req, res) => {
 });
 
 exports.deleteRoute = catchAsync(async (req, res) => {
-  const data = await service.deleteRoute(req.user, req.params.id);
+  const data = await service.routeCatalog.removeLegacy(req.user, req.params.id, req.body?.password);
   res.status(200).json({
     success: true,
     message: 'Work Area / Route removed.',
@@ -443,12 +448,6 @@ exports.uploadWorkPhoto = catchAsync(async (req, res) => {
 });
 
 
-exports.fieldEmployeeFaceLogin = catchAsync(async (req, res) => {
-  const io = req.app.get('io');
-  const data = await service.fieldEmployeeFaceLogin(req.body, io);
-  res.status(200).json({ success: true, data });
-});
-
 exports.fieldEmployeeLogout = catchAsync(async (req, res) => {
   const data = await service.fieldEmployeeLogout(req.user);
   res.status(200).json({ success: true, data });
@@ -464,7 +463,7 @@ exports.assignCurrentPathAsRoute = catchAsync(async (req, res) => {
   const data = await service.assignCurrentPathAsRoute(req.user, req.params.sessionId, req.body || {}, io);
   res.status(200).json({
     success: true,
-    message: `Current path assigned as "${data.route.route_name}"! Employee is now marked INSIDE.`,
+    message: `Current path assigned as "${data.route.route_name}". Waiting for the next GPS reading.`,
     data
   });
 });

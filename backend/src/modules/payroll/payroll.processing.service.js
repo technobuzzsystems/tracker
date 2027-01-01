@@ -167,13 +167,13 @@ const loadApprovedReimbursements = async (client, employeeIds) => {
  * This now uses the shared Enterprise Attendance business logic (getRawAttendanceData)
  * to ensure perfect alignment with Monthly Attendance Verification.
  */
-const loadAttendanceByPeriod = async (client, employeeIds, payMonth, payYear) => {
+const loadAttendanceByPeriod = async (client, employeeIds, payMonth, payYear,companyId) => {
   if (employeeIds.length === 0) return new Map();
 
   // Create a minimal employee array as required by the shared function
   const employees = employeeIds.map(id => ({ id }));
   
-  const rawData = await attendanceSummaryService.getRawAttendanceData(payMonth, payYear, employees);
+  const rawData = await attendanceSummaryService.getRawAttendanceData(payMonth, payYear, employees,companyId);
 
   const map = new Map();
   rawData.summary.forEach((r) => {
@@ -216,6 +216,7 @@ const loadExistingPayslipEmployeeIds = async (client, runId) => {
  * @returns {Object} Processing summary
  */
 exports.processPayrollRun = async (runId, processedBy, req) => {
+  await require('../fieldOperations/integrity').ensure();
   const client = await db.pool.connect();
 
   try {
@@ -244,7 +245,8 @@ exports.processPayrollRun = async (runId, processedBy, req) => {
     }
 
     // ── Step 2: Load eligible employees (tenant-scoped) ──────────────────────
-    const employees = await loadEligibleEmployees(client, run.company_id, run.branch_id);
+    const employees = (await loadEligibleEmployees(client, run.company_id, run.branch_id))
+      .filter(e=>new Date(e.joining_date||e.hire_date) < new Date(payYear,payMonth,1));
 
     if (employees.length === 0) {
       throw new AppError(
@@ -260,34 +262,14 @@ exports.processPayrollRun = async (runId, processedBy, req) => {
 
     // ── Step 4: Load and Validate Attendance ──────────────────────────────────
     const { attendanceMap, meta: attendanceMeta } = await loadAttendanceByPeriod(
-      client, employeeIds, payMonth, payYear
+      client, employeeIds, payMonth, payYear,run.company_id
     );
 
-    // Pre-Validation: Use attendance or fallback defaults if unverified
-    const verifiedEmployees = [];
-    const skippedEmployees  = [];
-    for (const emp of employees) {
-      let att = attendanceMap.get(emp.id);
-      if (!att) {
-        // Default to standard full month working days if no attendance log exists
-        att = {
-          working_days: 30,
-          present_days: 30,
-          paid_leave_days: 0,
-          unpaid_leave_days: 0,
-          lop_days: 0,
-          payable_days: 30,
-          attendance_status: 'Verified',
-          missing_days: 0
-        };
-        attendanceMap.set(emp.id, att);
-      }
-      verifiedEmployees.push(emp);
-    }
-
-    // Replace the employees array with only those verified
-    employees.length = 0;
-    employees.push(...verifiedEmployees);
+    const skippedEmployees=[];
+    const unresolved=employees.filter(e=>attendanceMap.get(e.id)?.attendance_status!=='Verified');
+    if(unresolved.length) throw new AppError('Resolve missing or unverified attendance for '+unresolved.length+
+      ' employee(s) before payroll. Check Attendance Review and the monthly register for '+
+      unresolved.slice(0,8).map(e=>e.employee_code).join(', '),409);
 
     // ── Step 4b: Load Company Policies & Display Settings for Deduction Toggles ──────────────────
     const policyService = require('../attendance/attendance_policy.service');
