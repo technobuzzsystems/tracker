@@ -26,9 +26,9 @@ export function readPose(result: any, step: ScanStep): { prompt: ScanStep; ready
   const blink = (side: string) => scores?.find((c: {categoryName: string}) => c.categoryName === 'eyeBlink' + side)?.score;
   const l = blink('Left'), r = blink('Right');
   if (![yaw, l, r].every(Number.isFinite)) return wait('center');
-  // Smooth field-friendly thresholds aligned with backend app.py so valid scans pass smoothly in low light
-  const ready = (step === 'front' && Math.abs(yaw) <= .17 && Math.max(l, r) <= .30)
-    || (step === 'blink' && Math.abs(yaw) <= .21 && Math.min(l, r) >= .36)
+  // Slight safety margin vs backend app.py so JPEG compression never causes false 422 rejections
+  const ready = (step === 'front' && Math.abs(yaw) <= .17 && Math.max(l, r) <= .28)
+    || (step === 'blink' && Math.abs(yaw) <= .21 && Math.min(l, r) >= .40)
     || (step === 'left' && yaw <= -.17) || (step === 'right' && yaw >= .17);
   return { prompt: step, ready };
 }

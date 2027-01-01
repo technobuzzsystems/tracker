@@ -64,7 +64,7 @@ router.get(
     const [company, supervisor] = integrity.scope(req.user, req.query.company);
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const { rows } = await db.query(
-      `SELECT a.id,a.employee_id,a.date::text day,a.field_version,a.field_state,
+      `SELECT a.id,a.employee_id,a.date::text AS day,a.field_version,a.field_state,
     a.field_flags,a.check_in,a.check_out,a.work_hours,a.field_summary->>'insideMinutes' inside,
     a.field_summary->>'unknownMinutes' unknown,e.employee_code,concat_ws(' ',e.first_name,e.last_name) employee,
     concat_ws(' ',u.first_name,u.last_name) supervisor,count(*) OVER() total,

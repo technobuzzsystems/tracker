@@ -25,6 +25,7 @@ router.post('/attendance/manage', managementOnly, controller.manageAttendance);
 
 // Staff & Employee Creation (Admin / Dispatcher / HR)
 router.get('/supervisors', managementOnly, controller.listSupervisors);
+router.get('/staff/next-code', managementOnly, controller.getNextStaffCode);
 router.get('/staff', managementOnly, controller.listStaff);
 router.post('/staff', managementOnly, controller.createStaff);
 router.patch('/staff/:employeeId/approval', managementOnly, controller.approveStaff);

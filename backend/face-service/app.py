@@ -116,11 +116,11 @@ def check_pose(step, values, *, blink_only=False):
     yaw, left, right = values
     require(min(left, right) >= 0)
     if step == "blink":
-        # Without a head turn, both eyes must close beyond the open-eye score range.
-        require(abs(yaw) < 0.24 and min(left, right) >= (0.36 if blink_only else 0.30),
+        # Without a head turn, require a clear blink with slight JPEG-compression margin vs frontend (>= 0.40).
+        require(abs(yaw) < 0.24 and min(left, right) >= (0.34 if blink_only else 0.30),
                 "Close both eyes briefly, then open.")
     elif step == "front":
-        require(abs(yaw) <= 0.20 and max(left, right) <= 0.35, "Look straight with both eyes open.")
+        require(abs(yaw) <= 0.20 and max(left, right) <= 0.32, "Look straight with both eyes open.")
     else:
         require(step in ("left", "right") and yaw * (1 if step == "right" else -1) >= 0.14)
 

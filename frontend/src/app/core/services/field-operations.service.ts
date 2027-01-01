@@ -65,6 +65,9 @@ export class FieldOperationsService {
     if (opts?.approvalStatus && opts.approvalStatus !== 'all') params = params.set('approvalStatus', opts.approvalStatus);
     return this.http.get(`${this.base}/staff`, { params });
   }
+  getNextStaffCode(role: string): Observable<any> {
+    return this.http.get(`${this.base}/staff/next-code`, { params: new HttpParams().set('role', role) });
+  }
   createStaff(payload: any): Observable<any> { return this.http.post(`${this.base}/staff`, payload); }
   approveStaff(employeeId: string, decision: 'approved' | 'rejected' | 'pending_approval', note?: string): Observable<any> {
     return this.http.patch(`${this.base}/staff/${employeeId}/approval`, { decision, note });

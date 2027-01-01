@@ -23,6 +23,9 @@ exports.listSupervisors = catchAsync(async (req, res) => {
 exports.listStaff = catchAsync(async (req, res) => {
   res.json({ success: true, data: await service.listStaff(req.user, req.query) });
 });
+exports.getNextStaffCode = catchAsync(async (req, res) => {
+  res.json({ success: true, data: await service.getNextStaffCode(req.user, req.query) });
+});
 exports.createStaff = catchAsync(async (req, res) => {
   res.status(201).json({ success: true, data: await service.createStaff(req.user, req.body) });
 });

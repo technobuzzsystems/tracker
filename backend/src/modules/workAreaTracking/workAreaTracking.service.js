@@ -8,6 +8,7 @@ const AppError = require('../../utils/AppError');
 const moment = require('moment-timezone');
 const { isSuperAdmin, isCompanyAdmin, isBranchAdmin, isTrackerAdmin, normalizeRole } = require('../../utils/roleUtils');
 const { ensureFaceAndSessionSchema, logFaceAttempt, checkAndClaimActiveSession, clearActiveSession } = require('../../utils/faceLogs');
+const { ensureStaffCodeSchema, allocateNextStaffCode } = require('../../utils/staffCode');
 const liveScan = require('../faceAttendance/liveScan');
 
 const TZ = process.env.TZ || 'Asia/Kolkata';
@@ -3349,7 +3350,7 @@ exports.listTrackerAdmins = async (user, query = {}) => {
   }
 
   const { rows } = await db.query(
-    `SELECT u.id, u.email, u.first_name, u.last_name, u.is_active, u.company_id, u.branch_id, u.created_at,
+    `SELECT u.id, u.email, u.staff_code, u.first_name, u.last_name, u.is_active, u.company_id, u.branch_id, u.created_at,
             r.name AS role_name,
             c.name AS company_name,
             b.branch_name
@@ -3412,11 +3413,13 @@ exports.createTrackerAdmin = async (user, data) => {
     throw new AppError('Tracker Admin role not initialized.', 500);
   }
 
+  await ensureStaffCodeSchema();
+  const staffCode = await allocateNextStaffCode('TRACKER_ADMIN');
   const hash = await bcrypt.hash(String(password), 12);
   const { rows } = await db.query(
-    `INSERT INTO users (role_id, email, password_hash, first_name, last_name, company_id, branch_id, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, true)
-     RETURNING id, email, first_name, last_name, is_active, company_id, branch_id, created_at`,
+    `INSERT INTO users (role_id, email, password_hash, first_name, last_name, company_id, branch_id, staff_code, is_active)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+     RETURNING id, email, staff_code, first_name, last_name, is_active, company_id, branch_id, created_at`,
     [
       roleRes.rows[0].id,
       email.trim().toLowerCase(),
@@ -3424,7 +3427,8 @@ exports.createTrackerAdmin = async (user, data) => {
       String(firstName).trim(),
       String(lastName || '').trim(),
       targetCompanyId,
-      targetBranchId
+      targetBranchId,
+      staffCode
     ]
   );
   return rows[0];

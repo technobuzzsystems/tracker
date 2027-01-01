@@ -14,6 +14,7 @@ const {
 } = require('../../utils/roleUtils');
 const { encryptDescriptor, decryptDescriptor, euclideanDistance } = require('../../utils/faceCrypto');
 const { ensureFaceAndSessionSchema, logFaceAttempt, clearActiveSession } = require('../../utils/faceLogs');
+const { ensureStaffCodeSchema, peekNextStaffCode, allocateNextStaffCode } = require('../../utils/staffCode');
 const liveScan = require('../faceAttendance/liveScan');
 const integrity = require('./integrity');
 const { fieldAttendanceLocation, requireApprovedPhone } = require('../workAreaTracking/workAreaTracking.service');
@@ -370,8 +371,9 @@ exports.manageAttendance = async (user, { employeeId, date, action, remarks }) =
 // ─── Staff & Employee Creation (Admin / Dispatcher / HR) ─────────────────────
 
 exports.listSupervisors = async (user) => {
+  await ensureStaffCodeSchema();
   const { rows } = await db.query(
-    `SELECT u.id, u.email, r.name AS role,
+    `SELECT u.id, u.email, u.staff_code, r.name AS role,
             TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')) AS full_name
      FROM users u
      JOIN roles r ON u.role_id = r.id
@@ -384,7 +386,12 @@ exports.listSupervisors = async (user) => {
   return rows;
 };
 
+exports.getNextStaffCode = async (user, { role = 'Employee' } = {}) => {
+  return peekNextStaffCode(role);
+};
+
 exports.listStaff = async (user, { page, limit, search, approvalStatus } = {}) => {
+  await ensureStaffCodeSchema();
   const comp = getCompFilter(user);
   const supFilter = getSupFilter(user);
   const q = String(search || '').trim().toLowerCase();
@@ -397,8 +404,9 @@ exports.listStaff = async (user, { page, limit, search, approvalStatus } = {}) =
   const apFilter = ap && ap !== 'all' ? ap : null;
 
   const { rows } = await db.query(
-    `SELECT u.id AS user_id, u.email, u.first_name, u.last_name, u.is_active, r.name AS role,
+    `SELECT u.id AS user_id, u.email, u.staff_code, u.first_name, u.last_name, u.is_active, r.name AS role,
             e.id AS employee_id, e.employee_code, e.contact_number,
+            COALESCE(NULLIF(e.employee_code, ''), u.staff_code) AS display_code,
             COALESCE(e.approval_status, 'approved') AS approval_status,
             e.approved_at, e.approval_note,
             TRIM(COALESCE(sup.first_name,'') || ' ' || COALESCE(sup.last_name,'')) AS supervisor_name,
@@ -411,7 +419,7 @@ exports.listStaff = async (user, { page, limit, search, approvalStatus } = {}) =
      LEFT JOIN employee_tracker_credentials etc ON etc.employee_id = e.id
      WHERE u.deleted_at IS NULL
        AND ($1::uuid IS NULL OR u.company_id = $1 OR e.company_id = $1)
-       AND ($2::text IS NULL OR LOWER(COALESCE(e.employee_code,'') || ' ' || COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'') || ' ' || COALESCE(u.email,'') || ' ' || COALESCE(etc.username,'') || ' ' || COALESCE(e.contact_number,'') || ' ' || COALESCE(sup.first_name,'')) LIKE $2)
+       AND ($2::text IS NULL OR LOWER(COALESCE(u.staff_code,'') || ' ' || COALESCE(e.employee_code,'') || ' ' || COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'') || ' ' || COALESCE(u.email,'') || ' ' || COALESCE(etc.username,'') || ' ' || COALESCE(e.contact_number,'') || ' ' || COALESCE(sup.first_name,'')) LIKE $2)
        AND ($3::text IS NULL OR COALESCE(e.approval_status, 'approved') = $3)
        AND ($4::uuid IS NULL OR e.created_by = $4)
      ORDER BY CASE WHEN COALESCE(e.approval_status, 'approved') = 'pending_approval' THEN 0 ELSE 1 END, u.created_at DESC
@@ -493,25 +501,36 @@ exports.createStaff = async (user, body) => {
   if (!roleRes.rows[0]) throw new AppError(`Invalid role: ${role}`, 400);
   const roleRow = roleRes.rows[0];
 
-  // Auto-generate employee code if blank
+  // Uniquely auto-generate role-prefixed ID (EMP001 for Employee, SUP001 for Supervisor, etc.)
+  await ensureStaffCodeSchema();
   let code = employeeCode && String(employeeCode).trim() ? String(employeeCode).trim().toUpperCase() : '';
-  if (!code && roleNorm === 'EMPLOYEE') {
-    const cntRes = await db.query(`SELECT COUNT(*)::int AS cnt FROM employees`);
-    code = `SG${String((cntRes.rows[0]?.cnt || 0) + 1).padStart(3, '0')}`;
+  if (!code) {
+    code = await allocateNextStaffCode(roleNorm);
+  } else {
+    const dupCode = await db.query(
+      `SELECT 1 FROM users WHERE UPPER(staff_code) = UPPER($1)
+       UNION ALL
+       SELECT 1 FROM employees WHERE UPPER(employee_code) = UPPER($1)
+       LIMIT 1`,
+      [code]
+    );
+    if (dupCode.rowCount > 0) {
+      throw new AppError(`ID "${code}" is already in use. Leave blank to auto-generate a unique ID.`, 409);
+    }
   }
 
   const finalEmail = (email && String(email).trim())
     ? String(email).trim().toLowerCase()
-    : `${(code || firstName.trim().toLowerCase().replace(/[^a-z0-9]/g, '') + Date.now()).toLowerCase()}@siddhivinayak.local`;
+    : `${code.toLowerCase()}@siddhivinayak.local`;
 
   const dupEmail = await db.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`, [finalEmail]);
   if (dupEmail.rows[0]) throw new AppError(`Email "${finalEmail}" is already registered.`, 409);
 
   const pwdHash = await bcrypt.hash(String(password), 10);
   const userIns = await db.query(
-    `INSERT INTO users (role_id, email, password_hash, first_name, last_name, company_id, branch_id, is_active)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,true) RETURNING id, email, first_name, last_name`,
-    [roleRow.id, finalEmail, pwdHash, String(firstName).trim(), String(lastName || '').trim(), companyId, branchId || null]
+    `INSERT INTO users (role_id, email, password_hash, first_name, last_name, company_id, branch_id, staff_code, is_active)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING id, email, staff_code, first_name, last_name`,
+    [roleRow.id, finalEmail, pwdHash, String(firstName).trim(), String(lastName || '').trim(), companyId, branchId || null, code]
   );
   const newUser = userIns.rows[0];
 
@@ -549,11 +568,12 @@ exports.createStaff = async (user, body) => {
   return {
     user: newUser,
     role: roleRow.name,
+    staffCode: code,
     employee: newEmployee,
     fieldUsername,
     message: roleNorm === 'EMPLOYEE'
-      ? `Employee ${code} added as PENDING ADMIN APPROVAL! Click Approve Employee to activate check-in/tracking. App login: "${fieldUsername}"`
-      : `${roleRow.name} account created! Portal login: "${finalEmail}"`,
+      ? `Employee ${code} added as PENDING ADMIN APPROVAL! App login: "${fieldUsername}"`
+      : `${roleRow.name} ${code} created! Portal login: "${finalEmail}"`,
   };
 };
 
