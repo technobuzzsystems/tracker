@@ -13,3 +13,7 @@ android/build/
 setup_db.js
 migrate_schema.js
 list_users.js
+.DS_Store
+**/.DS_Store
+__pycache__/
+*.pyc
