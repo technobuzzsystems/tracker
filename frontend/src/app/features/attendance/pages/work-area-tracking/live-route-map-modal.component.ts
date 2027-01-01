@@ -32,7 +32,7 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
   imports: [MovementHistoryComponent, SupervisorFilterComponent, CommonModule, FormsModule, MatIconModule, MatSnackBarModule, EmployeeOverviewModalComponent, MonthlyAttendanceReportModalComponent],
   template: `
     <div class="live-map-backdrop" (click)="close.emit()">
-      <div class="live-map-modal" (click)="$event.stopPropagation()">
+      <div class="live-map-modal" [class.inspecting]="!!selectedSession()" (click)="$event.stopPropagation()">
         <!-- Header -->
         <div class="lm-head">
           <div class="lm-title">
@@ -125,16 +125,6 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
         <div class="lm-body">
           <div #liveMapContainer class="live-map-canvas"></div>
 
-          @if (selectedSession() && showMovementTrail()) {
-            <div class="lm-legend">
-              <span class="leg-item"><span class="leg-swatch" style="background:#2563eb"></span>Assigned</span>
-              <span class="leg-item"><span class="leg-swatch leg-green"></span>Inside</span>
-              <span class="leg-item"><span class="leg-swatch leg-red"></span>Confirmed outside</span>
-              <span class="leg-item"><span class="leg-swatch" style="background:#ea8508"></span>Uncertain</span>
-              <span class="leg-item"><span class="leg-swatch" style="background:#64748b"></span>Gap</span>
-            </div>
-          }
-
           @if (!visibleSessions().length && !idleRoutes().length) {
             <div class="no-live-overlay">
               <mat-icon>location_off</mat-icon>
@@ -168,89 +158,86 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
                 </div>
                 <button type="button" (click)="selectEmployee('ALL')" style="border:none;background:#f1f5f9;border-radius:6px;padding:2px 7px;cursor:pointer;font-weight:700;color:#475569;">← {{ supervisorId() === 'ALL' ? 'All' : 'Team' }}</button>
               </div>
-              <div style="display:flex;gap:6px;margin-bottom:10px;">
-                <button type="button" (click)="openMonthlyReport(sel.employee_id, sel.employee_name)"
-                        style="flex:1;border:none;background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;padding:7px 9px;border-radius:8px;font-size:11px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;">
-                  📊 Monthly Attendance &amp; Route Hours
-                </button>
-              </div>
-
-              @if (isOfflineSession(sel)) {
-                <div style="background:#f1f5f9;border:1px solid #94a3b8;border-radius:8px;padding:8px 10px;margin-bottom:10px;color:#334155;font-size:11.5px;font-weight:700;">
-                  ⚪ OFFLINE • No GPS signal for {{ sel.offline_minutes || 5 }} min (app closed or no network)
-                </div>
-              }
-
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                <span style="padding:3px 9px;border-radius:999px;font-weight:800;font-size:11px;"
-                      [style.background]="getZoneState(sel) === 'outside' ? '#fee2e2' : (getZoneState(sel) === 'checking' ? '#fef3c7' : '#dcfce7')"
-                      [style.color]="getZoneState(sel) === 'outside' ? '#b91c1c' : (getZoneState(sel) === 'checking' ? '#b45309' : '#15803d')">
-                  {{ waitingForRoute(sel) ? 'WAITING FOR ROUTE' : getZoneState(sel) === 'outside' ? '🚨 OUTSIDE ROUTE' : (getZoneState(sel) === 'checking' ? 'CHECKING LOCATION' : '✅ INSIDE ROUTE') }}
+              <div class="last-report">
+                <span [class.alert]="getZoneState(sel) === 'outside' && !isOfflineSession(sel)">
+                  {{ isOfflineSession(sel) ? 'Offline' : sel.signal_status === 'authorized_break' ? 'On break' :
+                     waitingForRoute(sel) ? 'Waiting for route' : getZoneState(sel) === 'outside' ? 'Outside route' :
+                     getZoneState(sel) === 'checking' ? 'Checking GPS' : 'Inside route' }}
                 </span>
-                <span style="font-weight:700;color:#475569;">{{ sel.last_distance_m == null || waitingForRoute(sel) ? '—' : sel.last_distance_m + ' m away' }}</span>
+                <span>Last update {{ sel.last_ping_at ? (sel.last_ping_at | date:'shortTime':'+0530') : '—' }}</span>
               </div>
-
-              @if (getZoneState(sel) === 'outside') {
-                <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
-                  <div style="font-size:11px;color:#991b1b;font-weight:700;">⏱️ Current alert open for {{ formatOutsideDuration(sel) }}</div>
-                  <div style="font-size:11px;color:#7f1d1d;margin-top:2px;">Reason: <b>{{ sel.active_exit_reason || 'Reason Pending' }}</b></div>
-                  <button type="button" [disabled]="assigningPath()" (click)="assignCurrentPath(sel)"
-                          style="margin-top:8px;width:100%;border:none;background:linear-gradient(135deg,#16a34a,#059669);color:#fff;padding:7px 10px;border-radius:8px;font-size:11.5px;font-weight:800;cursor:pointer;">
-                    {{ assigningPath() ? 'Assigning Path...' : 'Assign this path' }}
-                  </button>
-                </div>
-              }
-
-              <div style="margin-bottom:8px;">
-                <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:2px;">Last GPS reading · {{ sel.last_accuracy_m ? '±' + Math.ceil(sel.last_accuracy_m) + ' m' : 'Accuracy unknown' }}</div>
-                <div style="font-weight:600;line-height:1.4;">{{ sel.last_address || (sel.last_lat + ', ' + sel.last_lng) }}</div>
-                @if (sel.last_lat && sel.last_lng) {
-                  <div style="font-size:11px;color:#64748b;margin-top:2px;">
-                    {{ sel.last_lat }}, {{ sel.last_lng }}
-                    <a [href]="'https://www.google.com/maps?q=' + sel.last_lat + ',' + sel.last_lng" target="_blank" style="margin-left:6px;color:#2563eb;font-weight:600;text-decoration:none;">Open Map ↗</a>
-                  </div>
-                }
-              </div>
-
-              <div style="display:flex;justify-content:space-between;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px;">
-                <span>Last Ping: <b>{{ sel.last_ping_at ? (sel.last_ping_at | date:'shortTime') : '—' }}</b></span>
-                <span>{{ sel.device_name || 'Unknown' }}</span>
-              </div>
-
               @if (historyMap(); as currentMap) {
-                <app-movement-history [map]="currentMap" [session]="sel" [visible]="showMovementTrail()" />
-              }
+                <app-movement-history [map]="currentMap" [session]="sel" [visible]="showMovementTrail()"
+                                      (showPath)="toggleMovementTrail(true)">
+                  @if (sel.last_distance_m != null && !waitingForRoute(sel)) {
+                    <p>Last GPS reading was {{ Math.round(sel.last_distance_m) }} m from the route.</p>
+                  }
+                  <div style="display:flex;gap:6px;margin-bottom:10px;">
+                    <button type="button" (click)="openMonthlyReport(sel.employee_id, sel.employee_name)"
+                            style="flex:1;border:none;background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;padding:7px 9px;border-radius:8px;font-size:11px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;">
+                      📊 Monthly Attendance &amp; Route Hours
+                    </button>
+                  </div>
 
-              @if (sel.before_work_photo || sel.after_work_photo) {
-                <div style="margin-top:10px;border-top:1px solid #e2e8f0;padding-top:8px;">
-                  <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:6px;">📸 Work Location Photos</div>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                    @if (sel.before_work_photo) {
-                      <div>
-                        <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:2px;">Before Work {{ sel.before_work_at ? '(' + (sel.before_work_at | date:'shortTime') + ')' : '' }}</div>
-                        <img [src]="sel.before_work_photo" alt="Before Work" style="width:100%;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;" />
-                        @if (sel.before_work_address || sel.before_work_lat) {
-                          <div style="font-size:9.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                            📍 {{ sel.before_work_address || (sel.before_work_lat + ', ' + sel.before_work_lng) }}
-                          </div>
-                        }
-                      </div>
-                    }
-                    @if (sel.after_work_photo) {
-                      <div>
-                        <div style="font-size:10px;font-weight:700;color:#15803d;margin-bottom:2px;">After Work {{ sel.after_work_at ? '(' + (sel.after_work_at | date:'shortTime') + ')' : '' }}</div>
-                        <img [src]="sel.after_work_photo" alt="After Work" style="width:100%;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;" />
-                        @if (sel.after_work_address || sel.after_work_lat) {
-                          <div style="font-size:9.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                            📍 {{ sel.after_work_address || (sel.after_work_lat + ', ' + sel.after_work_lng) }}
-                          </div>
-                        }
+                  @if (getZoneState(sel) === 'outside') {
+                    <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+                      <div style="font-size:11px;color:#991b1b;font-weight:700;">⏱️ Current alert open for {{ formatOutsideDuration(sel) }}</div>
+                      <div style="font-size:11px;color:#7f1d1d;margin-top:2px;">Reason: <b>{{ sel.active_exit_reason || 'Reason Pending' }}</b></div>
+                      <button type="button" [disabled]="assigningPath()" (click)="assignCurrentPath(sel)"
+                              style="margin-top:8px;width:100%;border:none;background:linear-gradient(135deg,#16a34a,#059669);color:#fff;padding:7px 10px;border-radius:8px;font-size:11.5px;font-weight:800;cursor:pointer;">
+                        {{ assigningPath() ? 'Assigning Path...' : 'Assign this path' }}
+                      </button>
+                    </div>
+                  }
+
+                  <div style="margin-bottom:8px;">
+                    <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:2px;">Last GPS reading · {{ sel.last_accuracy_m ? '±' + Math.ceil(sel.last_accuracy_m) + ' m' : 'Accuracy unknown' }}</div>
+                    <div style="font-weight:600;line-height:1.4;">{{ sel.last_address || (sel.last_lat + ', ' + sel.last_lng) }}</div>
+                    @if (sel.last_lat && sel.last_lng) {
+                      <div style="font-size:11px;color:#64748b;margin-top:2px;">
+                        {{ sel.last_lat }}, {{ sel.last_lng }}
+                        <a [href]="'https://www.google.com/maps?q=' + sel.last_lat + ',' + sel.last_lng" target="_blank" style="margin-left:6px;color:#2563eb;font-weight:600;text-decoration:none;">Open Map ↗</a>
                       </div>
                     }
                   </div>
-                </div>
-              }
 
+                  <div style="display:flex;justify-content:space-between;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px;">
+                    <span>Last Ping: <b>{{ sel.last_ping_at ? (sel.last_ping_at | date:'shortTime') : '—' }}</b></span>
+                    <span>{{ sel.device_name || 'Unknown' }}</span>
+                  </div>
+
+
+                  @if (sel.before_work_photo || sel.after_work_photo) {
+                    <div style="margin-top:10px;border-top:1px solid #e2e8f0;padding-top:8px;">
+                      <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:6px;">📸 Work Location Photos</div>
+                      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                        @if (sel.before_work_photo) {
+                          <div>
+                            <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:2px;">Before Work {{ sel.before_work_at ? '(' + (sel.before_work_at | date:'shortTime') + ')' : '' }}</div>
+                            <img [src]="sel.before_work_photo" alt="Before Work" style="width:100%;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;" />
+                            @if (sel.before_work_address || sel.before_work_lat) {
+                              <div style="font-size:9.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                                📍 {{ sel.before_work_address || (sel.before_work_lat + ', ' + sel.before_work_lng) }}
+                              </div>
+                            }
+                          </div>
+                        }
+                        @if (sel.after_work_photo) {
+                          <div>
+                            <div style="font-size:10px;font-weight:700;color:#15803d;margin-bottom:2px;">After Work {{ sel.after_work_at ? '(' + (sel.after_work_at | date:'shortTime') + ')' : '' }}</div>
+                            <img [src]="sel.after_work_photo" alt="After Work" style="width:100%;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;" />
+                            @if (sel.after_work_address || sel.after_work_lat) {
+                              <div style="font-size:9.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                                📍 {{ sel.after_work_address || (sel.after_work_lat + ', ' + sel.after_work_lng) }}
+                              </div>
+                            }
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  }
+                </app-movement-history>
+              }
             </div>
           } @else if (filteredSessions().length > 0) {
             <div class="lm-side-card lm-list-card" [class.mob-open]="mobileListOpen()">
@@ -400,17 +387,12 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
     .lm-body { flex: 1; position: relative; min-height: 360px; }
     .live-map-canvas { width: 100%; height: 100%; }
 
-    .lm-legend {
-      position: absolute; bottom: 14px; left: 14px; z-index: 600;
-      background: rgba(255, 255, 255, 0.96); border: 1px solid #e2e8f0;
-      border-radius: 12px; padding: 9px 14px; display: flex; flex-wrap: wrap; gap: 14px;
-      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.15); font-size: 0.77rem; color: #334155;
-    }
-    .leg-item { display: flex; align-items: center; gap: 7px; }
-    .leg-swatch { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
-    .leg-green { background: #16a34a; border: 2px solid #14532d; }
-    .leg-red { background: #dc2626; border: 2px solid #7f1d1d; }
-    .leg-blue { background: rgba(56, 189, 248, 0.25); border: 2px dashed #0284c7; }
+    .last-report { display:flex; justify-content:space-between; gap:5px; align-items:center; color:#526379;
+      font-size:11px; padding-bottom:6px; border-bottom:1px solid #e2e8f0; margin-bottom:6px; }
+    .last-report span:first-child { background:#eff6ff; color:#075985; padding:3px 7px; font-weight:700; border-radius:8px; }
+    .last-report span.alert { background:#fef2f2; color:#b91c1c; }
+    .lm-detail-card { box-sizing:border-box; width:342px; overscroll-behavior:contain; }
+    .inspecting .lm-filter-bar { flex-wrap:wrap; }
 
     .no-live-overlay {
       position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
@@ -440,7 +422,10 @@ import { MonthlyAttendanceReportModalComponent } from '../../../tracker-portal/c
       .emp-chips-row { flex-wrap: nowrap; }
       .emp-filter-chip { white-space: nowrap; padding: 5px 10px; font-size: 0.73rem; }
       .toggle-idle-routes { white-space: nowrap; font-size: 0.73rem; }
-      .lm-legend { display: none; }
+      .inspecting .team-controls, .inspecting .lm-filter-bar, .inspecting .lm-title { display:none; }
+      .inspecting .lm-head-actions { justify-content:space-between; gap:4px; }
+      .inspecting .btn-lm-action { padding:6px; font-size:11px; }
+      .inspecting .lm-detail-card { padding:10px 12px; }
       /* Keep 85%+ of map visible on mobile: list collapses to a sleek bottom pill! */
       .lm-list-card {
         display: none; top: auto; left: 8px; right: 8px; bottom: 44px;
@@ -730,6 +715,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     });
 
     addRouteTiles(this.map);
+    this.map.createPane('liveEmployee').style.zIndex = '605';
     this.layerGroup = L.layerGroup().addTo(this.map);
     this.mapObserver = new ResizeObserver(() => this.map.invalidateSize());
     this.mapObserver.observe(this.mapContainer.nativeElement);
@@ -756,20 +742,14 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
   private createEmployeeBadgeIcon(
     name: string,
     zoneState: 'outside' | 'checking' | 'inside',
-    distanceM: number,
     deviceChanged: boolean,
-    insideColor = '#16a34a',
-    isSingleSelected = false
+    insideColor = '#16a34a'
   ): L.DivIcon {
     const isOutside = zoneState === 'outside';
     const isChecking = zoneState === 'checking';
     const bg = isOutside ? '#dc2626' : (isChecking ? '#d97706' : insideColor);
     const parts = (name || 'E').trim().split(/\s+/);
     const initials = (parts.length > 1 ? (parts[0][0] + parts[parts.length - 1][0]) : (parts[0] || 'E').slice(0, 2)).toUpperCase();
-    const statusText = isOutside
-      ? `OUT ${Math.round(distanceM || 0)}m`
-      : (isChecking ? `CHK ${Math.round(distanceM || 0)}m` : 'IN');
-
     // Clean Google-Maps-style Teardrop Location Pin SVG!
     const pinSvg = `
       <svg width="36" height="44" viewBox="0 0 36 44" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 3px 6px rgba(0,0,0,0.45));display:block;">
@@ -779,12 +759,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
       </svg>
     `;
 
-    // Show compact name label ONLY when zoomed to 1 employee — keeps multi-employee clusters super clean!
-    const labelHtml = isSingleSelected
-      ? `<div style="position:absolute;bottom:46px;left:50%;transform:translateX(-50%);background:${bg};color:#fff;border:1.5px solid #fff;border-radius:8px;padding:2px 8px;white-space:nowrap;font-family:Inter,sans-serif;font-size:11px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,0.3);">
-           ${deviceChanged ? '📱⚠️ ' : ''}${this.escapeHtml(name)} • ${statusText}
-         </div>`
-      : (deviceChanged ? `<div style="position:absolute;top:-5px;right:-5px;font-size:12px;">⚠️</div>` : '');
+    const labelHtml = deviceChanged ? '<div style="position:absolute;top:-5px;right:-5px;font-size:12px;">⚠️</div>' : '';
 
     return L.divIcon({
       className: 'emp-location-pin-marker',
@@ -838,6 +813,7 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
         const selected = this.selectedEmployeeId() !== 'ALL';
         const drawn = drawRoute(this.layerGroup, selected ? { ...rt, route_color: '#2563eb' } : rt, bounds);
         if (!drawn) continue;
+        if (selected) this.layerGroup.removeLayer(drawn.marker);
         const rad = Math.max(20, Number(rt.radius_m) || 250);
         drawn.shape.bindPopup(`
           <strong>${this.escapeHtml(rt.route_name)}</strong><br/>
@@ -879,7 +855,6 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
     }
 
     // Group nearby pins (< ~35m apart) so multiple workers at the exact same site fan out cleanly!
-    const isSingleViewAll = this.selectedEmployeeId() !== 'ALL';
     const clusters: any[][] = [];
     for (const item of pinQueue) {
       let placed = false;
@@ -946,13 +921,12 @@ export class LiveRouteMapModalComponent implements AfterViewInit, OnChanges, OnD
         </div>`;
 
         const marker = L.marker([plotLat, plotLng], {
+          pane: 'liveEmployee',
           icon: this.createEmployeeBadgeIcon(
             s.employee_name || 'Employee',
             zoneState,
-            Number(s.last_distance_m || 0),
             Boolean(s.device_changed),
-            supColor.main,
-            isSingleViewAll
+            supColor.main
           ),
           zIndexOffset: isOutside ? 1000 + idx : (isChecking ? 900 + idx : 500 + idx)
         })

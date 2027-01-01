@@ -1,32 +1,16 @@
-import { Component, Input, OnChanges, OnDestroy, SimpleChanges, inject, signal } from '@angular/core';
+import { Component, Input, NgZone, OnChanges, OnDestroy, SimpleChanges, inject, output, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import * as L from 'leaflet';
 import { WorkAreaTrackingService } from '../../services/work-area-tracking.service';
 
-type State = 'inside' | 'outside' | 'uncertain';
-interface Fix {
-  latitude: number;
-  longitude: number;
-  accuracy: number | null;
-  recorded_at: string;
-  state?: State;
-  is_outside: boolean;
-  reason?: string;
-  is_delayed_sync?: boolean;
-  address?: string;
-}
-interface Point extends Fix {
-  state: State;
-  until: string;
-  gap: string;
-  gap_seconds: number;
-  stop_seconds?: number;
-  incident?: string;
-}
+import { WalkingMarker } from './walking-marker';
+import { coords, legAt, makeLegs, positionAt, type State, type Point, type Fix, type Leg } from './route-replay';
+
 interface History {
   trail: Point[];
   raw_trail: Fix[];
   total_walked_m: number;
+  tracked_seconds: number;
   confirmed_outside_seconds: number;
   gap_count: number;
   stop_count: number;
@@ -34,7 +18,6 @@ interface History {
 const colors = { inside: '#059669', outside: '#dc2626', uncertain: '#ea8508' };
 const labels = { inside: 'Inside route', outside: 'Confirmed outside', uncertain: 'Unconfirmed' };
 const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', second: '2-digit' });
-const coords = (p: Fix): L.LatLngTuple => [p.latitude, p.longitude];
 
 @Component({
   standalone: true,
@@ -44,116 +27,164 @@ const coords = (p: Fix): L.LatLngTuple => [p.latitude, p.longitude];
       <p role="alert">{{ error() }} <button type="button" (click)="load()">Retry</button></p>
     }
     @if (history(); as h) {
-      <div class="heading"><strong>Movement history · IST</strong>
-        @if (h.trail.length) { <button type="button" (click)="fit()">Fit path</button> }
-      </div>
       @if (h.trail.length) {
+        <div class="heading">
+          <strong>{{ replay() ? 'Replay' : 'Route history' }}</strong>
+          @if (replay()) { <b class="clock">{{ time(cursor()) }}</b> }
+          <button class="link" type="button" (click)="fit()">Fit path</button>
+        </div>
+        @if (replay()) {
+          <div class="readout" [style.border-color]="statusColor()">{{ status() }}</div>
+        }
+        <div class="scrub">
+          <input type="range" aria-label="Recorded time" [attr.aria-valuetext]="time(cursor())"
+                 [min]="start" [max]="end" step="1" [disabled]="!legs.length"
+                 [value]="cursor()" (input)="seek(+$any($event.target).value)"
+                 (keydown)="stepByKey($event)" />
+          <div class="times">
+            <button type="button" (click)="seek(start)">Start {{ time(start) }}</button>
+            <button type="button" (click)="seek(end)">{{ session ? 'Latest' : 'End' }} {{ time(end) }}</button>
+          </div>
+        </div>
+        <div class="controls">
+          <button type="button" (click)="goLive()" [class.active]="session && !replay()">{{ session ? 'Live' : 'Overview' }}</button>
+          <button class="play" type="button" [disabled]="!legs.length" (click)="toggle()">
+            {{ playing() ? 'Ⅱ Pause' : replay() && cursor() < end ? '▶ Resume' : '▶ Replay' }}
+          </button>
+          <select aria-label="Replay speed" (change)="speed = +$any($event.target).value">
+            @for (rate of [1,2,5,10]; track rate) { <option [value]="rate" [selected]="rate === speed">{{ rate }}×</option> }
+          </select>
+        </div>
         <div class="metrics">
           <span><b>{{ distance(h.total_walked_m) }}</b>Est. walked</span>
-          <span><b>{{ duration(h.confirmed_outside_seconds) }}</b>Outside*</span>
-          <span><b>{{ h.stop_count }} / {{ h.gap_count }}</b>Stops / gaps</span>
+          <span><b>{{ duration(h.tracked_seconds) }}</b>Tracked</span>
+          <span><b>{{ duration(h.confirmed_outside_seconds) }}</b>Outside</span>
         </div>
         <div class="key">
           <span><i style="background:#2563eb"></i>Assigned</span>
           <span><i style="background:#059669"></i>Inside</span>
-          <span><i style="background:#dc2626"></i>Confirmed outside</span>
+          <span><i style="background:#dc2626"></i>Outside</span>
           <span><i style="background:#ea8508"></i>Uncertain</span>
-          <span><i style="background:#64748b"></i>Gap</span>
         </div>
-        <small>*Only reliable intervals in confirmed exits. Stops are estimates of 2 min or more. Replay skips gaps and stationary time.</small>
-        @if (h.raw_trail[h.raw_trail.length-1]?.recorded_at !== h.trail[h.trail.length-1].until) {
-          <p>Some later GPS readings were excluded. See Raw GPS for details.</p>
-        }
-        <div class="controls">
-          <button class="play" type="button" [disabled]="h.trail.length < 2" (click)="toggle()">
-            {{ playing() ? 'Ⅱ Pause' : index() >= 0 && index() < h.trail.length - 1 ? '▶ Resume' : '▶ Replay' }}
-          </button>
-          <select aria-label="Replay speed" (change)="changeSpeed(+$any($event.target).value)">
-            @for (rate of [1,2,5,10]; track rate) { <option [value]="rate" [selected]="rate === speed">{{ rate }}×</option> }
-          </select>
-          <button type="button" (click)="reset()">{{ session && index() >= 0 ? 'Go live' : 'Reset' }}</button>
-        </div>
-        <input type="range" aria-label="Replay position" min="0" [max]="h.trail.length-1"
-               [value]="index() < 0 ? 0 : index()" (input)="seek(+$any($event.target).value)" />
-        <div class="heading">
-          <button type="button" (click)="seek(0)">Start {{ time(h.trail[0].recorded_at) }}</button>
-          <button type="button" (click)="seek(h.trail.length-1)">{{ session ? 'Latest' : 'End' }} {{ time(h.trail[h.trail.length-1].until) }}</button>
-        </div>
-        @if (h.trail[index()]; as point) {
-          <p>Replay · {{ time(point.recorded_at) }} · {{ title(point) }} · {{ accuracy(point) }}</p>
+        @if (!replay() && h.raw_trail[h.raw_trail.length-1]?.recorded_at !== h.trail[h.trail.length-1].until) {
+          <small>Path ends at the last reliable reading.</small>
         }
       } @else {
-        <p>{{ h.raw_trail.length ? 'No reliable walking path yet. Inspect the GPS readings below.' : 'No GPS readings recorded for this shift.' }}</p>
+        <p>{{ h.raw_trail.length ? 'Waiting for reliable GPS. Open Details to see the readings.' : 'No GPS readings recorded for this shift.' }}</p>
       }
-      @if (h.raw_trail.length) {
-        <div class="tabs">
-          <button type="button" [class.active]="view === 'timeline'" (click)="switchView('timeline')">Timeline</button>
-          <button type="button" [class.active]="view === 'events'" (click)="switchView('events')">Stops &amp; gaps</button>
-          <button type="button" [class.active]="view === 'raw'" (click)="switchView('raw')">Raw GPS ({{ h.raw_trail.length }})</button>
-        </div>
-        @if (view === 'events' && !count) { <small>No stops or gaps between recorded positions.</small> }
-        @if (view === 'raw') { <small>Original readings, newest first. Outside readings alone do not confirm an exit. Tap a reading to locate it.</small> }
-        <div class="list">
-          @for (pt of pageRows; track $index) {
-            <button type="button" class="entry" [style.border-left-color]="color(pt)" (click)="focus(pt)">
-              <b>{{ title(pt) }}</b><span>{{ time(pt.recorded_at) }}</span>
-              <small>{{ location(pt) }} · {{ accuracy(pt) }}{{ pt.is_delayed_sync ? ' · Synced later' : '' }}</small>
-            </button>
-          }
-        </div>
-        @if (page || (page + 1)*20 < count) {
-          <div class="heading">
-            <button type="button" [disabled]="!page" (click)="paginate(page-1)">Newer</button>
-            <span>Page {{ page+1 }}</span>
-            <button type="button" [disabled]="(page+1)*20 >= count" (click)="paginate(page+1)">Older</button>
+    } @else if (!error()) { <p>Loading route history…</p> }
+
+    <button type="button" class="details" [attr.aria-expanded]="details()" (click)="details.set(!details())">
+      <strong>Details</strong>
+      @if (history(); as h) { <span>{{ h.stop_count }} stops · {{ h.gap_count }} gaps</span> }
+      <b>{{ details() ? '−' : '+' }}</b>
+    </button>
+    <section [hidden]="!details()">
+      <ng-content></ng-content>
+      @if (history(); as h) {
+        @if (h.raw_trail.length) {
+          <small>Times in IST. Red shows confirmed exits. Orange marks uncertain movement. Grey dots mark gaps. Stops of 2 minutes or more are estimated. Replay shortens waiting time and skips gaps.</small>
+          <div class="tabs">
+            <button type="button" [class.active]="view === 'events'" (click)="switchView('events')">Stops &amp; gaps</button>
+            <button type="button" [class.active]="view === 'timeline'" (click)="switchView('timeline')">Timeline</button>
+            <button type="button" [class.active]="view === 'raw'" (click)="switchView('raw')">Raw GPS</button>
           </div>
+          @if (view === 'events' && !count) { <small>No stops or gaps between recorded positions.</small> }
+          @if (view === 'raw') { <small>Original readings, newest first. Tap a reading to locate it.</small> }
+          <div class="list">
+            @for (pt of pageRows; track $index) {
+              <button type="button" class="entry" [style.border-left-color]="color(pt)" (click)="focus(pt)">
+                <b>{{ title(pt) }}</b><span>{{ time(pt.recorded_at) }}</span>
+                <small>{{ location(pt) }} · {{ accuracy(pt) }}{{ pt.is_delayed_sync ? ' · Synced later' : '' }}</small>
+              </button>
+            }
+          </div>
+          @if (page || (page + 1)*20 < count) {
+            <div class="heading">
+              <button type="button" [disabled]="!page" (click)="paginate(page-1)">Newer</button>
+              <span>Page {{ page+1 }}</span>
+              <button type="button" [disabled]="(page+1)*20 >= count" (click)="paginate(page+1)">Older</button>
+            </div>
+          }
         }
       }
-    } @else if (!error()) { <p>Loading movement history…</p> }
+    </section>
   `,
   styles: [`
-    :host{display:block;font-size:12px;line-height:1.45;color:#17324b;border-top:1px solid #dbe4ef;padding:10px 0}
-    .heading,.controls,.key,.tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0}
-    .heading{justify-content:space-between}
+    :host{display:block;font-size:12px;line-height:1.45;color:#17324b;font-variant-numeric:tabular-nums}
+    .heading,.times,.controls,.key,.tabs,.details{display:flex;align-items:center;gap:6px}
+    .heading,.times{justify-content:space-between}
     strong{font-size:14px}
-    .key{gap:4px 10px;font-size:11px}
-    i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:4px}
-    .metrics{display:grid;grid-template-columns:repeat(3,1fr);background:#f1f5f9;border-radius:10px;padding:8px;gap:5px;font-size:11px;color:#475569}
+    .clock{color:#0369a1}
+    .key{justify-content:space-between;flex-wrap:wrap;margin:9px 0;font-size:11px}
+    i{display:inline-block;width:12px;height:4px;vertical-align:middle;border-radius:3px;margin-right:4px}
+    .metrics{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;background:#f1f5f9;border-radius:10px;padding:8px 0;font-size:11px;color:#475569}
     .metrics b{display:block;color:#0f253c;font-size:14px}
+    .metrics span+span{border-left:1px solid #d6e1e9}
     button,select{border:1px solid #ccd8e4;border-radius:8px;padding:7px;background:white;color:#164669;font:inherit;font-weight:600;cursor:pointer}
-    .controls button,.tabs button{flex:1}
-    .play,.active{background:#075985;color:white;border-color:#075985}
+    .controls{margin:8px 0 12px}
+    .controls button,.controls select{min-height:40px;font-size:13px}
+    .controls button{flex:1}
+    .controls .play{flex:1.6;background:#006b5a;color:white;border-color:#006b5a}
+    .link,.times button{border:none;color:#0369a1;padding:3px 0}
+    .times button{font-size:11px;color:#475569}
+    .tabs{margin:8px 0}
+    .tabs button{flex:1;padding:7px 3px}
+    .active{background:#e7f5f4;border-color:#70b9ad;color:#016657}
+    .details{width:100%;border:none;border-top:1px solid #e2e8f0;border-radius:0;padding:9px 0 0}
+    .details span{color:#526379;font-size:11px}
+    .details b{margin-left:auto;font-size:18px}
+    section{padding-top:10px}
     button:disabled{opacity:.5;cursor:default}
     button:hover:not(:disabled){border-color:#0284c7}
-    input{width:100%;accent-color:#0369a1;margin:4px 0}
+    .scrub input{display:block;width:100%;height:24px;accent-color:#007966;margin:4px 0 0;cursor:pointer}
     small{display:block;font-size:11px;color:#526379}
-    p{margin:6px 0;padding:6px;background:#f1f5f9;border-radius:6px}
+    p,.readout{margin:6px 0;padding:6px;background:#f1f5f9;border-radius:6px}
+    .readout{border-left:4px solid;font-weight:600}
     .list{max-height:168px;overflow:auto;overscroll-behavior:contain}
     .entry{display:grid;grid-template-columns:1fr auto;gap:2px 6px;width:100%;text-align:left;margin-top:4px;border-left:4px solid}
     .entry small{grid-column:1/-1}
     .entry span{font-size:11px}
+    @media(max-width:768px){
+      .metrics{padding:4px 0}
+      .controls{margin:4px 0 8px}
+      .key{margin:6px 0}
+    }
   `]
 })
 export class MovementHistoryComponent implements OnChanges, OnDestroy {
   @Input() map!: L.Map;
-  @Input() session?: {employee_id: string; shift_date: string; id: string};
+  @Input() session?: {employee_id: string; shift_date: string; id: string; last_lat?: number; last_lng?: number};
+  readonly showPath = output<void>();
   @Input() data?: History;
   @Input() visible = true;
   private api = inject(WorkAreaTrackingService);
   readonly history = signal<History | null>(null);
   readonly error = signal('');
-  readonly index = signal(-1);
+  readonly details = signal(false);
+  readonly replay = signal(false);
+  readonly cursor = signal(0);
+  readonly status = signal('');
+  readonly statusColor = signal('');
+  private readonly zone = inject(NgZone);
   readonly playing = signal(false);
   private request?: Subscription;
   private layer = L.layerGroup();
-  private marker?: L.Marker;
-  private timer?: ReturnType<typeof setTimeout>;
-  private remaining = 0;
-  private startedAt = 0;
+  private walker?: WalkingMarker;
+  private frame = 0;
+  private lastFrame = 0;
+  private lastClockUpdate = 0;
+  private readonly zoomChanged = () => this.draw();
+  private nextPan = 0;
+  private position = 0;
+  private lastLeg?: Leg;
+  legs: Leg[] = [];
+  start = 0;
+  end = 0;
   private key = '';
   private pending?: History;
-  speed = 5;
-  view: 'raw' | 'timeline' | 'events' = 'timeline';
+  speed = 10;
+  view: 'raw' | 'timeline' | 'events' = 'events';
   page = 0;
   count = 0;
   pageRows: (Point | Fix)[] = [];
@@ -161,6 +192,8 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
   ngOnChanges(changes: SimpleChanges): void {
     if (!this.map) return;
     if (changes['map']) {
+      changes['map'].previousValue?.off('zoomend',this.zoomChanged);
+      this.map.on('zoomend',this.zoomChanged);
       this.layer.remove();
       this.layer.addTo(this.map);
     }
@@ -182,13 +215,14 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
       this.key = s.id;
       this.history.set(null);
       this.layer.clearLayers();
-      this.view = 'timeline';
+      this.details.set(false);
+      this.view = 'events';
       this.page = 0;
     } else if (this.request && !this.request.closed) return;
     this.error.set('');
     this.request = this.api.getHistoryTrail(s.employee_id, s.shift_date, true).subscribe({
       next: result => {
-        if (this.index() >= 0) this.pending = result.data;
+        if (this.replay()) this.pending = result.data;
         else this.apply(result.data);
       },
       error: () => this.error.set('Could not refresh GPS history.')
@@ -197,6 +231,10 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
 
   private apply(data: History): void {
     const first = !this.history()?.trail.length;
+    this.legs = makeLegs(data.trail);
+    this.start = data.trail.length ? Date.parse(data.trail[0].recorded_at) : 0;
+    this.end = data.trail.length ? Date.parse(data.trail[data.trail.length-1].until) : 0;
+    this.cursor.set(this.start);
     this.history.set(data);
     this.paginate(this.page);
     this.draw();
@@ -205,12 +243,14 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
 
   ngOnDestroy(): void {
     this.request?.unsubscribe();
+    this.map?.off('zoomend',this.zoomChanged);
     this.pause();
-    this.marker?.remove();
+    this.livePin(true);
+    this.walker?.remove();
     this.layer.remove();
   }
 
-  time(value: string): string { return clock.format(new Date(value)); }
+  time(value: string | number): string { return clock.format(new Date(value)); }
   distance(m: number): string { return m >= 1000 ? (m/1000).toFixed(2)+' km' : m+' m'; }
   duration(sec: number): string {
     return sec >= 3600 ? Math.floor(sec/3600)+'h '+Math.floor(sec%3600/60)+'m' :
@@ -267,145 +307,241 @@ export class MovementHistoryComponent implements OnChanges, OnDestroy {
     if (!this.visible || !pts?.length) return;
     if (!this.map.getPane('movement')) this.map.createPane('movement').style.zIndex = '440';
     const paths: Record<State, L.LatLngTuple[][]> = { inside: [], outside: [], uncertain: [] };
+    const runs: L.LatLngTuple[][] = [];
     let previousState: State | undefined;
-    let arrows = 0;
-    const stride = Math.max(1, Math.ceil(pts.length / 12));
-    for (let i=0; i<pts.length; i++) {
-      const p = pts[i], prev = pts[i-1];
-      if (prev && !p.gap) {
-        const state = p.state === prev.state && p.incident === prev.incident ? p.state : 'uncertain';
-        const lines = paths[state];
-        if (previousState !== state) lines.push([coords(prev)]);
-        lines[lines.length-1].push(coords(p));
-        previousState = state;
-        const length = this.map.distance(coords(prev),coords(p));
-        if (length > 8 && i >= arrows) {
-          const angle = Math.atan2(prev.latitude-p.latitude, (p.longitude-prev.longitude)*Math.cos(p.latitude*Math.PI/180))*180/Math.PI;
-          L.marker([(prev.latitude+p.latitude)/2,(prev.longitude+p.longitude)/2], {
-            interactive: false, keyboard: false, zIndexOffset: -600,
-            icon: L.divIcon({className:'trail-arrow',iconSize:[16,16],
-              html:'<div style="font:bold 19px/16px Arial;color:white;text-shadow:0 1px 3px #111,0 0 2px #111;transform:rotate('+angle+'deg)">➤</div>'})
-          }).addTo(this.layer);
-          arrows = i + stride;
-        }
-      } else previousState = undefined;
-    }
-    for (const state of ['inside','outside','uncertain'] as const) {
-      const lines = paths[state];
-      if (!lines.length) continue;
-      L.polyline(lines,{pane:'movement',color:'#fff',opacity:.85,weight:6,interactive:false}).addTo(this.layer);
-      L.polyline(lines,{pane:'movement',color:colors[state],weight:3.5,opacity:1,interactive:false,
-        dashArray:state==='inside' ? undefined : state==='outside' ? '9 5' : '3 5'}).addTo(this.layer);
-    }
-    const first = pts[0], last = pts[pts.length-1];
-    // Keep only one incidental marker per small area. The timeline retains every event.
-    const occupied = new Set<string>();
-    const together = this.map.distance(coords(first),coords(last)) < 12;
-    for (let i=0; i<pts.length; i++) {
-      const p = pts[i];
-      const endpoint = i === 0 || i === pts.length-1;
-      if (!endpoint && !p.gap && !p.stop_seconds && !pts[i+1]?.gap && p.state===pts[i-1].state) continue;
-      const cell = Math.round(p.latitude*6000)+','+Math.round(p.longitude*6000);
-      if (!endpoint && !p.stop_seconds && occupied.has(cell)) continue;
-      occupied.add(cell);
-      const color = p.gap || pts[i+1]?.gap ? '#64748b' : colors[p.state];
-      const dot = L.circleMarker(coords(p),{pane:'movement',color:'white',weight:2,radius:endpoint || p.stop_seconds ? 6 : 4,
-        fillColor:color,fillOpacity:1}).addTo(this.layer).bindPopup(this.popup(p));
-      let label = p.stop_seconds ? 'Ⅱ '+this.duration(p.stop_seconds) : '';
-      if (endpoint && (!together || i === 0)) {
-        const end = this.session ? 'Latest' : 'End';
-        label = (together ? 'Start / '+end : i===0 ? 'Start' : end)+(label ? ' · '+label : '');
+    for (const leg of this.legs) {
+      if (leg.kind === 'gap') {
+        previousState = undefined;
+        continue;
       }
-      if (label) dot.bindTooltip(label,{permanent:true,direction:'bottom',offset:[0,8]});
+      if (leg.kind === 'stop') continue;
+      if (!previousState) runs.push([coords(leg.from)]);
+      runs[runs.length-1].push(coords(leg.to));
+      const lines = paths[leg.state];
+      if (previousState !== leg.state) lines.push([coords(leg.from)]);
+      lines[lines.length-1].push(coords(leg.to));
+      previousState = leg.state;
     }
+    // A single casing per continuous run prevents white seams at colour changes.
+    const stroke = {pane:'movement', interactive:false, opacity:1, smoothFactor:0};
+    if (runs.length) L.polyline(runs,{...stroke,color:'#fff',weight:7}).addTo(this.layer);
+    for (const state of ['inside','outside','uncertain'] as const) {
+      if (paths[state].length) {
+        L.polyline(paths[state],{...stroke,color:colors[state],weight:4.5}).addTo(this.layer);
+      }
+    }
+    // Add a few direction chevrons on long stretches. Never connect separate runs.
+    const first = pts[0], last = pts[pts.length-1];
+    const firstPx = this.map.project(coords(first)), lastPx = this.map.project(coords(last));
+    const decorations = [firstPx,lastPx];
+    const stride = Math.max(1, Math.ceil(this.legs.length / 6));
+    let nextArrow = 0;
+    this.legs.forEach((leg,i) => {
+      if (leg.heading === null || i < nextArrow || this.map.distance(coords(leg.from),coords(leg.to)) < 14) return;
+      const center = positionAt(leg,(leg.start + leg.end)/2)!;
+      const projected = this.map.project(center);
+      if (decorations.some(other => other.distanceTo(projected)<40)) return;
+      decorations.push(projected);
+      L.marker(center, {
+        keyboard:false,interactive:false,zIndexOffset:-600,
+        icon:L.divIcon({className:'trail-arrow',iconSize:[14,14],
+          html:'<svg width="14" height="14" style="transform:rotate('+leg.heading+'deg);filter:drop-shadow(0 1px 1px #123)"><path d="M2 10L7 5L12 10" fill="none" stroke="white" stroke-width="3"/></svg>'})
+      }).addTo(this.layer);
+      nextArrow = i+stride;
+    });
+
+    // Stops only open on tap. Nearby ones share a dot, with all times available in Details.
+    const cells = new Set<string>();
+    for (const p of pts) {
+      if ((!p.stop_seconds && !p.gap) || p === first || p === last) continue;
+      const px = this.map.project(coords(p));
+      const key = Math.round(px.x/26)+','+Math.round(px.y/26);
+      if (cells.has(key)) continue;
+      cells.add(key);
+      L.circleMarker(coords(p),{pane:'movement',radius:p.stop_seconds ? 5 : 3,color:'#fff',weight:1.5,
+        fillColor:p.stop_seconds ? '#334155' : '#94a3b8',fillOpacity:1})
+        .addTo(this.layer).bindPopup(this.popup(p),{minWidth:180});
+    }
+    const same = firstPx.distanceTo(lastPx) < 60;
+    this.endpoint(first, same ? (this.session ? 'Start / latest' : 'Start / end') : 'Start', '#00815e');
+    if (last !== first && (!this.session || this.replay() || this.needsEndpoint(last))) {
+      this.endpoint(last,same ? '' : this.session ? 'Last fix' : 'End','#142e49');
+    }
+  }
+
+  private needsEndpoint(p: Point): boolean {
+    const s = this.session;
+    if (s?.last_lat == null || s.last_lng == null) return true;
+    return this.map.distance(coords(p), [Number(s.last_lat),Number(s.last_lng)]) > 25;
+  }
+
+  private endpoint(p: Point, label: string, color: string): void {
+    const marker = L.circleMarker(coords(p),{pane:'movement',radius:7,color:'#fff',weight:2.5,fillColor:color,fillOpacity:1});
+    marker.addTo(this.layer).bindPopup(this.popup(p),{minWidth:180});
+    if (label && !this.replay()) marker.bindTooltip(label,{permanent:true,direction:'bottom',offset:[0,8]});
+  }
+
+  private padding(): L.Point {
+    const size = this.map.getSize();
+    return !this.session ? L.point(0,0) : size.x > 768 ? L.point(364,0) : L.point(0,Math.round(size.y*.48));
   }
 
   fit(): void {
     const trail = this.history()?.trail;
     if (!trail?.length) return;
-    const size = this.map.getSize();
-    const right = this.session && size.x > 768 ? 367 : 35;
-    const bottom = this.session && size.x <= 768 ? Math.floor(size.y*.48)+46 : 52;
+    const pad = this.padding();
     this.map.fitBounds(L.latLngBounds(trail.map(coords)),{
-      paddingTopLeft:[40,42], paddingBottomRight:[right,bottom], maxZoom:18, animate:false
+      paddingTopLeft:[38,68],paddingBottomRight:[pad.x+35,pad.y+42],maxZoom:18,animate:false
     });
   }
 
   focus(p: Point | Fix): void {
     if (!this.valid(p)) return;
     this.pause();
-    this.map.setView(coords(p), Math.max(17,this.map.getZoom()), {animate:false});
-    const phone = this.session && this.map.getSize().x <= 768;
-    if (phone) this.map.panBy([0,Math.round(this.map.getSize().y*.21)],{animate:false});
-    L.popup().setLatLng(coords(p)).setContent(this.popup(p)).openOn(this.map);
+    this.map.setView(coords(p),Math.max(17,this.map.getZoom()),{animate:false});
+    const pad = this.padding();
+    this.map.panBy(pad.divideBy(2),{animate:false});
+    L.popup({minWidth:180,autoPanPaddingBottomRight:pad.add([12,12])})
+      .setLatLng(coords(p)).setContent(this.popup(p)).openOn(this.map);
   }
 
   private pause(): void {
-    clearTimeout(this.timer);
-    if (this.playing()) this.remaining = Math.max(0, this.remaining - (performance.now()-this.startedAt)*this.speed);
+    cancelAnimationFrame(this.frame);
     this.playing.set(false);
+    this.lastFrame = 0;
   }
+
+  private livePin(visible: boolean): void {
+    const pane = this.map?.getPane('liveEmployee');
+    if (pane) pane.style.visibility = visible ? '' : 'hidden';
+  }
+
   reset(): void {
     this.pause();
-    this.marker?.remove();
-    this.marker = undefined;
-    this.index.set(-1);
-    this.remaining = 0;
+    this.walker?.remove();
+    this.walker = undefined;
+    this.livePin(true);
+    this.replay.set(false);
+    this.cursor.set(this.start);
     this.map.closePopup();
     if (this.pending) {
       this.apply(this.pending);
       this.pending = undefined;
-    }
+    } else this.draw();
   }
-  seek(i: number): void {
-    this.pause();
-    this.display(i);
+
+  goLive(): void {
+    this.reset();
+    this.details.set(false);
+    const s = this.session;
+    if (s?.last_lat != null && s.last_lng != null) {
+      this.follow([Number(s.last_lat),Number(s.last_lng)],true);
+    } else this.fit();
   }
-  private display(i: number): void {
-    const p = this.history()?.trail[i];
-    if (!p) return;
-    this.remaining = 0;
-    this.index.set(i);
-    if (!this.marker) {
-      this.marker = L.marker(coords(p), {zIndexOffset:3000, interactive:false, keyboard:false,
-        icon:L.divIcon({ className:'replay-position', iconSize:[24,24],
-          html:'<div style="width:18px;height:18px;border-radius:50%;background:#0f172a;border:3px solid white;box-shadow:0 0 0 5px #0ea5e990"></div>' })
-      }).addTo(this.map);
-    }
-    this.marker.setLatLng(coords(p));
-    const size = this.map.getSize();
-    const px = this.map.latLngToContainerPoint(coords(p));
-    const width = this.session && size.x>768 ? size.x-360 : size.x;
-    const height = this.session && size.x<=768 ? size.y*.45 : size.y;
-    if (px.x < 24 || px.x > width-24 || px.y < 24 || px.y > height-40) {
-      this.map.panBy([px.x-width/2,px.y-height/2],{animate:false});
-    }
-  }
-  changeSpeed(rate: number): void {
-    const resume = this.playing();
-    this.pause();
-    this.speed = rate;
-    if (resume) { this.playing.set(true); this.schedule(); }
-  }
-  toggle(): void {
-    if (this.playing()) { this.pause(); return; }
-    const pts = this.history()?.trail;
-    if (!pts?.length) return;
+
+  private beginReplay(): void {
     this.map.closePopup();
-    if (this.index() < 0 || this.index() >= pts.length-1) this.display(0);
+    this.details.set(false);
+    this.nextPan = 0;
+    if (!this.visible) this.showPath.emit();
+    if (!this.replay()) {
+      this.replay.set(true);
+      this.livePin(false);
+      this.draw();
+    }
+  }
+
+  stepByKey(event: KeyboardEvent): void {
+    if (!['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    this.seek(this.cursor() + (['ArrowRight','ArrowUp'].includes(event.key) ? 30000 : -30000));
+  }
+
+  seek(time: number): void {
+    this.pause();
+    if (!this.legs.length) {
+      const first = this.history()?.trail[0];
+      if (first) this.focus(first);
+      return;
+    }
+    this.beginReplay();
+    this.position = Math.max(this.start,Math.min(this.end,time));
+    this.display(0,true);
+  }
+
+  private follow(point: L.LatLngTuple, force = false): void {
+    const size = this.map.getSize().subtract(this.padding());
+    const delta = this.map.latLngToContainerPoint(point).subtract(size.divideBy(2));
+    if (force || Math.abs(delta.x)>size.x*.28 || Math.abs(delta.y)>size.y*.22) {
+      this.map.panBy(delta.round(), {animate:!force,duration:0.38});
+      this.nextPan = performance.now()+450;
+    }
+  }
+
+  private display(elapsed: number, force=false): void {
+    const leg = this.legs[legAt(this.legs,this.position)];
+    const point = positionAt(leg,this.position);
+    const done = this.position >= this.end;
+    if (point) {
+      if (!this.walker) {
+        this.walker = new WalkingMarker(this.map,point);
+        force = true;
+      }
+      this.walker.update(point,done ? null : leg.heading,elapsed);
+      if (force || performance.now() >= this.nextPan) this.follow(point,force);
+    } else {
+      this.walker?.remove();
+      this.walker = undefined;
+    }
+    // Update Angular's clock and scrubber less often than the animation.
+    const now = performance.now();
+    if (force || done || !elapsed || now-this.lastClockUpdate >= 150 || leg !== this.lastLeg) {
+      this.lastClockUpdate = now;
+      this.lastLeg = leg;
+      this.zone.run(() => {
+        this.cursor.set(Math.floor(this.position));
+        this.statusColor.set(leg.kind === 'gap' ? '#64748b' : colors[leg.state]);
+        this.status.set(done ? 'Replay complete' :
+          leg.kind === 'gap' ? leg.to.gap+' · '+this.duration(leg.to.gap_seconds)+' skipped' :
+          leg.kind === 'stop' ? (leg.stopSeconds ? 'Stopped · '+this.duration(leg.stopSeconds) : 'Stationary') :
+          labels[leg.state]);
+        if (done) this.pause();
+      });
+    }
+  }
+
+  toggle(): void {
+    if (this.playing()) {
+      this.pause();
+      this.display(0);
+      return;
+    }
+    if (!this.legs.length) return;
+    const restart = !this.replay() || this.position >= this.end;
+    this.beginReplay();
+    if (restart) {
+      this.position = this.start;
+      if (this.map.getZoom() < 17) this.map.setZoom(17,{animate:false});
+    }
     this.playing.set(true);
-    this.schedule();
+    this.display(0,restart);
+    this.zone.runOutsideAngular(() => this.frame = requestAnimationFrame(this.tick));
   }
-  private schedule(): void {
-    clearTimeout(this.timer);
-    const pts = this.history()?.trail, i = this.index();
-    if (!pts || !pts[i+1]) { this.pause(); return; }
-    // Replay recorded movement intervals. Skip unavailable time and stationary waits.
-    if (!this.remaining) this.remaining = Date.parse(pts[i+1].recorded_at) - Date.parse(pts[i].until);
-    this.startedAt = performance.now();
-    this.timer = setTimeout(() => {
-      this.display(i+1);
-      this.schedule();
-    }, pts[i+1].gap ? 700 : Math.max(150,this.remaining/this.speed));
-  }
+
+  private readonly tick = (now: number): void => {
+    if (!this.playing()) return;
+    const ms = this.lastFrame ? Math.max(0,Math.min(100,now-this.lastFrame)) : 0;
+    if (this.lastFrame && ms < 30) {
+      this.frame = requestAnimationFrame(this.tick);
+      return;
+    }
+    this.lastFrame = now;
+    const leg = this.legs[legAt(this.legs,this.position)];
+    // Preserve real walking time at the chosen rate, briefly holding stops and marking gaps.
+    const cap = leg.kind === 'gap' ? 1100 : leg.kind === 'stop' ? (leg.stopSeconds ? 2000 : 450) : Infinity;
+    const rate = Math.max(this.speed,(leg.end-leg.start)/cap);
+    this.position = Math.min(leg.end,this.position+ms*rate);
+    this.display(ms);
+    if (this.playing()) this.frame = requestAnimationFrame(this.tick);
+  };
 }
