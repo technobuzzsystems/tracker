@@ -999,46 +999,47 @@ import * as L from 'leaflet';
       }
       <!-- FULL MOVEMENT HISTORY MAP MODAL (WORKS AFTER PUNCH-OUT & FOR ANY PAST DATE!) -->
       @if (historyData(); as hd) {
-        <div style="position:fixed;inset:0;background:rgba(15,23,42,0.82);z-index:2100;display:flex;align-items:center;justify-content:center;padding:16px;">
-          <div style="background:#fff;border-radius:16px;max-width:980px;width:100%;max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.45);">
-            <div style="padding:14px 20px;background:#0f172a;color:#fff;display:flex;justify-content:space-between;align-items:center;border-radius:16px 16px 0 0;">
+        <div class="history-backdrop">
+          <section class="history-window" role="dialog" aria-modal="true" aria-label="Route history">
+            <div class="history-heading">
               <div>
-                <h3 style="margin:0;color:#fff;">🗺 Full Movement History — {{ hd.employee?.employee_name }} ({{ hd.employee?.employee_code }})</h3>
-                <small style="color:#cbd5e1;">{{ hd.date }} · {{ hd.raw_points_count }} GPS readings · Times in IST</small>
+                <strong>{{ hd.employee?.employee_name }} · {{ hd.employee?.employee_code }}</strong>
+                <small>{{ hd.date }} · Times in IST</small>
               </div>
-              <button type="button" (click)="closeHistoryTrail()" style="border:none;background:rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:800;">✕ Close</button>
+              <button type="button" (click)="closeHistoryTrail()">✕ Close</button>
             </div>
-            <div style="padding:14px 18px;display:grid;grid-template-columns:1fr 1fr;gap:12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
-              <div style="display:flex;gap:10px;align-items:center;">
-                @if (hd.attendance?.check_in_photo) {
-                  <img [src]="hd.attendance.check_in_photo" (click)="previewPhoto.set(hd.attendance.check_in_photo)" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:2px solid #16a34a;cursor:pointer;" />
-                }
-                <div style="font-size:0.8rem;">
-                  <strong style="color:#15803d;">🟢 Punch In: {{ hd.attendance?.check_in || '—' }}</strong>
-                  @if (hd.attendance?.check_in_lat) {
-                    <a [href]="'https://www.google.com/maps?q=' + hd.attendance.check_in_lat + ',' + hd.attendance.check_in_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;">📍 {{ hd.attendance.check_in_address || 'Open Map' }} ↗</a>
-                  }
-                </div>
-              </div>
-              <div style="display:flex;gap:10px;align-items:center;">
-                @if (hd.attendance?.check_out_photo) {
-                  <img [src]="hd.attendance.check_out_photo" (click)="previewPhoto.set(hd.attendance.check_out_photo)" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:2px solid #dc2626;cursor:pointer;" />
-                }
-                <div style="font-size:0.8rem;">
-                  <strong style="color:#b91c1c;">🔴 Punch Out: {{ hd.attendance?.check_out || 'Still Active / Not Out' }}</strong>
-                  @if (hd.attendance?.check_out_lat) {
-                    <a [href]="'https://www.google.com/maps?q=' + hd.attendance.check_out_lat + ',' + hd.attendance.check_out_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;">📍 {{ hd.attendance.check_out_address || 'Open Map' }} ↗</a>
-                  }
-                </div>
-              </div>
+            <div id="histTrailMap"></div>
+            <div class="history-panel">
+              @if (historyMap(); as currentMap) {
+                <app-movement-history [map]="currentMap" [data]="hd">
+                  <div class="punch-summary">
+                    <div style="display:flex;gap:10px;align-items:center;">
+                      @if (hd.attendance?.check_in_photo) {
+                        <img [src]="hd.attendance.check_in_photo" (click)="previewPhoto.set(hd.attendance.check_in_photo)" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:2px solid #16a34a;cursor:pointer;" />
+                      }
+                      <div style="font-size:0.8rem;">
+                        <strong style="color:#15803d;">🟢 Punch In: {{ hd.attendance?.check_in || '—' }}</strong>
+                        @if (hd.attendance?.check_in_lat) {
+                          <a [href]="'https://www.google.com/maps?q=' + hd.attendance.check_in_lat + ',' + hd.attendance.check_in_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;">📍 {{ hd.attendance.check_in_address || 'Open Map' }} ↗</a>
+                        }
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:10px;align-items:center;">
+                      @if (hd.attendance?.check_out_photo) {
+                        <img [src]="hd.attendance.check_out_photo" (click)="previewPhoto.set(hd.attendance.check_out_photo)" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:2px solid #dc2626;cursor:pointer;" />
+                      }
+                      <div style="font-size:0.8rem;">
+                        <strong style="color:#b91c1c;">🔴 Punch Out: {{ hd.attendance?.check_out || 'Still Active / Not Out' }}</strong>
+                        @if (hd.attendance?.check_out_lat) {
+                          <a [href]="'https://www.google.com/maps?q=' + hd.attendance.check_out_lat + ',' + hd.attendance.check_out_lng" target="_blank" class="d-block" style="color:#2563eb;font-weight:700;">📍 {{ hd.attendance.check_out_address || 'Open Map' }} ↗</a>
+                        }
+                      </div>
+                    </div>
+                  </div>
+                </app-movement-history>
+              }
             </div>
-            <div id="histTrailMap" style="height:clamp(260px,45vh,450px);flex-shrink:0;width:100%;background:#e2e8f0;"></div>
-            @if (historyMap(); as currentMap) {
-              <div style="padding:0 16px 12px;">
-                <app-movement-history [map]="currentMap" [data]="hd" />
-              </div>
-            }
-          </div>
+          </section>
         </div>
       }
 
@@ -1053,6 +1054,22 @@ import * as L from 'leaflet';
     </div>
   `,
   styles: [`
+    .history-backdrop {position:fixed;inset:0;background:#0f172ad1;z-index:2100;display:grid;place-items:center}
+    .history-window {width:min(96vw,1200px);height:min(90vh,760px);background:white;overflow:hidden;border-radius:16px;
+      display:grid;grid-template-columns:minmax(0,1fr) 350px;grid-template-rows:auto minmax(0,1fr)}
+    .history-heading {grid-column:1/-1;background:#0f172a;color:white;display:flex;align-items:center;
+      justify-content:space-between;padding:12px 16px;gap:10px}
+    .history-heading small {display:block;color:#d1dbea}
+    .history-heading button {border:1px solid #475569;border-radius:8px;background:#243146;color:white;
+      padding:9px 12px;white-space:nowrap;cursor:pointer}
+    #histTrailMap {min-width:0;min-height:0;background:#e2e8f0}
+    .history-panel {padding:16px;overflow:auto;overscroll-behavior:contain}
+    .punch-summary {display:grid;gap:8px;padding:10px;background:#f1f5f9;overflow-wrap:anywhere;margin-bottom:10px}
+    @media(max-width:800px) {
+      .history-window {width:100vw;height:100vh;height:100dvh;border-radius:0;grid-template-columns:100%;
+        grid-template-rows:auto minmax(0,1fr) min(47vh,335px)}
+      .history-panel {padding:10px 14px}
+    }
     .ops-page { display: flex; flex-direction: column; gap: 16px; padding-bottom: 84px; }
     .ops-head { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
     .eyebrow { display: inline-block; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.08em; color: #059669; margin-bottom: 4px; }
@@ -1271,7 +1288,13 @@ export class TrackerOperationsPageComponent implements OnInit {
 
     // Assigned route(s)
     for (const rt of hd.routes || []) {
-      drawRoute(map, { ...rt, route_color: '#2563eb' }, bounds);
+      const route = drawRoute(map, { ...rt, route_color: '#2563eb' }, bounds);
+      if (route) {
+        route.marker.remove();
+        const name = document.createElement('span');
+        name.textContent = rt.route_name;
+        route.shape.bindPopup(name);
+      }
     }
 
     for (const point of hd.trail || []) bounds.extend([point.latitude,point.longitude]);

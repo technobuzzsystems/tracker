@@ -42,6 +42,7 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
   const jitter = (a, b) => Math.max(6, Math.hypot(a.accuracy, b.accuracy));
   const candidates = [];
   let lastRejectedAt = -Infinity;
+  let weakFixes = 0;
   for (const p of raw) {
     const previous = candidates[candidates.length - 1];
     if (!Number.isFinite(p.latitude) || !Number.isFinite(p.longitude) || !Number.isFinite(p.time) ||
@@ -54,20 +55,28 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
     else if (previous?.time === p.time && previous.session_id === p.session_id) p.reason = 'Duplicate';
     else {
       p.state = p.is_outside ? (p.incident ? 'outside' : 'uncertain') : 'inside';
-      p.interrupted = previous && previous.time < lastRejectedAt && lastRejectedAt < p.time;
+      // Allow one noisy reading between reliable positions. The time, speed,
+      // break and session checks below still apply. Never credit that interval as outside.
+      p.interrupted = weakFixes > 1 || (previous && previous.time < lastRejectedAt && lastRejectedAt < p.time);
+      p.weakBetween = weakFixes > 0;
+      weakFixes = 0;
       candidates.push(p);
     }
-    if (p.reason && p.reason !== 'Duplicate') lastRejectedAt = p.time;
+    if (p.reason === 'Low GPS accuracy' && p.is_reliable && p.accuracy > MAX_ERROR_M) weakFixes++;
+    else if (p.reason && p.reason !== 'Duplicate') lastRejectedAt = p.time;
   }
 
   const trail = [];
   let previous, anchor, stillSince, walked = 0, outside = 0, gaps = 0, outsidePoints = 0;
+  let tracked = 0;
   for (let i = 0; i < candidates.length; i++) {
     const p = candidates[i], next = candidates[i + 1];
     const dt = previous && elapsed(previous, p);
-    const continuous = previous && !p.interrupted && !boundary(previous, p) && dt > 0 && dt <= p.gap_seconds;
+    const continuous = previous && !p.interrupted && !boundary(previous, p) && dt > 0 && dt <= p.gap_seconds &&
+      (!p.weakBetween || distance(previous,p) <= 60);
     // A lone excursion followed by a return to the same accuracy circle is not evidence of walking.
-    if (continuous && next && !next.interrupted && !boundary(p, next) && elapsed(p, next) <= p.gap_seconds &&
+    if (continuous && !p.weakBetween && next && !next.weakBetween && !next.interrupted &&
+        !boundary(p, next) && elapsed(p, next) <= p.gap_seconds &&
         distance(previous, next) <= jitter(previous, next) &&
         distance(previous, p) > Math.max(18, jitter(previous, p) * 1.5) &&
         distance(p, next) > Math.max(18, jitter(p, next) * 1.5)) {
@@ -84,7 +93,8 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
       else if (jump) gap = 'Too fast for walking';
     }
     if (gap) gaps++;
-    if (continuous && !gap && p.state === 'outside' && previous.state === 'outside' &&
+    if (continuous && !gap && !p.weakBetween) tracked += dt;
+    if (continuous && !gap && !p.weakBetween && p.state === 'outside' && previous.state === 'outside' &&
         p.incident === previous.incident) outside += dt;
 
     // Anchor to an actual reading. Small steps accumulate until displacement exceeds GPS noise.
@@ -103,6 +113,7 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
         accuracy: stationary ? Math.max(anchor.accuracy, p.accuracy) : p.accuracy,
         state: p.state, incident: p.incident, is_outside: p.state === 'outside',
         recorded_at: p.recorded_at, until: p.recorded_at,
+        weak_link: !!(p.weakBetween && previous && !gap && !stationary),
         gap, gap_seconds: gap ? Math.round(dt) : 0
       };
       if (!stationary) {
@@ -119,6 +130,7 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
   for (const p of raw) {
     delete p.time;
     delete p.interrupted;
+    delete p.weakBetween;
     delete p.after_break;
     delete p.max_error;
     delete p.gap_seconds;
@@ -126,7 +138,7 @@ async function movementHistory(employeeId, date, distanceMeters, sessionId = nul
   }
   return {
     trail, raw_trail: raw, raw_points_count: raw.length,
-    total_walked_m: Math.round(walked), confirmed_outside_seconds: Math.round(outside),
+    tracked_seconds: Math.round(tracked), total_walked_m: Math.round(walked), confirmed_outside_seconds: Math.round(outside),
     outside_points_count: outsidePoints,
     gap_count: gaps, stop_count: trail.filter(p => p.stop_seconds).length
   };

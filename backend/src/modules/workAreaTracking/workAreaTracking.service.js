@@ -4826,7 +4826,7 @@ exports.assignCurrentPathAsRoute = async (user, sessionId, data = {}, io) => {
   const history = await movementHistory(sess.employee_id, sess.shift_date, haversineDistanceMeters, sessionId);
   const segments = [];
   for (const pt of history.trail) {
-    if (!segments.length || pt.gap) segments.push([]);
+    if (!segments.length || pt.gap || pt.weak_link) segments.push([]);
     const segment = segments[segments.length - 1];
     const last = segment[segment.length - 1];
     if (!last || last.lat !== pt.latitude || last.lng !== pt.longitude) {
